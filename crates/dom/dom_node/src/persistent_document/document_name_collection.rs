@@ -14,9 +14,11 @@ pub(super) struct NamedItems {
 }
 
 fn attribute<'a>(node: &'a DOMNode, key: &str) -> Option<&'a str> {
-    node.FindAttribute(key)
-        .map(|a| a.value.as_str())
-        .filter(|v| !v.is_empty())
+    let value = match key {
+        "id" => node.GetIdAttribute(),
+        _ => node.FindAttribute(key).map(|a| a.value.as_str()),
+    };
+    value.filter(|v| !v.is_empty())
 }
 
 // Element::GetNamedItemType and UpdateIdNamedItemRegistration

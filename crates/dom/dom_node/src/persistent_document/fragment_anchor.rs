@@ -11,11 +11,7 @@ impl PersistentDocument {
         if name.is_empty() {
             return None;
         }
-        if let Some(element) = self
-            .ElementsByIdInTreeScope(self.Root(), name)
-            .into_iter()
-            .next()
-        {
+        if let Some(element) = self.FindElementByIdInTreeScope(self.Root(), name) {
             return Some(element);
         }
         let mut pending = self

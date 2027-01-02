@@ -59,6 +59,7 @@ pub use html_image_loader::{
 };
 mod hit_test_element;
 pub use hit_test_element::DOMHitTestElementKind;
+mod tree_ordered_map;
 mod tree_scope_hit_test;
 mod element_check_visibility;
 pub use element_check_visibility::CheckVisibilityOptions as DOMCheckVisibilityOptions;
@@ -762,6 +763,18 @@ impl DOMNode {
             .find(|attribute| attribute.local_name == local_name)
     }
 
+    // Element::GetIdAttribute uses html_names::kIdAttr, never a namespaced
+    // attribute with the same local name (element.cc:12068-12079).
+    fn GetIdAttribute(&self) -> Option<&str> {
+        if self.Type() != DOMNodeType::kElement {
+            return None;
+        }
+        self.AttributesWithoutUpdate()
+            .iter()
+            .find(|a| a.local_name == "id" && a.namespace_uri.is_empty())
+            .map(|a| a.value.as_str())
+    }
+
     // cpp: dom/document.cc:30-34
     pub fn IsElement(&self, local_name: &str, node_namespace: DOMNamespace) -> bool {
         self.node_type == DOMNodeType::kElement
@@ -942,11 +955,8 @@ pub struct PersistentDocument {
     free_text_slots: Vec<usize, MemoryAllocator>,
     released_layout_text: Vec<usize, MemoryAllocator>,
     displaced_nodes: HashMap<u64, usize, TrustedIdentityBuildHasher, MemoryAllocator>,
-    // cpp: TreeScope::elements_by_id_. Connected document and shadow tree
-    // scopes own the live ID membership. Duplicate IDs remain an unordered
-    // set here; the uncommon ordered query walks only to order those matches,
-    // as Blink's TreeOrderedMap does lazily.
-    tree_scope_elements_by_id: TrustedIdMap<usize, HashMap<String, HashSet<usize>>>,
+    // cpp: TreeScope::elements_by_id_ for the document and each shadow scope.
+    tree_scope_elements_by_id: TrustedIdMap<usize, tree_ordered_map::TreeOrderedMap>,
     named_items: document_name_collection::NamedItems,
     // SlotAssignment's native named-slot membership; the same owner answers
     // AssignedSlot and drives canvas flat-tree lifecycle, not a second tree.
@@ -2350,48 +2360,28 @@ impl PersistentDocument {
     }
 
     pub fn TreeScopeContainsMultipleElementsWithId(&self, scope: usize, id: &str) -> bool {
-        !id.is_empty()
-            && self
-                .tree_scope_elements_by_id
-                .get(&scope)
-                .and_then(|ids| ids.get(id))
-                .is_some_and(|elements| elements.len() > 1)
+        self.tree_scope_elements_by_id
+            .get(&scope)
+            .is_some_and(|ids| ids.ContainsMultiple(id))
     }
 
     pub fn ElementsByIdInTreeScope(&self, scope: usize, id: &str) -> Vec<usize> {
-        let Some(elements) = self
-            .tree_scope_elements_by_id
+        self.tree_scope_elements_by_id
             .get(&scope)
-            .and_then(|ids| ids.get(id))
-            .filter(|elements| !elements.is_empty())
-        else {
-            return Vec::new();
-        };
-        if elements.len() == 1 {
-            return elements.iter().copied().collect();
-        }
-        let mut ordered = Vec::with_capacity(elements.len());
-        let mut pending = vec![scope];
-        while let Some(node) = pending.pop() {
-            if elements.contains(&node) {
-                ordered.push(node);
-            }
-            pending.extend(self.arena[node].children.iter().rev().copied());
-        }
-        ordered
+            .map(|ids| ids.GetAllElementsById(self, scope, id).to_vec())
+            .unwrap_or_default()
     }
 
     pub fn FindElementByIdInTreeScope(&self, element: usize, id: &str) -> Option<usize> {
         let scope = self.TreeScopeRoot(element);
         if scope == self.root || self.shadow_hosts.contains_key(&scope) {
-            return self.ElementsByIdInTreeScope(scope, id).into_iter().next();
+            return self
+                .tree_scope_elements_by_id
+                .get(&scope)?
+                .GetElementById(self, scope, id);
         }
         fn find(document: &PersistentDocument, node: usize, id: &str) -> Option<usize> {
-            if document.arena[node].node_type == DOMNodeType::kElement
-                && document.arena[node]
-                    .FindAttribute("id")
-                    .is_some_and(|attribute| attribute.value == id)
-            {
+            if document.arena[node].GetIdAttribute() == Some(id) {
                 return Some(node);
             }
             document.arena[node]
@@ -5219,28 +5209,13 @@ impl PersistentDocument {
         self.tree_scope_elements_by_id
             .entry(scope)
             .or_default()
-            .entry(id.to_owned())
-            .or_default()
-            .insert(element);
+            .Add(id, element);
     }
 
     fn RemoveElementById(&mut self, scope: usize, id: &str, element: usize) {
-        let mut remove_id = false;
-        if let Some(elements) = self
-            .tree_scope_elements_by_id
-            .get_mut(&scope)
-            .and_then(|ids| ids.get_mut(id))
-        {
-            elements.remove(&element);
-            remove_id = elements.is_empty();
-        }
-        if remove_id {
-            let ids = self
-                .tree_scope_elements_by_id
-                .get_mut(&scope)
-                .expect("registered TreeScope ID owner");
-            ids.remove(id);
-            if ids.is_empty() {
+        if let Some(ids) = self.tree_scope_elements_by_id.get_mut(&scope) {
+            ids.Remove(id, element);
+            if ids.IsEmpty() {
                 self.tree_scope_elements_by_id.remove(&scope);
             }
         }
@@ -5271,24 +5246,18 @@ impl PersistentDocument {
                     nodes.remove(&node);
                 }
             }
-            if let Some(id) = (arena[node].node_type == DOMNodeType::kElement)
-                .then(|| arena[node].FindAttribute("id"))
-                .flatten()
-                .map(|attribute| attribute.value.as_str())
-                .filter(|id| !id.is_empty())
-            {
+            if let Some(id) = arena[node].GetIdAttribute().filter(|id| !id.is_empty()) {
                 if add {
-                    ids.entry(id.to_owned()).or_default().insert(node);
-                } else if let Some(elements) = ids.get_mut(id) {
-                    elements.remove(&node);
+                    ids.Add(id, node);
+                } else {
+                    ids.Remove(id, node);
                 }
             }
             pending.extend(arena[node].children.iter().rev().copied());
         }
         if !add {
             slots.retain(|_, nodes| !nodes.is_empty());
-            ids.retain(|_, elements| !elements.is_empty());
-            if ids.is_empty() {
+            if ids.IsEmpty() {
                 scopes.remove(&scope);
             }
         }
@@ -5296,12 +5265,9 @@ impl PersistentDocument {
 
     /// TreeScope::HasElementWithId of the document tree (tree_scope.cc).
     pub fn DocumentHasElementWithId(&self, id: &str) -> bool {
-        !id.is_empty()
-            && self
-                .tree_scope_elements_by_id
-                .get(&self.root)
-                .and_then(|ids| ids.get(id))
-                .is_some_and(|elements| !elements.is_empty())
+        self.tree_scope_elements_by_id
+            .get(&self.root)
+            .is_some_and(|ids| ids.Contains(id))
     }
 
     /// The elements of Document::WindowNamedItems(name) (document.cc), in
@@ -5325,11 +5291,7 @@ impl PersistentDocument {
                     && element
                         .FindAttribute("name")
                         .is_some_and(|attribute| attribute.value == name);
-                if by_name
-                    || element
-                        .FindAttribute("id")
-                        .is_some_and(|attribute| attribute.value == name)
-                {
+                if by_name || element.GetIdAttribute() == Some(name) {
                     items.push(node);
                 }
             }
@@ -7734,12 +7696,7 @@ impl PersistentDocument {
             self.arena[element].inline_style.get_mut().take();
         }
         let removed_tree_scope_id = (namespace_uri.is_empty() && local_name == "id")
-            .then(|| {
-                self.arena[element]
-                    .FindAttribute("id")
-                    .map(|attribute| attribute.value.clone())
-            })
-            .flatten();
+            .then(|| self.arena[element].attributes[attribute_index].value.clone());
         // Element::AttributeChanged(name, null) -> UpdateName (element.cc).
         let removed_named_item = (namespace_uri.is_empty() && local_name == "name")
             .then(|| {
@@ -12929,6 +12886,29 @@ mod collection_membership_epoch_tests {
         assert!(attrs.stats().unwrap().live_bytes > 0);
         drop(retained);
         assert_eq!(owner.stats().unwrap().live_bytes, 0);
+    }
+
+    #[test]
+    fn tree_scope_id_index_ignores_namespaced_id_attributes() {
+        let mut document = PersistentDocument::new();
+        let root = document.Root();
+        let qualified = DOMAttribute {
+            prefix: "p".into(),
+            namespace_uri: "urn:test".into(),
+            ..id("same")
+        };
+        let first = document.CreateElement(DOMNamespace::kHTML, "div".into(), vec![qualified]);
+        let second = document.CreateElement(DOMNamespace::kHTML, "div".into(), vec![id("same")]);
+        document.AppendChild(root, first);
+        document.AppendChild(root, second);
+        assert_eq!(document.FindElementByIdInTreeScope(root, "same"), Some(second));
+        assert_eq!(document.ElementsByIdInTreeScope(root, "same"), vec![second]);
+        document.SetAttribute(first, id("same"));
+        assert_eq!(document.FindElementByIdInTreeScope(root, "same"), Some(first));
+        assert_eq!(document.ElementsByIdInTreeScope(root, "same"), vec![first, second]);
+        document.RemoveAttributeDefault(first, "id");
+        assert_eq!(document.FindElementByIdInTreeScope(root, "same"), Some(second));
+        assert!(!document.TreeScopeContainsMultipleElementsWithId(root, "same"));
     }
 
     #[test]
