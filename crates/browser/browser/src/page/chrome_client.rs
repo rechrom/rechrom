@@ -179,6 +179,17 @@ impl ChromeClientImpl {
 }
 
 impl interaction::embedder::frame::doors::ChromeClient for ChromeClientImpl {
+    // ChromeClientImpl::SetTouchAction -> WebFrameWidgetImpl::ProcessTouchAction
+    // -> WidgetBase::ProcessTouchAction -> SetTouchActionFromMain
+    // (chrome_client_impl.cc:1260-1268, widget_base.cc:1424-1428,
+    // widget_input_handler_manager.cc:539-549). One widget owns the queue.
+    fn SetTouchAction(&self, _frame: InteractionFrameId, action: foundation::TouchAction) {
+        let Some(page) = self.Page() else { return };
+        if let Some(engine) = page.InteractionEngine() {
+            engine.WidgetInput().SetTouchAction(interaction::queries::TouchAction(action.bits() as u8));
+        }
+    }
+
     /// ChromeClient::StartDragging → WebFrameWidgetImpl::StartDragging: the
     /// WebView client runs the platform drag session.
     fn StartDragging(

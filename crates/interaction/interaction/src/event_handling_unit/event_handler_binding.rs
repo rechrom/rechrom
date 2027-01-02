@@ -464,6 +464,23 @@ impl<'scope> BindingRegistry<'scope> {
             TurnInput::None | TurnInput::Editor => 0,
         }
     }
+    // WidgetBaseInputHandler::ProcessTouchAction checks the widget input
+    // currently being dispatched, including in a reentrant listener turn
+    // (widget_base_input_handler.cc:115-125,245,662-670).
+    fn IsTouchStartOrMove(&self) -> bool {
+        use interaction_input::public::common::input::{
+            web_pointer_event::WebPointerEvent, web_touch_event::WebTouchEvent,
+        };
+        let TurnInput::Widget(_, event) = self.input else {
+            return false;
+        };
+        let raw = event.AsAny();
+        if let Some(pointer) = raw.downcast_ref::<WebPointerEvent>() {
+            return pointer.touch_start_or_first_touch_move;
+        }
+        raw.downcast_ref::<WebTouchEvent>()
+            .is_some_and(|touch| touch.touch_start_or_first_touch_move)
+    }
     pub(crate) fn CurrentKey(&self) -> Option<(&crate::input_event::KeyEvent, &WebKeyboardEvent)> {
         let TurnInput::Widget(InputEvent::Key(host), event) = self.input else {
             return None;

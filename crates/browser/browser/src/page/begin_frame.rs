@@ -549,10 +549,6 @@ impl super::input::WidgetInputHandler<'_, '_> {
                     Some(packet),
                     entry.browser_gesture_dispatch_id.is_some(),
                 );
-                if result.is_ok() && matches!(&entry.input, InputEvent::Touch(_)) {
-                    inputs
-                        .SetTouchAction(self.Interaction().Query().CurrentTouchActionForGesture());
-                }
                 let consumed = result.as_ref().is_ok_and(|result| {
                     if matches!(&entry.input, InputEvent::Gesture(_)) {
                         result

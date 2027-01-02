@@ -17,6 +17,11 @@ function preventMove(e) { e.preventDefault(); }
 for (const type of ['pointerdown', 'pointermove', 'pointercancel', 'pointerup',
                     'lostpointercapture', 'touchstart', 'touchmove', 'touchend']) {
   window.addEventListener(type, e => {
+    if (SWITCH_AXIS && type === 'pointerdown') {
+      // Force moves to arrive while this pointerdown is still on the stack.
+      const until = performance.now() + 140;
+      while (performance.now() < until) {}
+    }
     if (BLOCK && type === 'touchmove') e.preventDefault();
     if (type === 'touchstart') startY = scrollY;
     if (!(type in cancelable)) cancelable[type] = e.cancelable;
@@ -36,7 +41,14 @@ for (const type of ['pointerdown', 'pointermove', 'pointercancel', 'pointerup',
     }, 200);
   }, {passive: !BLOCK});
 }
-requestAnimationFrame(() => fetch('/ready'));
+if (SWITCH_AXIS) {
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    document.body.style.touchAction = 'pan-x';
+    requestAnimationFrame(() => fetch('/ready'));
+  }));
+} else {
+  requestAnimationFrame(() => fetch('/ready'));
+}
 </script>"""
 
 
@@ -46,7 +58,10 @@ def drag(browser, policy, host=None):
         viewport={"width": 390, "height": 700 + top}, device_scale_factor=2, has_touch=True
     )
     try:
-        html = PAGE.replace("ACTION", "auto" if policy == "prevent" else policy)
+        switch_axis = policy == "switch-axis"
+        initial = {"prevent": "auto", "switch-axis": "pan-y"}.get(policy, policy)
+        html = PAGE.replace("ACTION", initial)
+        html = html.replace("SWITCH_AXIS", "true" if switch_axis else "false")
         html = html.replace("BLOCK", "true" if policy == "prevent" else "false")
         html = html.replace("DYNAMIC", "true" if policy == "auto" else "false")
         page.route("**/welcome.html", lambda r: r.fulfill(content_type="text/html", body=html))
@@ -69,7 +84,7 @@ def drag(browser, policy, host=None):
             touch("Start", 580)
             for n in range(1, 13):
                 touch("Move", 580 - n * 35)
-                page.wait_for_timeout(50)
+                page.wait_for_timeout(7 if switch_axis else 50)
             page.wait_for_timeout(180)
             with page.expect_request("**/samples?*") as result:
                 touch("End")
@@ -91,7 +106,7 @@ def drag(browser, policy, host=None):
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
-        for policy in ("auto", "none", "prevent", "pan-x", "pan-y", "manipulation"):
+        for policy in ("auto", "none", "prevent", "pan-x", "pan-y", "manipulation", "switch-axis"):
             expected = drag(browser, policy)
             if policy == "auto":
                 moves = [True, False, True, False, True]

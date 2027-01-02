@@ -1,6 +1,9 @@
 use super::*;
 
 impl ChromeClient for RoutedClients {
+    fn SetTouchAction(&self, frame: u64, action: foundation::TouchAction) {
+        self.EmitTo(frame, HostMutation::SetTouchAction(action));
+    }
     fn StartDragging(&self, frame: u64, request: SystemDragRequest) -> SystemDragSupport {
         let mut result = SystemDragSupport::Unsupported;
         self.EmitTo(frame, HostMutation::StartDragging(request, &mut result));

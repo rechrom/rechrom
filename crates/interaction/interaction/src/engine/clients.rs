@@ -45,6 +45,7 @@ pub struct HostOutput<'a> {
 }
 
 pub enum HostMutation<'a> {
+    SetTouchAction(foundation::TouchAction),
     StartDragging(SystemDragRequest, &'a mut SystemDragSupport),
     TakeFocus(FocusType),
     WriteClipboard(
@@ -115,6 +116,7 @@ impl HostOutput<'_> {
         let client = &self.clients.client;
         use HostMutation as M;
         match self.mutation {
+            M::SetTouchAction(action) => chrome.SetTouchAction(frame, action),
             M::StartDragging(request, result) => *result = chrome.StartDragging(frame, request),
             M::TakeFocus(direction) => chrome.TakeFocus(direction),
             M::WriteClipboard(snapshot, result) => *result = chrome.WriteClipboard(snapshot),

@@ -43,6 +43,9 @@ pub use dom_values::FocusType;
 // Kept: Chromium virtual (ChromeClient, chrome_client.h; ChromeClientImpl in
 // browser).
 pub trait ChromeClient {
+    /// ChromeClientImpl::SetTouchAction forwards the local root's action
+    /// to its widget before the page's pointerdown listener can run.
+    fn SetTouchAction(&self, frame: InteractionFrameId, action: foundation::TouchAction);
     /// ChromeClient::StartDragging (chrome_client.h; DragController::
     /// DoSystemDrag, drag_controller.cc): the OS drag of `frame`'s drag
     /// source. Any frame of the Page may start one.

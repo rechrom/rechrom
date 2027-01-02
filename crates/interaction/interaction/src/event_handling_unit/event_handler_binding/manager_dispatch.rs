@@ -405,12 +405,15 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
     // widget, also for a pointer the local root routed to a child frame's
     // manager (EventHandler::HandlePointerEvent).
     fn SetTouchAction(&self, action: PointerTouchAction) {
-        match self.LocalRootSource() {
-            Some(root) => root.Input().source_input.pointer_frame
-                .touch_action
-                .set(action),
-            None => self.Input().source_input.pointer_frame.touch_action.set(action),
+        if !self.registry.IsTouchStartOrMove() {
+            return;
         }
+        let source = self.LocalRootSource().unwrap_or_else(|| self.registry.root.clone());
+        source.Input().source_input.pointer_frame.touch_action.set(action);
+        // TouchEventManager::UpdateTouchAttributeMapsForPointerDown calls
+        // ChromeClient before DispatchTouchPointerEvent (pointer_event_manager.cc:
+        // 856-871). Do not wait for JavaScript or the event's final ACK.
+        source.chrome.SetTouchAction(source.frame, foundation::TouchAction::from_bits(action.0));
     }
     // frame_->GetWidgetForLocalRoot()->SetPanAction.
     fn SetPanAction(&self, action: PointerPanAction) {
