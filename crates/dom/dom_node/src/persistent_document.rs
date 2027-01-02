@@ -1926,6 +1926,9 @@ pub struct PersistentDocument {
     animation_property_flags: TrustedIdentityHashMap<u64, (bool, bool)>,
     transitioned_styles: TrustedIdMap<u64, BTreeMap<u64, Vec<CSSDeclaration>>>,
     cssom: CSSOM<crate::Node>,
+    // HTMLLinkElement's LinkStyle attachment, stored sparsely by owner id.
+    // Its lifetime follows the link, independent of style recalculation.
+    link_style_requests: HashMap<u64, Rc<str>, TrustedIdentityBuildHasher, MemoryAllocator>,
     // Ownerless sheets appended through Document are explicitly attached to
     // the document TreeScope here. Constructed sheets use CSSOM's separate
     // adopted relation and are never inferred from owner_node_id == 0.
@@ -2252,6 +2255,10 @@ impl PersistentDocument {
             animation_property_flags: Default::default(),
             transitioned_styles: Default::default(),
             cssom: CSSOM::default(),
+            link_style_requests: HashMap::with_hasher_in(
+                Default::default(),
+                allocator.child("LinkStyle"),
+            ),
             ownerless_style_sheet_scopes: HashMap::new(),
             image_resources: HashMap::new(),
             broken_image_resources: RefCell::new(None),
@@ -7335,7 +7342,7 @@ impl PersistentDocument {
                     self.style_state.parsed_style_elements.remove(&id);
                 } else if self.arena[node].IsHTMLElement("link") {
                     self.cssom.ClearOwnerNode(id);
-                    self.style_state.link_style_requests.remove(&id);
+                    self.link_style_requests.remove(&id);
                 }
             }
             if opaque_range_insertion_point_connected
@@ -11278,6 +11285,27 @@ impl PersistentDocument {
         }
     }
 
+    /// LinkStyle::LoadStylesheetIfNeeded (link_style.cc:259-275). Discovery
+    /// compares the attributes. A completion must belong to this attachment,
+    /// even if a removed owner was reinserted with identical attributes.
+    pub fn LinkStyleRequest(&self, owner: u64) -> Option<&str> {
+        self.link_style_requests.get(&owner).map(Rc::as_ref)
+    }
+
+    pub fn SetLinkStyleRequest(&mut self, owner: u64, request: Rc<str>) {
+        self.link_style_requests.insert(owner, request);
+    }
+
+    pub fn IsCurrentLinkStyleRequest(&self, owner: u64, request: &Rc<str>) -> bool {
+        self.link_style_requests
+            .get(&owner)
+            .is_some_and(|current| Rc::ptr_eq(current, request))
+    }
+
+    pub fn HasLinkStyleSheet(&self, owner: u64) -> bool {
+        self.cssom.HasStyleSheetForOwner(owner)
+    }
+
     /// LinkStyle::Process(kMediaChange) -> ModifiedStyleSheetCandidateNode.
     pub(crate) fn LinkStyleMediaChanged(&mut self, node: usize) {
         let owner = self.arena[node].Id();
@@ -11295,7 +11323,7 @@ impl PersistentDocument {
     /// This owner remains connected, so the sheet change needs its own
     /// notification even though the DOM tree order did not change.
     pub fn ClearLinkStyleSheet(&mut self, owner: u64) {
-        if self.cssom.HasStyleSheetForOwner(owner) {
+        if self.HasLinkStyleSheet(owner) {
             self.cssom.ClearOwnerNode(owner);
             self.style_state.sheet_revision += 1;
         }

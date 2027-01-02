@@ -21,8 +21,7 @@ pub fn LinkStyleSignature(node: &DOMNode) -> String {
 
 pub fn IsCurrentLinkStyle(document: &Document, id: u64, signature: &Rc<str>) -> bool {
     // Disconnecting invalidates even an identical subsequent request.
-    document.StyleState().link_style_requests.get(&id)
-        .is_some_and(|request| Rc::ptr_eq(request, signature))
+    document.IsCurrentLinkStyleRequest(id, signature)
         && document.FindNodeById(id).is_some_and(|i| {
             let node = document.Node(i);
             document.IsConnectedToDocument(i)

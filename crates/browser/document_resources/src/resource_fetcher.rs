@@ -1066,8 +1066,8 @@ impl DocumentResourceFetcher {
                 let disposition =
                     html_parser::link_style::ClassifyStyleSheetLink(attr("rel"), attr("type"), disabled);
                 let signature = crate::LinkStyleSignature(node);
-                let previous = document.StyleState().link_style_requests.get(&id);
-                if previous.map(Rc::as_ref) == Some(signature.as_str()) {
+                let previous = document.LinkStyleRequest(id);
+                if previous == Some(signature.as_str()) {
                     continue;
                 }
                 if !disposition.is_style_sheet || disabled || attr("href").is_empty() {
@@ -1075,17 +1075,15 @@ impl DocumentResourceFetcher {
                     // 245-257,376-393). Release a completed sheet before a
                     // subsequent enable starts parsing its replacement.
                     document.ClearLinkStyleSheet(id);
-                    document.StyleStateMut().link_style_requests.insert(id, signature.into());
+                    document.SetLinkStyleRequest(id, signature.into());
                     continue;
                 }
                 // Parser-owned links have already completed before Page's
                 // ordinary discovery pass. Seed their signature without
                 // issuing a second request; ResourceFetcher coalescing alone
                 // would not avoid a second CSS parse and owner replacement.
-                if previous.is_none()
-                    && document.StyleSheets(None).iter().any(|sheet| sheet.owner_node_id == id)
-                {
-                    document.StyleStateMut().link_style_requests.insert(id, signature.into());
+                if previous.is_none() && document.HasLinkStyleSheet(id) {
+                    document.SetLinkStyleRequest(id, signature.into());
                     continue;
                 }
                 requests.push(Request {
@@ -1109,8 +1107,7 @@ impl DocumentResourceFetcher {
                 let mut owner = self.document.borrow_mut();
                 let document = owner.GetDocumentMut();
                 document.ClearLinkStyleSheet(request.owner_node_id);
-                document.StyleStateMut().link_style_requests
-                    .insert(request.owner_node_id, request.signature);
+                document.SetLinkStyleRequest(request.owner_node_id, request.signature);
                 continue;
             };
             let resource = {
@@ -1127,8 +1124,8 @@ impl DocumentResourceFetcher {
                     ..Default::default()
                 })
             };
-            self.document.borrow_mut().GetDocumentMut().StyleStateMut()
-                .link_style_requests.insert(request.owner_node_id, request.signature.clone());
+            self.document.borrow_mut().GetDocumentMut()
+                .SetLinkStyleRequest(request.owner_node_id, request.signature.clone());
             self.pending_style_sheets
                 .borrow_mut()
                 .push(PendingStyleSheet {
@@ -1258,8 +1255,7 @@ impl DocumentResourceFetcher {
                 if pending.signature.is_empty() {
                     !Self::RemovedStyleSheetOwner(document, pending.owner_node_id)
                 } else {
-                    document.StyleState().link_style_requests.get(&pending.owner_node_id)
-                        .is_some_and(|request| Rc::ptr_eq(request, &pending.signature))
+                    document.IsCurrentLinkStyleRequest(pending.owner_node_id, &pending.signature)
                 }
             };
             if !current {
