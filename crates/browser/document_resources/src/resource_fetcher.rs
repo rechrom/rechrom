@@ -62,7 +62,7 @@ pub trait DocumentResourceHost {
 pub trait DocumentResourceFetcherClient {
     fn Host(&self) -> &dyn DocumentResourceHost;
     fn DispatchImageEvent(&mut self, id: u64, loaded: bool);
-    fn DispatchStyleSheetEvent(&mut self, id: u64, signature: String, loaded: bool);
+    fn DispatchStyleSheetEvent(&mut self, event: crate::LinkStyleEvent);
     fn HasJavaScript(&self) -> bool;
 }
 // cpp: browser/browser.cc:1104-1112
@@ -121,7 +121,7 @@ struct PendingStyleSheet {
     base: String,
     sheet: Option<CSSStyleSheet>,
     imports: Vec<PendingStyleSheetImport>,
-    import_failed: bool,
+    load_failed: bool,
     alternate: bool,
     title: String,
     media: String,
@@ -137,10 +137,15 @@ struct PendingStyleSheetImport {
 /// sheet remains with the parser; each request retains the original typed
 /// `@import` rule and attaches the loaded child directly to that rule.
 pub struct StyleSheetImportLoad {
+    failed: bool,
     imports: Vec<PendingStyleSheetImport>,
 }
 
 impl StyleSheetImportLoad {
+    /// A failed child remains an error even when later imports succeed.
+    pub fn Failed(&self) -> bool {
+        self.failed
+    }
     /// Whether no @import child is still loading.
     pub fn IsComplete(&self) -> bool {
         self.imports.is_empty()
@@ -873,7 +878,7 @@ impl DocumentResourceFetcher {
                 base: base.to_owned(),
                 sheet: Some(sheet),
                 imports,
-                import_failed: false,
+                load_failed: false,
                 alternate: false,
                 title: String::new(),
                 media: String::new(),
@@ -918,6 +923,7 @@ impl DocumentResourceFetcher {
         if Self::RemovedStyleSheetOwner(d, sheet.owner_node_id) {
             return Ok(());
         }
+        Self::SetLinkMedia(d, &mut sheet);
         sheet.loading = false;
         let detached = d
             .FindNodeById(sheet.owner_node_id)
@@ -949,6 +955,17 @@ impl DocumentResourceFetcher {
         Ok(())
     }
 
+    /// LinkStyle::NotifyFinished reads owner_->Media() at completion.
+    /// The attribute can change during the request or its @import loads.
+    fn SetLinkMedia(document: &Document, sheet: &mut CSSStyleSheet) {
+        if let Some(i) = document.FindNodeById(sheet.owner_node_id) {
+            let owner = document.Node(i);
+            if owner.IsHTMLElement("link") {
+                sheet.SetMediaQueries(owner.FindAttribute("media").map_or("", |a| a.value.as_str()));
+            }
+        }
+    }
+
     fn RemovedStyleSheetOwner(document: &Document, owner: u64) -> bool {
         owner != 0 && document.FindNodeById(owner).is_some_and(|index| {
             let node = document.Node(index);
@@ -976,6 +993,7 @@ impl DocumentResourceFetcher {
             return Ok(());
         }
         let mut loading = sheet.clone();
+        Self::SetLinkMedia(d, &mut loading);
         loading.loading = true;
         crate::ResolveCSSStyleSheetURLs(&mut loading, base)?;
         self.CommitStyleSheet(d, loading);
@@ -1047,15 +1065,7 @@ impl DocumentResourceFetcher {
                 let disabled = node.FindAttribute("disabled").is_some();
                 let disposition =
                     html_parser::link_style::ClassifyStyleSheetLink(attr("rel"), attr("type"), disabled);
-                let signature = format!(
-                    "{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}",
-                    attr("href"),
-                    attr("rel"),
-                    attr("type"),
-                    disabled,
-                    attr("title"),
-                    attr("media")
-                );
+                let signature = crate::LinkStyleSignature(node);
                 let previous = document.StyleState().link_style_requests.get(&id);
                 if previous.map(Rc::as_ref) == Some(signature.as_str()) {
                     continue;
@@ -1129,7 +1139,7 @@ impl DocumentResourceFetcher {
                     base: String::new(),
                     sheet: None,
                     imports: Vec::new(),
-                    import_failed: false,
+                    load_failed: false,
                     alternate: request.alternate,
                     title: request.title,
                     media: request.media,
@@ -1174,6 +1184,7 @@ impl DocumentResourceFetcher {
         base: &str,
     ) -> io::Result<StyleSheetImportLoad> {
         Ok(StyleSheetImportLoad {
+            failed: false,
             imports: self.StartStyleSheetImports(sheet, base)?,
         })
     }
@@ -1215,6 +1226,7 @@ impl DocumentResourceFetcher {
                 }),
             }
         }
+        load.failed |= !failures.is_empty();
         StyleSheetImportPoll {
             complete: load.imports.is_empty(),
             failures,
@@ -1316,21 +1328,13 @@ impl DocumentResourceFetcher {
                         pending.imports = imports;
                     }
                     Err(error) => {
-                        // A changed href may retry. Do not pin the failed signature as
-                        // a successful LinkStyle state.
-                        self.document.borrow_mut().GetDocumentMut().StyleStateMut()
-                            .link_style_requests.remove(&pending.owner_node_id);
-                        client
-                            .Host()
-                            .DidFailResource(&pending.url, &error.to_string());
-                        if client.HasJavaScript() {
-                            client.DispatchStyleSheetEvent(
-                                pending.owner_node_id,
-                                pending.signature.to_string(),
-                                false,
-                            );
-                        }
-                        continue;
+                        // LinkStyle::NotifyFinished (link_style.cc:116-134):
+                        // resource errors expose an empty sheet. Keep the
+                        // request registered until the owner actually changes.
+                        client.Host().DidFailResource(&pending.url, &error.to_string());
+                        pending.sheet = Some(self.ParseStyleSheet("", &pending.url));
+                        pending.base = pending.url.clone();
+                        pending.load_failed = true;
                     }
                 }
             } else if let Some(position) = pending
@@ -1360,7 +1364,7 @@ impl DocumentResourceFetcher {
                 match result {
                     Ok(imports) => pending.imports.extend(imports),
                     Err(error) => {
-                        pending.import_failed = true;
+                        pending.load_failed = true;
                         client
                             .Host()
                             .DidFailResource(&import.url, &error.to_string());
@@ -1377,15 +1381,17 @@ impl DocumentResourceFetcher {
                     pending.title.clone(),
                     pending.media.clone(),
                 );
-                let loaded = !pending.import_failed;
+                let loaded = !pending.load_failed;
                 match self.AddParsedStyleSheet(sheet, &pending.base) {
                     Ok(_) => {
-                        if client.HasJavaScript() {
-                            client.DispatchStyleSheetEvent(
+                        if client.HasJavaScript() && !pending.signature.is_empty() {
+                            let event = crate::LinkStyleEvent::new(
+                                self.document.borrow().GetDocument(),
                                 pending.owner_node_id,
-                                pending.signature.to_string(),
+                                pending.signature,
                                 loaded,
                             );
+                            client.DispatchStyleSheetEvent(event);
                         }
                     }
                     Err(error) => {
@@ -2710,7 +2716,7 @@ impl DocumentResourceFetcherClient for FontCompletionClient<'_> {
     fn DispatchImageEvent(&mut self, _: u64, _: bool) {
         unreachable!("font completion cannot dispatch an image event");
     }
-    fn DispatchStyleSheetEvent(&mut self, _: u64, _: String, _: bool) {
+    fn DispatchStyleSheetEvent(&mut self, _: crate::LinkStyleEvent) {
         unreachable!("font completion cannot dispatch a stylesheet event");
     }
     fn HasJavaScript(&self) -> bool {

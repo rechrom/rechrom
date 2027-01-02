@@ -164,6 +164,100 @@ def check_streamed(browser, url):
         page.close()
 
 
+def check_link_style(browser, url):
+    """A parser link activates its existing sheet from the completion task."""
+    page = host_page(browser, url)
+    html = """<!doctype html>
+<script>
+  const events = [];
+  let sheet;
+  function done(event) {
+    const link = event.target;
+    events.push([link.id, event.type, !!link.sheet]);
+    if (link.id === 'theme') {
+      sheet = link.sheet;
+      sheet.insertRule('body { --edit: kept }', sheet.cssRules.length);
+      link.media = 'all';
+    }
+  }
+  window.addEventListener('load', () => {
+    events.push(['window', 'load', false]);
+    const link = document.getElementById('theme');
+    const snapshots = [];
+    function sample() {
+      const css = getComputedStyle(document.body);
+      const values = ['theme', 'nested', 'print', 'edit'].map(
+        name => css.getPropertyValue('--' + name).trim());
+      snapshots.push([link.sheet === sheet, ...values]);
+    }
+    sample();
+    link.media = 'print';
+    sample();
+    link.removeAttribute('media');
+    sample();
+    setTimeout(() => fetch('/done', {method:'POST', body:JSON.stringify({
+      events, snapshots, count:document.styleSheets.length
+    })}), 100);
+  });
+</script>
+<link id="theme" rel="stylesheet" href="theme.css" media="print"
+      onload="done(event)" onerror="done(event)">
+<link id="second" rel="stylesheet" href="theme.css" media="print"
+      onload="done(event)" onerror="done(event)">
+<link id="missing" rel="stylesheet" href="missing.css"
+      onload="done(event)" onerror="done(event)">
+<link id="broken" rel="stylesheet" href="broken.css"
+      onload="done(event)" onerror="done(event)">
+<body>
+"""
+    page.evaluate("""async html => {
+        const {createBrowser} = await import('/rechrom/rechrom.js');
+        window.requests = [];
+        window.errors = [];
+        const css = {
+            '/theme.css': '@import "nested.css";body{--theme:yes}@media print{body{--print:yes}}',
+            '/nested.css': 'body{--nested:yes}',
+            '/broken.css': '@import "404.css";'
+        };
+        window.app = await createBrowser({
+            canvas: document.querySelector('canvas'), url: 'https://fixture.test/start',
+            onError: error => errors.push(String(error)),
+            transport: {async start({url, body}) {
+                const path = new URL(url).pathname;
+                if (path === '/start') return new Response(html, {headers: {'Content-Type':'text/html'}});
+                if (path === '/done') {
+                    window.result = JSON.parse(new TextDecoder().decode(body));
+                    return new Response('ok');
+                }
+                if (path.endsWith('.css')) requests.push(path);
+                return new Response(css[path] || '', {
+                    status: path in css ? 200 : 404,
+                    headers: {'Content-Type':'text/css'}
+                });
+            }}
+        });
+    }""", html)
+    try:
+        page.wait_for_function("window.result || errors.length", timeout=20000)
+        assert not page.evaluate("errors")
+        result = page.evaluate("result")
+        assert result["events"][-1] == ["window", "load", False], result
+        assert sorted(result["events"][:-1]) == [
+            ["broken", "error", True], ["missing", "error", True],
+            ["second", "load", True], ["theme", "load", True],
+        ], result
+        assert result["count"] == 4, result
+        active = [True, "yes", "yes", "", "kept"]
+        assert result["snapshots"] == [active, [True, "", "", "", ""], active], result
+        requests = page.evaluate("requests")
+        assert sorted(requests) == [
+            "/404.css", "/broken.css", "/missing.css", "/nested.css", "/theme.css"
+        ], requests
+    finally:
+        page.evaluate("app.dispose()")
+        page.close()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("url", nargs="?", default="http://127.0.0.1:8080/")
@@ -173,4 +267,5 @@ if __name__ == "__main__":
         browser = playwright.chromium.launch(executable_path=args.chromium)
         check(browser, args.url)
         check_streamed(browser, args.url)
+        check_link_style(browser, args.url)
         browser.close()

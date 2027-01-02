@@ -256,54 +256,19 @@ impl DocumentEngines {
     // than synchronously dispatches, HTMLLinkElement's load/error event. Preserve
     // the request signature so an event from an obsolete href cannot complete a
     // newer Rspack/Webpack stylesheet request on the same element.
-    pub(crate) fn QueueStyleSheetEvent(&self, id: u64, signature: String, loaded: bool) {
+    pub(crate) fn QueueStyleSheetEvent(&self, event: document_resources::LinkStyleEvent) {
         if !self.HasEventWindow() {
             return;
         }
-        let request = {
-            let owner = self.document.borrow();
-            let tree = owner.GetDocument();
-            if !tree.FindNodeById(id).is_some_and(|i| tree.Node(i).IsHTMLElement("link")) {
-                return;
-            }
-            // Removing and reconnecting the same element may leave every
-            // attribute unchanged. The new load still has a different owner.
-            tree.StyleState().link_style_requests.get(&id).cloned()
-        };
+        let id = event.id;
         let active = FrameEventTasks::Register(&self.events.style_sheet, id);
         self.PostEventTask(move |turn| {
             if !active.replace(false) {
                 return;
             }
-            let current_request = {
-                let owner = turn.doc.document.borrow();
-                let tree = owner.GetDocument();
-                tree.FindNodeById(id).is_some_and(|i| {
-                    let node = tree.Node(i);
-                    let attr = |name| {
-                        node.FindAttribute(name)
-                            .map_or("", |attribute| attribute.value.as_str())
-                    };
-                    let same_request = match (request.as_ref(), tree.StyleState().link_style_requests.get(&id)) {
-                        (Some(queued), Some(current)) => Rc::ptr_eq(queued, current),
-                        (None, None) => true, // Failed loads clear the signature before posting.
-                        _ => false,
-                    };
-                    same_request && tree.IsConnectedToDocument(i)
-                        && node.IsHTMLElement("link")
-                        && format!(
-                            "{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}",
-                            attr("href"),
-                            attr("rel"),
-                            attr("type"),
-                            node.FindAttribute("disabled").is_some(),
-                            attr("title"),
-                            attr("media")
-                        ) == signature
-                })
-            };
-            if current_request {
-                turn.DispatchEvent(id, |engine| ResourceElementEvent(engine, loaded));
+            let current = event.IsCurrent(turn.doc.document.borrow().GetDocument());
+            if current {
+                turn.DispatchEvent(id, |engine| ResourceElementEvent(engine, event.loaded));
             }
             FrameEventTasks::Finish(&turn.doc.events.style_sheet, id, &active);
         });

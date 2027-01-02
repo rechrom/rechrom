@@ -8055,7 +8055,7 @@ impl PersistentDocument {
             if attribute.namespace_uri.is_empty() && attribute.local_name == "id" {
                 self.ProcessElementRenderBlockingIdAttribute(element);
             }
-            self.LinkPreloadAttributeChanged(
+            self.LinkAttributeChanged(
                 element,
                 &attribute.local_name,
                 &attribute.namespace_uri,
@@ -8248,7 +8248,7 @@ impl PersistentDocument {
             &lifecycle_change.namespace,
         );
         self.FrameElementLoadingAttributeChanged(element, &lifecycle_change);
-        self.LinkPreloadAttributeChanged(
+        self.LinkAttributeChanged(
             element,
             &lifecycle_change.name,
             &lifecycle_change.namespace,
@@ -8728,7 +8728,7 @@ impl PersistentDocument {
             &lifecycle_change.name,
             &lifecycle_change.namespace,
         );
-        self.LinkPreloadAttributeChanged(
+        self.LinkAttributeChanged(
             element,
             &lifecycle_change.name,
             &lifecycle_change.namespace,
@@ -11214,6 +11214,19 @@ impl PersistentDocument {
         let children = self.arena[source].children.clone();
         for child in children {
             self.AppendChild(destination, child);
+        }
+    }
+
+    /// LinkStyle::Process(kMediaChange) -> ModifiedStyleSheetCandidateNode.
+    pub(crate) fn LinkStyleMediaChanged(&mut self, node: usize) {
+        let owner = self.arena[node].Id();
+        let media = self.arena[node].FindAttribute("media").map_or("", |a| a.value.as_str());
+        if let Some(sheet) = self.cssom.GetStyleSheetsMut(None).iter_mut()
+            .find(|sheet| sheet.owner_node_id == owner)
+        {
+            if sheet.SetMediaQueries(media) {
+                self.style_state.sheet_revision += 1;
+            }
         }
     }
 

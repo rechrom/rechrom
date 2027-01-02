@@ -41,7 +41,7 @@ impl PersistentDocument {
         self.LinkPreloads().take()
     }
 
-    pub(super) fn LinkPreloadAttributeChanged(&self, node: usize, name: &str, namespace: &str) {
+    pub(super) fn LinkAttributeChanged(&mut self, node: usize, name: &str, namespace: &str) {
         if namespace.is_empty()
             && matches!(
                 name,
@@ -57,6 +57,9 @@ impl PersistentDocument {
             )
             && self.IsConnectedToDocument(node)
         {
+            if name == "media" && self.Node(node).IsHTMLElement("link") {
+                self.LinkStyleMediaChanged(node);
+            }
             self.RecordLinkPreload(
                 node,
                 if name == "media" {

@@ -493,6 +493,11 @@ impl ScriptLoadClient for FrameScriptLoadClient {
                 .unwrap_or_else(|error| std::panic::panic_any(error));
         }
     }
+    fn DispatchStyleSheetEvent(&mut self, event: document_resources::LinkStyleEvent) {
+        if let Some((_, runtime)) = self.Owners() {
+            runtime.QueueStyleSheetEvent(event);
+        }
+    }
     fn DidApplyStyleSheet(&mut self, _: &str) {
         let Some((frame, runtime)) = self.Owners() else {
             return;

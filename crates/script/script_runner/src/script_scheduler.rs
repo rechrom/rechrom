@@ -66,6 +66,8 @@ pub trait ScriptLoadClient {
     }
     fn DidReportScriptError(&mut self, _error: &JavaScriptException) {}
     fn DidFailResource(&mut self, _url: &str, _error: &str) {}
+    /// Post the HTMLLinkElement task on the owning Window after sheet commit.
+    fn DispatchStyleSheetEvent(&mut self, _event: document_resources::LinkStyleEvent) {}
     // Diagnostic observers; no engine/runtime behavior is supplied by them.
     fn DidExecuteScript(&mut self, _script: ParserScript, _source_name: &str, _succeeded: bool) {}
     fn DidSkipScript(&mut self, _script: ParserScript, _script_type: &str) {}
@@ -85,6 +87,7 @@ enum PendingStyle {
         metadata: StyleSheetOwnerMetadata,
     },
     External {
+        signature: Option<Rc<str>>,
         url: String,
         resource: ResourceLoader,
         render_blocking: bool,
@@ -92,6 +95,7 @@ enum PendingStyle {
         metadata: StyleSheetOwnerMetadata,
     },
     Parsed {
+        signature: Option<Rc<str>>,
         sheet: cssom::CSSStyleSheet,
         base: String,
         imports: document_resources::StyleSheetImportLoad,
@@ -224,7 +228,11 @@ struct ParserHost(Rc<RefCell<ParserResources>>);
 impl ParserHost {
     // cpp: browser/browser.cc:852-892. The parser lends the live Document
     // for the request's frame security context; its arena is not reborrowed.
-    fn ObserveElement(&mut self, event: ParserElementEvent<'_>, document: Option<&Document>) {
+    fn ObserveElement(
+        &mut self,
+        event: ParserElementEvent<'_>,
+        document: Option<&Document>,
+    ) -> Option<Rc<str>> {
         let node = event.element;
         let attr = |name| node.FindAttribute(name).map_or("", |a| a.value.as_str());
         let mut resources = self.0.borrow_mut();
@@ -287,7 +295,9 @@ impl ParserHost {
                         ("pending_sheets", (resources.styles.len() + 1) as f64),
                     ],
                 );
+                let signature = document.map(|_| Rc::<str>::from(document_resources::LinkStyleSignature(node)));
                 resources.styles.push_back(PendingStyle::External {
+                    signature: signature.clone(),
                     registration: registration.clone(),
                     url,
                     resource,
@@ -299,6 +309,7 @@ impl ParserHost {
                         media: attr("media").to_owned(),
                     },
                 });
+                return signature;
             }
         } else if node.IsStyleElement() {
             let base = resources.base_url.clone();
@@ -331,6 +342,7 @@ impl ParserHost {
                 },
             });
         }
+        None
     }
 }
 
@@ -448,10 +460,15 @@ impl HTMLParserHost for ParserHost {
         } else {
             None
         };
-        self.ObserveElement(ParserElementEvent {
+        if let Some(signature) = self.ObserveElement(ParserElementEvent {
             element: document.Node(element),
             phase,
-        }, Some(document));
+        }, Some(document)) {
+            // Register before yielding the arena. A lifecycle walk while the
+            // parser is waiting must not create a second LinkStyle client.
+            let id = document.Node(element).Id();
+            document.StyleStateMut().link_style_requests.insert(id, signature);
+        }
         if phase == ParserElementPhase::kInserted && document.Node(element).IsHTMLElement("img") {
             let page = self.0.borrow().page.clone();
             if let Some(page) = page {
@@ -562,8 +579,27 @@ fn PollParserStyleSheets(
             return Ok(true);
         };
         let registration = pending.Registration();
-        let (mut sheet, base, imports_complete, render_blocking) = match pending {
+        let link = match &pending {
+            PendingStyle::External { signature: Some(request), metadata, .. } =>
+                Some((metadata.owner_node_id, request)),
+            PendingStyle::Parsed { signature: Some(request), sheet, .. } =>
+                Some((sheet.owner_node_id, request)),
+            _ => None,
+        };
+        if let Some((owner, request)) = link {
+            let current = |d: &Document| document_resources::IsCurrentLinkStyle(d, owner, request);
+            let connected = match parser.as_deref_mut() {
+                Some(parser) => parser.WithDocument(|d| current(d)),
+                None => current(document.borrow().GetDocument()),
+            };
+            if !connected {
+                continue;
+            }
+        }
+        let mut load_failed = false;
+        let (mut sheet, base, imports_complete, render_blocking, signature) = match pending {
             PendingStyle::Parsed {
+                signature,
                 sheet,
                 base,
                 mut imports,
@@ -584,6 +620,7 @@ fn PollParserStyleSheets(
                         .borrow_mut()
                         .styles
                         .push_front(PendingStyle::Parsed {
+                            signature,
                             registration: registration.clone(),
                             sheet,
                             base,
@@ -592,7 +629,8 @@ fn PollParserStyleSheets(
                         });
                     return Ok(false);
                 }
-                (sheet, base, true, render_blocking)
+                load_failed = imports.Failed();
+                (sheet, base, true, render_blocking, signature)
             }
             PendingStyle::Inline {
                 node,
@@ -618,9 +656,10 @@ fn PollParserStyleSheets(
                     },
                 };
                 metadata.Apply(&mut sheet);
-                (sheet, base, false, render_blocking)
+                (sheet, base, false, render_blocking, None)
             }
             PendingStyle::External {
+                signature,
                 url,
                 mut resource,
                 render_blocking,
@@ -644,6 +683,7 @@ fn PollParserStyleSheets(
                         .borrow_mut()
                         .styles
                         .push_front(PendingStyle::External {
+                            signature,
                             registration: registration.clone(),
                             url,
                             resource,
@@ -697,11 +737,8 @@ fn PollParserStyleSheets(
                         Ok((sheet, base))
                     })
                 };
-                match loaded.map(|(mut sheet, base)| {
-                    metadata.Apply(&mut sheet);
-                    (sheet, base)
-                }) {
-                    Ok((sheet, base)) => (sheet, base, false, render_blocking),
+                let (mut sheet, base) = match loaded {
+                    Ok(result) => result,
                     Err(error) => {
                         browser_tracing::instant_with_text(
                             "loading",
@@ -710,9 +747,14 @@ fn PollParserStyleSheets(
                             &[("owner_node", owner_node as f64)],
                         );
                         client.DidFailResource(&url, &error.to_string());
-                        continue;
+                        // CSSStyleSheetResource::SheetText returns empty on
+                        // network error. The owner still gets an error task.
+                        load_failed = true;
+                        (resources.borrow().ParseStyleSheet("", &url), url)
                     }
-                }
+                };
+                metadata.Apply(&mut sheet);
+                (sheet, base, false, render_blocking, signature)
             }
         };
         let owner_node = sheet.owner_node_id;
@@ -721,6 +763,7 @@ fn PollParserStyleSheets(
             if let Some(page) = &page {
                 let mut imports = page.StartStyleSheetImportLoad(&sheet, &base)?;
                 let poll = page.PollStyleSheetImportLoad(&mut imports);
+                load_failed |= imports.Failed();
                 for failure in poll.failures {
                     client.DidFailResource(&failure.url, &failure.error);
                 }
@@ -730,6 +773,7 @@ fn PollParserStyleSheets(
                         .borrow_mut()
                         .styles
                         .push_front(PendingStyle::Parsed {
+                            signature,
                             registration: registration.clone(),
                             sheet,
                             base,
@@ -749,12 +793,19 @@ fn PollParserStyleSheets(
             } else {
                 d.AppendStyleSheet(sheet);
             }
-            Ok::<_, io::Error>(())
+            // LinkStyle::NotifyLoadedSheetAndAllCriticalSubresources
+            // (link_style.cc:154-164). No event for an outstanding @import.
+            Ok::<_, io::Error>(signature.filter(|_| resources.borrow().scripting).map(|request| {
+                document_resources::LinkStyleEvent::new(d, owner_node, request, !load_failed)
+            }))
         };
-        if let Some(parser) = parser.as_deref_mut() {
-            parser.WithDocument(apply)?;
+        let event = if let Some(parser) = parser.as_deref_mut() {
+            parser.WithDocument(apply)?
         } else {
-            apply(document.borrow_mut().GetDocumentMut())?;
+            apply(document.borrow_mut().GetDocumentMut())?
+        };
+        if let Some(event) = event {
+            client.DispatchStyleSheetEvent(event);
         }
         browser_tracing::instant_with_text(
             "loading",
@@ -1251,139 +1302,11 @@ impl ScriptScheduler {
         realm: &JavaScriptRealm,
         client: &mut dyn ScriptLoadClient,
     ) -> io::Result<()> {
-        loop {
-            let pending = self.resources.borrow_mut().styles.pop_front();
-            let Some(pending) = pending else {
-                break;
-            };
-            let _registration = pending.Registration();
-            let loaded = match pending {
-                PendingStyle::Parsed {
-                    sheet,
-                    base,
-                    mut imports,
-                    ..
-                } => {
-                    let page = self
-                        .resources
-                        .borrow()
-                        .page
-                        .clone()
-                        .expect("parsed stylesheet imports require Page resources");
-                    loop {
-                        let poll = page.PollStyleSheetImportLoad(&mut imports);
-                        for failure in poll.failures {
-                            client.DidFailResource(&failure.url, &failure.error);
-                        }
-                        if poll.complete {
-                            break;
-                        }
-                        self.run_async(parser.as_deref_mut(), runtime, realm, client)?;
-                        std::thread::sleep(Duration::from_millis(1));
-                    }
-                    Ok((sheet, base, true))
-                }
-                PendingStyle::Inline {
-                    node,
-                    base,
-                    sheet,
-                    metadata,
-                    ..
-                } => {
-                    let read = |tree: &Document| {
-                        let index = tree
-                            .FindNodeById(node)
-                            .expect("inline style node retained in arena");
-                        let mut css = String::new();
-                        AppendText(tree, index, &mut css);
-                        let mut sheet = style::mutation::ParseCSSWithBaseIn(&css, &base, tree.StyleSheetAllocators());
-                        sheet.owner_node_id = node;
-                        sheet
-                    };
-                    let mut sheet = if let Some(sheet) = sheet {
-                        sheet
-                    } else if let Some(parser) = parser.as_deref_mut() {
-                        parser.WithDocument(|tree| read(tree))
-                    } else {
-                        read(self.document.borrow().GetDocument())
-                    };
-                    metadata.Apply(&mut sheet);
-                    Ok((sheet, base, false))
-                }
-                PendingStyle::External {
-                    url,
-                    mut resource,
-                    metadata,
-                    ..
-                } => {
-                    while !resource.Poll() {
-                        self.run_async(parser.as_deref_mut(), runtime, realm, client)?;
-                        std::thread::sleep(Duration::from_millis(1));
-                    }
-                    match RequireResponse(resource.TakeResult()).and_then(|response| {
-                        let base = if response.final_url.is_empty() {
-                            url.clone()
-                        } else {
-                            response.final_url.clone()
-                        };
-                        let css = DecodeText(&response)?;
-                        let mut sheet = self.resources.borrow().ParseStyleSheet(&css, &base);
-                        metadata.Apply(&mut sheet);
-                        Ok((sheet, base, false))
-                    }) {
-                        Ok(loaded) => Ok(loaded),
-                        Err(error) => {
-                            client.DidFailResource(&url, &error.to_string());
-                            Err(error)
-                        }
-                    }
-                }
-            };
-            if let Ok((mut sheet, base, imports_complete)) = loaded {
-                let page = self.resources.borrow().page.clone();
-                if !imports_complete {
-                    if let Some(page) = &page {
-                        let mut imports = page.StartStyleSheetImportLoad(&sheet, &base)?;
-                        if !imports.IsComplete() {
-                            CommitLoadingStyleSheet(
-                                page,
-                                &self.document,
-                                parser.as_deref_mut(),
-                                &sheet,
-                                &base,
-                            )?;
-                        }
-                        loop {
-                            let poll = page.PollStyleSheetImportLoad(&mut imports);
-                            for failure in poll.failures {
-                                client.DidFailResource(&failure.url, &failure.error);
-                            }
-                            if poll.complete {
-                                break;
-                            }
-                            self.run_async(parser.as_deref_mut(), runtime, realm, client)?;
-                            std::thread::sleep(Duration::from_millis(1));
-                        }
-                    }
-                }
-                if page.is_none() {
-                    ResolveCSSStyleSheetURLs(&mut sheet, &base)?;
-                }
-                let apply = |tree: &mut Document| {
-                    if let Some(page) = page {
-                        page.AddParsedStyleSheetToDocument(tree, sheet, &base)?;
-                    } else {
-                        tree.AppendStyleSheet(sheet);
-                    }
-                    Ok::<_, io::Error>(())
-                };
-                if let Some(parser) = parser.as_deref_mut() {
-                    parser.WithDocument(apply)?;
-                } else {
-                    apply(self.document.borrow_mut().GetDocumentMut())?;
-                }
-                client.DidApplyStyleSheet(&base);
-            }
+        // The synchronous adapter waits for the same LinkStyle completion
+        // path. Only its waiting policy differs from the task-driven parser.
+        while !PollParserStyleSheets(&self.resources, &self.document, parser.as_deref_mut(), client)? {
+            self.run_async(parser.as_deref_mut(), runtime, realm, client)?;
+            std::thread::sleep(Duration::from_millis(1));
         }
         Ok(())
     }

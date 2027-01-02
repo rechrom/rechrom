@@ -487,7 +487,7 @@ impl DocumentResourceFetcherClient for LayoutResourceClient {
     fn DispatchImageEvent(&mut self, _: u64, _: bool) {
         unreachable!("font completion cannot dispatch an image event");
     }
-    fn DispatchStyleSheetEvent(&mut self, _: u64, _: String, _: bool) {
+    fn DispatchStyleSheetEvent(&mut self, _: document_resources::LinkStyleEvent) {
         unreachable!("font completion cannot dispatch a stylesheet event");
     }
 }
@@ -540,9 +540,9 @@ impl DocumentResourceFetcherClient for FrameResourceClient {
             document.QueueImageEvent(id);
         }
     }
-    fn DispatchStyleSheetEvent(&mut self, id: u64, signature: String, loaded: bool) {
+    fn DispatchStyleSheetEvent(&mut self, event: document_resources::LinkStyleEvent) {
         if let Some(document) = self.document.upgrade() {
-            document.QueueStyleSheetEvent(id, signature, loaded);
+            document.QueueStyleSheetEvent(event);
         }
     }
 }
