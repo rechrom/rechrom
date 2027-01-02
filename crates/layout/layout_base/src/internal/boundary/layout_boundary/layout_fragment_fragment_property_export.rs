@@ -1155,9 +1155,18 @@ pub(crate) fn LiveFormControl(
             control.auto_focus_ring =
                 focused && layout_style.HasOutline() && layout_style.OutlineStyleIsAuto();
             control.autofilled = element.GetAutofillState() != dom_node::DOMAutofillState::kNotFilled;
-            control.value_ratio = (control.r#type
-                == Some(crate::internal::form_control_types::FormControlType::kInputRange))
-            .then(|| element.RatioValue());
+            // LayoutProgress::UpdateFromElement (layout_progress.cc:57-65).
+            // Export the live element position in the existing form-control
+            // payload. A range's step and default value don't apply to progress.
+            if control.is_progress {
+                if !control.indeterminate {
+                    control.value_ratio = Some(document.ProgressPosition(index));
+                }
+            } else if control.r#type
+                == Some(crate::internal::form_control_types::FormControlType::kInputRange)
+            {
+                control.value_ratio = Some(element.RatioValue());
+            }
             // ThemePainterDefault::PaintInnerSpinButton (theme_painter_
             // default.cc:732-736): `spin_up` when the SpinButtonElement's
             // GetUpDownState() is kUp and the element is hovered or active.

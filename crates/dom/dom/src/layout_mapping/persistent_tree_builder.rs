@@ -164,7 +164,7 @@ fn SelectDisplayedText(document: &Document, index: usize) -> String {
 }
 // Author shadow attachment consumes DOM's single active flat-tree view. UA
 // controls still have specialized owners below (source file nodes, synthesized
-// editor/slider/menu, and host-painted meter/progress). Preserve that existing
+// editor/slider/menu, and host-painted meter). Preserve that existing
 // projection until each adapter migrates together with its source shadow tree;
 // entering a control UA root here would duplicate content or source theme painting.
 // SVGUseElement owns real SVG descendants and uses ordinary flat-tree attachment.
@@ -179,7 +179,12 @@ pub(super) fn AttachmentChildren(
     // tree like an author shadow root. The closed content slot is a locked
     // LayoutBlockFlow whose assigned descendants keep their LayoutObjects, so
     // a ScopedForcedUpdate (getBoundingClientRect, offset*) lays them out.
-    if document.Node(index).IsHTMLElement("details") {
+    // html_progress_element.cc:49-60,153-168. The progress UA subtree
+    // replaces fallback text even when ProgressShadowElement::AdjustStyle
+    // hides it for a native LayoutProgress.
+    if document.Node(index).IsHTMLElement("details")
+        || document.Node(index).IsHTMLElement("progress")
+    {
         return document.FlatTreeChildren(index);
     }
     // cpp: multiple_fields_temporal_input_type_view.cc:283-307. A date/time

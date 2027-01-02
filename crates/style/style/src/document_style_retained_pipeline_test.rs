@@ -969,6 +969,71 @@ fn meter_ua_shadow_tree_routes_custom_pseudo_rules_to_retained_nodes() {
 }
 
 #[test]
+fn progress_shadow_follows_effective_appearance_across_restyle() {
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML(
+        "<!doctype html><progress id=p max=100 value=25>fallback</progress>",
+    );
+    let progress = node(&owner, "p");
+    let inner = owner
+        .GetDocument()
+        .UAShadowPseudoElement(progress, "-webkit-progress-inner-element")
+        .unwrap();
+    // html.css explicitly inherits box-sizing on the inner div. Keep the
+    // real dependency so the parent change exercises the normal recalc path.
+    let ua = ParseUserAgentCSS(
+        "div { display:block } \
+         progress { display:inline-block; appearance:auto; box-sizing:border-box } \
+         progress::-webkit-progress-inner-element { box-sizing:inherit }",
+    );
+    let mut engine = StyleEngine::for_document(
+        std::rc::Rc::new(icu_text::UnicodeProvider),
+        &owner,
+        Default::default(),
+        Default::default(),
+    );
+    for (css, native) in [
+        ("", true),
+        ("appearance:none", false),
+        ("appearance:auto", true),
+        ("appearance:auto;background:red", false),
+        ("", true),
+    ] {
+        owner.GetDocumentMut().SetAttribute(
+            progress,
+            DOMAttribute {
+                local_name: "style".into(),
+                value: css.into(),
+                ..Default::default()
+            },
+        );
+        engine
+            .UpdateWith(&mut owner, &media(800.0), std::slice::from_ref(&ua))
+            .unwrap();
+        let style = owner.GetDocument().ResolvedStyleFor(progress).unwrap();
+        assert_eq!(
+            style.ComputedStyle().unwrap().HasEffectiveAppearance(),
+            native,
+            "{css}"
+        );
+        let display = owner
+            .GetDocument()
+            .ResolvedStyleFor(inner)
+            .and_then(|style| style.ComputedStyle())
+            .map(|style| style.Display());
+        assert_eq!(
+            display.unwrap_or(EDisplay::kNone),
+            if native {
+                EDisplay::kNone
+            } else {
+                EDisplay::kBlock
+            },
+            "{css}"
+        );
+    }
+}
+
+#[test]
 fn progress_ua_shadow_tree_tracks_indeterminate_value_and_max() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner =

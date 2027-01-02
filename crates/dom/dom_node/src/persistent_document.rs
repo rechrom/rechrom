@@ -4891,27 +4891,30 @@ impl PersistentDocument {
             .filter(|value| value.is_finite())
     }
 
-    // cpp: html_progress_element.cc:92-133,166-168. Attribute presence owns
-    // determinate state. Parsed values are normalized exactly before the
-    // retained value element receives its author-equivalent inline lengths.
-    fn SyncProgressValueAppearance(&mut self, element: usize) {
-        let Some(&value_element) = self.progress_value_elements.get(&element) else {
-            return;
-        };
+    // HTMLProgressElement::value, max, position (html_progress_element.cc:106-145).
+    // Both the styled value element and the native theme read this position.
+    pub fn ProgressPosition(&self, element: usize) -> f64 {
+        if self.arena[element].FindAttribute("value").is_none() {
+            return -1.0;
+        }
         let maximum = self
             .ProgressFloatingPointAttribute(element, "max")
             .filter(|value| *value > 0.0)
             .unwrap_or(1.0);
-        let position = if self.arena[element].FindAttribute("value").is_none() {
-            -1.0
-        } else {
-            let value = self
-                .ProgressFloatingPointAttribute(element, "value")
-                .unwrap_or(0.0)
-                .max(0.0)
-                .min(maximum);
-            value / maximum
+        let value = self
+            .ProgressFloatingPointAttribute(element, "value")
+            .unwrap_or(0.0)
+            .clamp(0.0, maximum);
+        value / maximum
+    }
+
+    // HTMLProgressElement::DidElementStateChange and SetInlineSizePercentage
+    // (html_progress_element.cc:147-150,179-184).
+    fn SyncProgressValueAppearance(&mut self, element: usize) {
+        let Some(&value_element) = self.progress_value_elements.get(&element) else {
+            return;
         };
+        let position = self.ProgressPosition(element);
         self.SetAttribute(
             value_element,
             DOMAttribute {

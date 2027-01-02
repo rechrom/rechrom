@@ -300,6 +300,9 @@ use ControlColorId::*;
 // native_theme_base.h:263-275.
 const kBorderColors: [ControlColorId; 4] =
     [kDisabledBorder, kHoveredBorder, kBorder, kPressedBorder];
+// native_theme_base.h:270-271.
+const kFillColors: [ControlColorId; 4] =
+    [kDisabledFill, kHoveredFill, kFill, kPressedFill];
 const kAccentColors: [ControlColorId; 4] =
     [kDisabledAccent, kHoveredAccent, kAccent, kPressedAccent];
 const kCheckboxBackgroundColors: [ControlColorId; 4] = [
@@ -1445,23 +1448,16 @@ fn GetAccentColor(style: &ComputedStyle) -> Option<SkColor> {
 }
 
 // theme_painter_default.cc:93-165 GetContrastingColorFor /
-// CalculateColorSchemeForAccentColor / GetColorSchemeForAccentColor for the
-// checkbox and radio parts; returns whether the dark scheme is used.
-fn GetDarkModeForCheckboxAccentColor(
+// CalculateColorSchemeForAccentColor / GetColorSchemeForAccentColor.
+fn GetDarkModeForAccentColor(
     dark_mode: bool,
     accent_color: Option<SkColor>,
-    state: State,
+    adjacent: ControlColorId,
 ) -> bool {
     let Some(accent_color) = accent_color else {
         return dark_mode;
     };
-    let contrasting = |dark: bool| {
-        if state == State::kDisabled {
-            GetControlColor(kDisabledCheckboxBackground, dark)
-        } else {
-            GetControlColor(kCheckboxBackground, dark)
-        }
-    };
+    let contrasting = |dark: bool| GetControlColor(adjacent, dark);
     let contrast_with_light = color_utils::GetContrastRatio(accent_color, contrasting(false));
     let contrast_with_dark = color_utils::GetContrastRatio(accent_color, contrasting(true));
     if dark_mode {
@@ -1480,8 +1476,8 @@ fn GetDarkModeForCheckboxAccentColor(
 
 // ---------------------------------------------------------------------------
 // The pre-translation drawing still used for the appearances whose
-// ThemePainterDefault inputs (slider thumb position, LayoutProgress value
-// and animation, the search-cancel images) are
+// ThemePainterDefault inputs (slider thumb position, indeterminate progress
+// animation, the search-cancel images) are
 // not yet carried to Paint.
 
 // cpp: paint/theme_painter.cc:12-18
@@ -1664,8 +1660,20 @@ impl<'n, 'f, 'c, 'o> ThemePainter<'n, 'f, 'c, 'o> {
                 }
                 false
             }
-            AppearanceValue::kProgressBar
-            | AppearanceValue::kSliderHorizontal
+            AppearanceValue::kProgressBar => {
+                if !control.is_progress {
+                    return true;
+                }
+                if visible {
+                    if let Some(position) = control.value_ratio {
+                        Self::PaintDeterminateProgressBar(&canvas, &control, style, &rect, position);
+                    } else {
+                        self.PaintPendingPart(&canvas, &control, style, &rect);
+                    }
+                }
+                false
+            }
+            AppearanceValue::kSliderHorizontal
             | AppearanceValue::kSliderVertical
             | AppearanceValue::kSliderThumbHorizontal
             | AppearanceValue::kSliderThumbVertical
@@ -1775,7 +1783,7 @@ impl<'n, 'f, 'c, 'o> ThemePainter<'n, 'f, 'c, 'o> {
         // `accent_color` is drawn adjacent to the part; the color scheme is
         // chosen to guarantee contrast between them.
         if button.checked && state != State::kDisabled {
-            dark_mode = GetDarkModeForCheckboxAccentColor(dark_mode, accent_color, state);
+            dark_mode = GetDarkModeForAccentColor(dark_mode, accent_color, kCheckboxBackground);
         }
         if is_checkbox {
             NativePaintCheckbox(
@@ -1817,6 +1825,101 @@ impl<'n, 'f, 'c, 'o> ThemePainter<'n, 'f, 'c, 'o> {
             &button,
             style.DarkColorScheme(),
         );
+    }
+
+    // ThemePainterDefault::PaintProgressBar, DeterminateProgressValueRectFor
+    // and DirectionFlippingScope (theme_painter_default.cc:182-219,763-804).
+    fn PaintDeterminateProgressBar(
+        canvas: &ThemeCanvas<'_, '_, '_, '_>,
+        control: &layout::result::FormControlPaintData,
+        style: &ComputedStyle,
+        rect: &IntRect,
+        position: f64,
+    ) {
+        let horizontal = style.IsHorizontalWritingMode();
+        let length = if horizontal { rect.width } else { rect.height };
+        let value_length = (length as f64 * position) as i32;
+        let state = GetWebThemeState(control);
+        let accent = GetAccentColor(style);
+        let dark = GetDarkModeForAccentColor(style.DarkColorScheme(), accent, kFill);
+
+        let item = |kind| DisplayItem {
+            r#type: kind,
+            phase: canvas.phase,
+            node_id: canvas.node_id(),
+            ..Default::default()
+        };
+        canvas.Append(item(DisplayItemType::kSave));
+        // DirectionFlippingScope (theme_painter_default.cc:182-205)
+        // transforms the entire native part including the AA clip and stroke.
+        let end = style.GetWritingDirection().InlineEnd();
+        if matches!(end, PhysicalDirection::kLeft | PhysicalDirection::kUp) {
+            let mut flip = item(DisplayItemType::kConcat);
+            if end == PhysicalDirection::kLeft {
+                flip.transform.values[0] = -1.0;
+                flip.transform.values[12] = 2.0 * rect.x as f64 + rect.width as f64;
+            } else {
+                flip.transform.values[5] = -1.0;
+                flip.transform.values[13] = 2.0 * rect.y as f64 + rect.height as f64;
+            }
+            canvas.Append(flip);
+        }
+
+        // NativeThemeBase::PaintProgressBar and AlignSliderTrack (is_value
+        // false for both rectangles). native_theme_base.cc:47-84,115-125,802-861.
+        const kSliderTrackThickness: f32 = 8.0;
+        const kSliderThumbThickness: f32 = 16.0;
+        let mut track = rect.ToSkRect();
+        let cross = if horizontal {
+            track.height()
+        } else {
+            track.width()
+        };
+        let thickness = cross * kSliderTrackThickness / kSliderThumbThickness;
+        let inset = (cross - thickness) * 0.5;
+        track = if horizontal {
+            track.makeInset(0.0, inset)
+        } else {
+            track.makeInset(inset, 0.0)
+        };
+        let radius = 40.0;
+        let mut flags = PaintFlags::new();
+        flags.anti_alias = true;
+        flags.color = GetControlColorForState(kFillColors, state, dark);
+        canvas.drawRoundRect(&track, radius, flags);
+
+        let mut value = track;
+        let extent = if value_length > 0 {
+            value_length.max(2) as f32
+        } else {
+            0.0
+        };
+        if horizontal {
+            value.right = value.left + extent;
+        } else {
+            value.bottom = value.top + extent;
+        }
+        canvas.Append(DisplayItem {
+            rect: canvas.MapRect(&track),
+            corner_radius: radius as f64,
+            corner_radii: UniformCornerRadii(radius as f64),
+            antialias: true,
+            ..item(DisplayItemType::kClipRoundedRect)
+        });
+        flags.color = GetAccentOrControlColorForState(accent, kAccentColors, state, dark);
+        canvas.drawRect(&value, &flags);
+
+        // native_theme_base.h:274-276, color_provider_utils.cc:702-706,786-794.
+        let border = GetControlColorForState(kBorderColors, state, dark);
+        flags.color = if dark || state == State::kDisabled {
+            border
+        } else {
+            SkColorSetA(border, 0x80)
+        };
+        let width = AdjustBorderWidthByZoom(kBorderWidth, style.EffectiveZoom());
+        flags.stroke_width = Some(width);
+        canvas.drawRoundRect(&track.makeInset(width * 0.5, width * 0.5), radius, flags);
+        canvas.Append(item(DisplayItemType::kRestore));
     }
 
     // ThemePainterDefault::PaintTextField (theme_painter_default.cc:439-475),
@@ -2120,18 +2223,6 @@ impl<'n, 'f, 'c, 'o> ThemePainter<'n, 'f, 'c, 'o> {
             AppearanceValue::kProgressBar => {
                 let radius = (minimum * 0.25).min(4.0);
                 paint_frame(disabled_fill, radius);
-                let ratio = control.value_ratio.unwrap_or(0.0).clamp(0.0, 1.0);
-                let mut value = Inset(box_rect, one * 2.0);
-                if style.IsHorizontalWritingMode() {
-                    value.width *= ratio;
-                    if !style.IsLeftToRightDirection() {
-                        value.x = box_rect.x + box_rect.width - one * 2.0 - value.width;
-                    }
-                } else {
-                    value.height *= ratio;
-                    value.y = box_rect.y + box_rect.height - one * 2.0 - value.height;
-                }
-                canvas.Fill(value, accent, (radius - one * 2.0).max(0.0));
             }
             _ => {}
         }

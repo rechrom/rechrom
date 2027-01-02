@@ -123,9 +123,10 @@ use style_contracts::values::{
     CompatibilityMode, DOMNodeType, DOMShadowRootMode, DateTimeCustomStyleError,
     DateTimeCustomStyleTextMetrics,
 };
-use style_contracts::style_document::{ImageFallbackPart, StyleNodeView};
+use style_contracts::style_document::{ImageFallbackPart, StyleDocument, StyleNodeView};
 use foundation::{AtomicString, Persistent};
 use layout_style::style::{
+    appearance::AppearanceValue,
     computed_style::ComputedStyle,
     html_image_fallback_helper::{self as image, ImageFallbackHostFacts},
 };
@@ -195,10 +196,8 @@ fn AppendLiteral(document: &dyn IStyleDocument, parent: usize, text: &mut Vec<u1
     }
 }
 
-// DateTimeEditElement::CustomStyleForLayoutObject cc:545-576. Only literals
-// need textContent. The native field candidates are already stored as UTF-16.
 pub(super) fn AdjustControlStyle(
-    document: &dyn IStyleDocument,
+    document: &StyleDocument,
     index: usize,
     view: StyleNodeView<'_>,
     style: Persistent<ComputedStyle>,
@@ -208,6 +207,33 @@ pub(super) fn AdjustControlStyle(
     if let Some(part) = view.ImageFallbackPart() {
         return Ok(AdjustImageStyle(document, index, view, style, part));
     }
+    // ProgressShadowElement::AdjustStyle (progress_shadow_element.cc:48-57).
+    // Use the host's effective appearance after theme adjustment. A styled
+    // progress can have appearance:auto and still paint its shadow children.
+    if matches!(
+        view.ShadowPseudoId(),
+        Some("-webkit-progress-inner-element" | "-webkit-progress-bar" | "-webkit-progress-value")
+    ) {
+        if let Some(host) = document
+            .OwnerShadowHost(index)
+            .map(|host| document.Query(host))
+            .filter(|host| host.node.IsHTMLElement("progress"))
+            .and_then(|host| host.style?.ComputedStyle())
+        {
+            let appearance = host.EffectiveAppearance();
+            if appearance != AppearanceValue::kNone
+                && !(foundation::RuntimeEnabledFeatures::AppearanceBaseEnabled()
+                    && appearance == AppearanceValue::kBase)
+            {
+                let mut builder = ComputedStyleBuilder::from_style(unsafe { &*style.Get() });
+                builder.SetDisplay(EDisplay::kNone);
+                return Ok(Persistent::from_ptr(builder.TakeStyle().cast_mut()));
+            }
+        }
+        return Ok(style);
+    }
+    // DateTimeEditElement::CustomStyleForLayoutObject cc:545-576. Only literals
+    // need textContent. The native field candidates are already stored as UTF-16.
     let Some(metrics) = metrics else {
         return Ok(style);
     };
