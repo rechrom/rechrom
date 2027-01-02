@@ -33,6 +33,32 @@ function test() {
       all[0] === document.documentElement, all(0) === all.item('0'),
       single, count, both.length, all.length - before, all instanceof HTMLAllCollection];
   });
+  // A detached form owns its radios. Move a nested checked input
+  // between two detached owners and then remove it from both.
+  observe('formRadios', () => {
+    const form = document.createElement('form'), other = document.createElement('form');
+    const radio = '<input type="radio" name="g" checked>';
+    form.innerHTML = radio;
+    other.innerHTML = radio;
+    const a = form.firstChild, b = other.firstChild;
+    const box = document.createElement('div');
+    box.innerHTML = '<div>' + radio + '</div>';
+    const c = box.firstChild.firstChild;
+    const state = () => [a.checked, b.checked, c.checked];
+    const states = [state()];
+    form.appendChild(box);
+    states.push(state());
+    other.insertBefore(box, b);
+    states.push(state());
+    a.checked = true;
+    states.push(state());
+    other.removeChild(box);
+    b.checked = true;
+    states.push(state());
+    form.appendChild(box);
+    states.push(state());
+    return states;
+  });
   // Build a table off-document, as a dialog template does. Keep the live
   // collections across insertions, reparenting and removal.
   observe('table', () => {
@@ -219,6 +245,8 @@ def check(browser, url):
         assert result == {
             "all": ["undefined", False, True, False, True, True, False,
                     True, True, True, 2, 1, 1, True],
+            "formRadios": [[True, True, True], [False, True, True], [False, False, True],
+                           [True, False, True], [True, True, True], [False, True, True]],
             "table": [True, True, 3, True, 1, 0, True, 1, 2, 0, True, 1, -1, 1, -1, 2],
             "emptyTable": [1, True, True], "cellRange": "IndexSizeError",
             "attributes": ["data-a", "data-a", "first", 7, True, "second", True, "third", True, True],

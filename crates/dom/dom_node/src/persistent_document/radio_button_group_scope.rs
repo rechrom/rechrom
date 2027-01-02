@@ -83,6 +83,23 @@ impl PersistentDocument {
         }
         Some((self.RadioGroupScopeFor(input)?, name))
     }
+    /// ListedElement::ResetFormOwner (listed_element.cc:314-353) resolves
+    /// form= by ID only while connected. In a detached tree only the
+    /// inserted/removed subtree can gain or lose a form ancestor. Walk it in
+    /// DOM order to deliver HTMLInputElement::WillChangeForm / DidChangeForm
+    /// membership changes (html_input_element.cc:1897-1984).
+    pub(super) fn SynchronizeDetachedRadioSubtree(&mut self, root: usize) {
+        let mut current = Some(root);
+        while let Some(node) = current {
+            if self.arena[node].class.IsHTMLInputElement()
+                && self.RadioInputNeedsSynchronization(node)
+            {
+                self.SynchronizeRadioInput(node);
+            }
+            current = self.NextNodeWithin(node, Some(root), false);
+        }
+    }
+
     /// Called by the DOM's form/ID/tree mutation producer, never by an event
     /// query. Unchanged members retain their group and last-focus identity.
     /// FormObserverElements is the existing retained listed-control index.
@@ -91,7 +108,8 @@ impl PersistentDocument {
     /// InsertedInto / RemovedFrom / attribute / form-owner hooks
     /// (html_input_element.cc:1897-2023, radio_button_group_scope.cc:
     /// 207-262); an unrelated tree change visits no radio. This conservative
-    /// index runs on every children change, so it first keeps only the inputs
+    /// index covers connected tree changes including external form=
+    /// references. It first keeps only the inputs
     /// whose membership, required flag or checkedness disagrees with their
     /// group (normally none), and orders only those in tree order. Processing
     /// one of them never makes a consistent input inconsistent: it only

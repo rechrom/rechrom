@@ -11565,7 +11565,7 @@ impl PersistentDocument {
         self.UpdateDirectionalitySlots(parent);
         self.RefreshSelectSuggestedValues();
     }
-    fn RecordChildrenChange(&mut self, parent: usize) {
+    fn RecordChildrenChange(&mut self, parent: usize, changed: Option<usize>) {
         self.PrunePastFormNames();
         self.RecordFragmentAnchorContentChanged();
         self.InvalidateDocumentImagesCollection(parent);
@@ -11595,14 +11595,13 @@ impl PersistentDocument {
         // HTMLInputElement::ResetListAttributeTargetObserver. Mutations in a
         // detached fragment cannot change the active document's form/ID target
         // observers. Attachment/removal still notifies the connected parent.
-        if !self.IsConnectedToDocument(parent) {
-            self.SynchronizeRadioGroups();
-        }
         if self.IsConnectedToDocument(parent) {
             let _trace = trace_event::span("dom", "DOM.InvalidateFormObservers");
             self.InvalidateDatalistInputs();
             self.InvalidateRadioInputs();
             self.InvalidateDefaultPseudoCandidates();
+        } else if let Some(child) = changed {
+            self.SynchronizeDetachedRadioSubtree(child);
         }
         self.InvalidateAncestorSelectContainsInput(parent);
         self.UpdateAutoDirectionalityAncestors(Some(parent));
@@ -11798,7 +11797,7 @@ impl PersistentDocument {
         boundary: Option<crate::style_state::ChildrenChangeBoundary>,
         changed: Option<usize>,
     ) {
-        self.RecordChildrenChange(parent);
+        self.RecordChildrenChange(parent, changed);
         self.RecordChildrenBoundary(parent, boundary);
         self.RecordHasChangedChild(parent, changed);
         if !self.ShouldRecordStyleChange(parent) {
@@ -11813,7 +11812,7 @@ impl PersistentDocument {
         child: usize,
         previous_last: Option<usize>,
     ) {
-        self.RecordChildrenChange(parent);
+        self.RecordChildrenChange(parent, Some(child));
         self.RecordChildrenBoundary(
             parent,
             Some(crate::style_state::ChildrenChangeBoundary {
