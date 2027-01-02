@@ -319,14 +319,18 @@ fn ValidateReplayResources(resources: Option<&PaintResources>) {
     for image in resources.images.iter() {
         let width = image.width as usize;
         let height = image.height as usize;
-        let dimensions_fit = width != 0 && height != 0 && width <= usize::MAX / 4 / height;
+        // SVGImage::DataChanged (svg_image.cc:917-925) can publish
+        // zero intrinsic dimensions. Its document record has no RGBA grid.
+        let dimensions_fit = if width == 0 || height == 0 {
+            image.IsDocumentImage()
+        } else {
+            width <= usize::MAX / 4 / height
+        };
         let bitmap_valid = image
             .BitmapPixels()
             .is_none_or(|pixels| dimensions_fit && pixels.len() == width * height * 4);
         if image.id == 0
             || !image_ids.insert(image.id)
-            || image.width == 0
-            || image.height == 0
             || !image.resolution_scale.is_finite()
             || image.resolution_scale <= 0.0
             || !dimensions_fit
