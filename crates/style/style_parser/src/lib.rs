@@ -80,6 +80,7 @@ pub mod font_face_descriptors;
 
 pub mod cssom_utils;
 pub mod css_repeat_value;
+mod longhand_initial_values;
 pub mod style_property_serializer;
 
 pub mod execution_context;

@@ -1,6 +1,6 @@
 //! style_property_serializer.cc:2771-3027.
 use super::basic::{AppendValue, IsIdentifier};
-use super::border::InitialSpecified;
+use crate::longhand_initial_values::InitialSpecified;
 use super::{CSSValueID, Id, Shorthand, String, StylePropertySerializer, Value};
 use crate::{cssom_utils, css_values::CSSValueList};
 fn List(value: &Value) -> Option<&CSSValueList> {
