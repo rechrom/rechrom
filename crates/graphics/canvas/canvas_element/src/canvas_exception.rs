@@ -26,14 +26,3 @@ pub enum CanvasException {
     /// failed readback).
     NotReadableError(String),
 }
-
-impl From<crate::canvas_path::CanvasPathException> for CanvasException {
-    fn from(exception: crate::canvas_path::CanvasPathException) -> Self {
-        match exception {
-            crate::canvas_path::CanvasPathException::IndexSizeError(message) => {
-                Self::IndexSizeError(message)
-            }
-            crate::canvas_path::CanvasPathException::RangeError(message) => Self::RangeError(message),
-        }
-    }
-}

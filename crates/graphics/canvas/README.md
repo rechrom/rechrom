@@ -5,27 +5,42 @@ ownership, the Canvas2D context and its drawElementImage recorder, and the
 immutable frames and child records canvas hands to Paint, Layerize and
 Raster. Chromium revision `6c1d401fcca5e1b0030563a90c2f2bba168e0c15`.
 
-Other crates name only the `canvas` facade. It re-exports the same module
-paths (`canvas::canvas_2d`, `canvas::child_paint_record`,
-`canvas::draw_element_image`, `canvas::html_canvas_element`, ...) and root
-types it had as a single package.
+DOM and WebGL use the `canvas_element` facade. The full `canvas` facade
+also exports the Canvas2D recorder and bitmaprenderer for script and raster.
 
 ## Packages
 
-Dependencies point down this list. Internal packages never name the facade.
-
-| Package | Blink area | Contents |
-|---|---|---|
-| `canvas_resource` | `platform/graphics/canvas_resource*`, StaticBitmapImage | `CanvasPixelSnapshot` (a context's immutable output) and `CanvasPaintResource` (the frame Layout/Paint/Raster consume). |
-| `canvas_record` | cc PaintRecord leases for canvas children | `CanvasElementIdentity`, `CanvasChildPaintRecord`, `CanvasRecordReadLease` / `CanvasRecord`, `CanvasChildRecordPublication`, `CanvasDocumentIdentity`, `CanvasSnapshotReplacement`, `CanvasRecordWithSnapshots`. |
-| `canvas_2d` | `core/html/canvas`, `modules/canvas/canvas2d`, `platform/geometry/path_builder` | `HTMLCanvasElementState`, `CanvasRenderingContext` / `CanvasContextFactory` / `CanvasContextType`, `CanvasContextCreationAttributesCore`, `CanvasDrawnElementOrder`, `CanvasRenderingContext2D` (`canvas_2d`: BaseRenderingContext2D's state stack, transforms, styles, rect / path / image / text draws, clip, hit tests, getImageData / putImageData, the Draw / CompositedDraw pipeline recording `Canvas2DOp`s, `RestoreMatrixClipStack` after each flush) with its `Canvas2DHost` / `Canvas2DBackend` services, `CanvasRenderingContext2DState` and its keyword values, `CanvasStyle` and colour parsing (`canvas_style`, over `css_parser`'s colour parser), `CanvasGradient`, `CanvasPattern` and the `Canvas2DImage` source frame, `ImageDataBuffer`, `TextMetrics`, `CanvasException`, `DrawElementImage`, `CanvasPath` (`canvas_path`), `Path2D` (`path_2d`) and Blink's platform `Path` / `PathBuilder` over the translated SkPath (`path_builder`; the `foundation` geometry root names no Skia). |
-| `canvas` | facade | Re-exports only. |
+| Package | Responsibility |
+|---|---|
+| `canvas_resource` | Immutable `Canvas2DImage`, `CanvasPixelSnapshot` and `CanvasPaintResource` frames. |
+| `canvas_record` | Element and document identities, child paint records, publication and read leases. |
+| `canvas_element` | HTMLCanvasElement and OffscreenCanvas context ownership, dimension parsing, resizing, placeholders, child geometry and frame publication. |
+| `canvas_2d` | 2D and bitmaprenderer context implementations, drawing state, paths over SkPath, image operations, text and drawElementImage recording. |
+| `canvas` | Full facade over `canvas_element` and `canvas_2d`. |
 
 ```text
-canvas (facade)
-  -> canvas_2d -> canvas_record -> canvas_resource
-                -> canvas_resource
+DOM, WebGL ──> canvas_element ──> canvas_record ──> canvas_resource
+                     ↑                                   ↑
+canvas ──────> canvas_2d ────────────────────────────────┘
 ```
+
+## Context ownership
+
+`GetCanvasRenderingContext` selects a single context family. It calls the
+injected factory only for an unclaimed canvas. A failed creation leaves the
+canvas available. Repeated requests for the selected family use the same
+context. Only its implementation knows the concrete owner type.
+
+```rust
+let mut factory = Canvas2DContextFactory::new(host, backend);
+let mut element = HTMLCanvasElementState::new(300, 150);
+element.GetCanvasRenderingContext(&mut factory, "2d", attributes)?;
+let handle = element.ContextHandle::<CanvasRenderingContext2D>()?;
+```
+
+`CanvasContextHandle::FromContext` checks the owner type and clones the
+shared handle. Pixels and the drawing state stay with the same owner.
+Factories retain no extra handle. The same rule applies on worker threads.
 
 ## Boundaries
 
@@ -40,8 +55,8 @@ canvas (facade)
   `CanvasPaintResource` frames (a 2D canvas republishes the same pixel
   `Arc` while its content revision is unchanged) and published child
   records, shared by `Arc`.
-- Canvas2D values it names below itself are roots only: `css_parser`'s
-  colour parser (ParseCanvasColorString) and `font_engine`'s
+- Canvas2D uses `css_parser`'s
+  colour parser (ParseCanvasColorString) and `font_contracts`'
   FontDescription / PlainTextPaint values.
 - Canvas names no other engine: never `webapi`, `javascript`, DOM, Layout,
   Paint, compositor or raster (guard: `tools/crate_ladder`

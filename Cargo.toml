@@ -251,6 +251,7 @@ members = [
     "crates/graphics/canvas/canvas",
     "crates/graphics/canvas/canvas_resource",
     "crates/graphics/canvas/canvas_record",
+    "crates/graphics/canvas/canvas_element",
     "crates/graphics/canvas/canvas_2d",
     "crates/script/webapi/fileapi",
     "crates/script/webapi/intersection_observer",

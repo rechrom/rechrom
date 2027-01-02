@@ -1,5 +1,6 @@
 //! Chromium cc/animation/scroll_offset_animations.{h,cc}:16-77.
-use compositor_tree::{geometry::Vector2dF, ElementId};
+use crate::ElementId;
+use gfx::geometry::Vector2dF;
 use std::collections::BTreeMap;
 #[derive(Clone, Copy)]
 pub struct ScrollOffsetAnimationUpdate {

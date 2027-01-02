@@ -425,21 +425,7 @@ fn Bilinear(image: &Canvas2DImage, u: f64, v: f64) -> [f32; 4] {
     out
 }
 
-/// image_bitmap.cc MakeBlankImage (:243-256): a transparent black frame
-/// of the crop (or resize) size.
-pub fn MakeBlankImage(width: u32, height: u32) -> Option<Canvas2DImage> {
-    let len = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
-    let mut pixels = Vec::new();
-    pixels.try_reserve_exact(len).ok()?;
-    pixels.resize(len, 0);
-    Canvas2DImage::new(
-        width,
-        height,
-        Arc::new(pixels.into()),
-        Canvas2DImageAlpha::Premultiplied,
-        true,
-    )
-}
+pub use canvas_resource::MakeBlankImage;
 
 /// ImageBitmap (image_bitmap.h): one immutable frame, or none once closed
 /// or transferred (is_neutered_).

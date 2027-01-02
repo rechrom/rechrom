@@ -1,5 +1,5 @@
 use crate::{ActiveInfo, ProgramLinkResult, ShaderCompileResult, WebGlGpuContext};
-use canvas::CanvasPixelSnapshot;
+use canvas_resource::CanvasPixelSnapshot;
 use core::ffi::{c_char, c_int, c_uint, c_void};
 use std::ffi::{CStr, CString};
 use std::ptr;

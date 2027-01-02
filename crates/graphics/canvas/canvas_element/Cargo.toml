@@ -1,0 +1,9 @@
+[package]
+name = "canvas_element"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+canvas_resource = { path = "../canvas_resource" }
+canvas_record = { path = "../canvas_record" }
+gfx = { path = "../../../base/gfx" }

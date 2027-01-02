@@ -1,1 +1,1 @@
-pub use compositor_tree::target_property::*;
+pub use compositor_animation::target_property::*;

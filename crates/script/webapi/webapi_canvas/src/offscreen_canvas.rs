@@ -26,6 +26,8 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use canvas::canvas_2d::CanvasRenderingContext2D;
+use canvas::image_bitmap_rendering_context::{ImageBitmapRenderingContext, ImageBitmapRenderingContextFactory};
 use canvas::offscreen_canvas::OffscreenCanvas;
 use canvas::CanvasContextType;
 use interaction::events::EventTarget;
@@ -228,10 +230,7 @@ impl<S: CanvasStore + ?Sized> OffscreenCanvasBinding<'_, S> {
                 {
                     return Ok(null);
                 }
-                let Some(context) = factory
-                    .TakeCreated()
-                    .or_else(|| object.canvas.RenderingContext2D())
-                else {
+                let Some(context) = object.canvas.ContextHandle::<CanvasRenderingContext2D>() else {
                     return Ok(null);
                 };
                 Rc::new(CanvasRenderingContext2DObject::Offscreen(
@@ -240,18 +239,14 @@ impl<S: CanvasStore + ?Sized> OffscreenCanvasBinding<'_, S> {
                 ))
             }
             CanvasContextType::BitmapRenderer => {
-                let mut factory =
-                    canvas::image_bitmap_rendering_context::ImageBitmapRenderingContextFactory::default();
+                let mut factory = ImageBitmapRenderingContextFactory;
                 if !object
                     .canvas
                     .GetCanvasRenderingContext(&mut factory, context_type, attributes)
                 {
                     return Ok(null);
                 }
-                let Some(context) = factory
-                    .TakeCreated()
-                    .or_else(|| object.canvas.BitmapRenderingContext())
-                else {
+                let Some(context) = object.canvas.ContextHandle::<ImageBitmapRenderingContext>() else {
                     return Ok(null);
                 };
                 // OffscreenCanvas::DidDraw of a placeholder's canvas asks for

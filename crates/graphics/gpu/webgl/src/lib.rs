@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use canvas::{
+use canvas_element::{
     CanvasContextCreationAttributesCore, CanvasContextFactory, CanvasContextType,
     CanvasPixelSnapshot, CanvasRenderingContext,
 };
@@ -1017,6 +1017,14 @@ impl WebGLRenderingContextState {
 struct CanvasWebGLContext {
     state: WebGLRenderingContextState,
 }
+
+impl canvas_element::CanvasContextHandle for WebGLRenderingContextState {
+    fn FromContext(context: &dyn CanvasRenderingContext) -> Option<Self> {
+        let owner = (context as &dyn std::any::Any).downcast_ref::<CanvasWebGLContext>()?;
+        Some(owner.state.clone())
+    }
+}
+
 impl CanvasRenderingContext for CanvasWebGLContext {
     fn GetContextType(&self) -> CanvasContextType {
         self.state.ContextType()
@@ -1044,14 +1052,8 @@ impl CanvasRenderingContext for CanvasWebGLContext {
 }
 
 #[derive(Default)]
-pub struct WebGLContextFactory {
-    created: Option<WebGLRenderingContextState>,
-}
-impl WebGLContextFactory {
-    pub fn TakeCreated(&mut self) -> Option<WebGLRenderingContextState> {
-        self.created.take()
-    }
-}
+pub struct WebGLContextFactory;
+
 impl CanvasContextFactory for WebGLContextFactory {
     fn Create(
         &mut self,
@@ -1076,7 +1078,6 @@ impl CanvasContextFactory for WebGLContextFactory {
             // therefore disables the effective mode (core attributes h:34-39).
             attributes.desynchronized &= state.0.borrow().gpu.SupportsLowLatencyPresentation();
             state.0.borrow_mut().creation_attributes = attributes;
-            self.created = Some(state.clone());
             Some(Box::new(CanvasWebGLContext { state }))
         }
         #[cfg(not(target_os = "macos"))]

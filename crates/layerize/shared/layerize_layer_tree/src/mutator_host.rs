@@ -17,7 +17,7 @@ use compositor_animation::{
 };
 pub use compositor_animation::ElementListType;
 pub use compositor_tree::LayerTreeHostId;
-use compositor_tree::target_property::Type as TargetProperty;
+use compositor_animation::target_property::Type as TargetProperty;
 use scroll_animation::{TimeDelta, TimeTicks};
 
 // Source: cc/trees/mutator_host_delegate.h:27-32.

@@ -30,7 +30,7 @@ pub use compositor_animation::keyframed_animation_curve::{
     KeyframedFloatAnimationCurve, KeyframedTransformAnimationCurve,
     TimingFunction as AnimationTimingFunction,
 };
-pub use compositor_tree::target_property::Type as AnimationTargetProperty;
+pub use compositor_animation::target_property::Type as AnimationTargetProperty;
 use crate::frame::assembly::{
     HostEngines, ILayerTreeHostEngine, IProxyImpl, LayerTreeHostEngine, LayerTreeHostInit, MutatorHost,
 };

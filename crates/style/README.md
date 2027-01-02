@@ -34,6 +34,14 @@ an adjusted description. Native layout recovers its own concrete font
 through `LayoutStyleFont` for shaping. Neither the style engine nor its
 shared computed values require the native font engine in production.
 
+## Graphics dependencies
+
+The DOM owns canvas elements through `canvas_element`. CSS animation planning
+uses the target properties and element identity exposed by `compositor_animation`.
+Neither path constructs a drawing context or imports compositor property trees.
+`style_three_doors` checks the transitive workspace dependencies. To inspect
+the production graph without test-only engines, run `cargo tree -p style -e normal`.
+
 ## Standalone style calculation
 
 The built-in DOM implements [IStyleDocument](../dom/dom_node/src/style_document.rs).

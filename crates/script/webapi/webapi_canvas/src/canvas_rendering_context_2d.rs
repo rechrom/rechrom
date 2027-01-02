@@ -355,28 +355,16 @@ pub fn GetContext2D<S: Path2DStore + ?Sized>(
 ) -> HostResult {
     let null = || webapi_bindings::host_result::value(HostValue::Null(JavaScriptNull));
     let owner = document.CanvasElementState(index);
-    let existing = owner.borrow().ContextType();
-    let context = match existing {
-        Some(canvas::CanvasContextType::Canvas2D) => owner.borrow().RenderingContext2D(),
-        Some(_) => return null(),
-        None => {
-            let Some(create) = create else {
-                return null();
-            };
-            let Some(mut factory) = create(document.Node(index).Id()) else {
-                return null();
-            };
-            let created = owner
-                .borrow_mut()
-                .GetCanvasRenderingContext(&mut factory, "2d", attributes)
-                .is_some();
-            if !created {
-                return null();
-            }
-            factory.TakeCreated()
+    // Resolve the page's factory only for an unclaimed element.
+    if owner.borrow().ContextType().is_none() {
+        let Some(mut factory) = create.and_then(|create| create(document.Node(index).Id())) else {
+            return null();
+        };
+        if owner.borrow_mut().GetCanvasRenderingContext(&mut factory, "2d", attributes).is_none() {
+            return null();
         }
-    };
-    let Some(context) = context else {
+    }
+    let Some(context) = owner.borrow().ContextHandle::<CanvasRenderingContext2D>() else {
         return null();
     };
     let object: Rc<dyn ScriptNativeObject> = Rc::new(CanvasRenderingContext2DObject {

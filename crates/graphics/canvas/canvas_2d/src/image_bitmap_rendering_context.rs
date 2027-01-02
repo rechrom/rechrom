@@ -161,6 +161,13 @@ impl ImageBitmapRenderingContext {
 /// The canvas-side owner of an ImageBitmapRenderingContext.
 struct ImageBitmapContextOwner(ImageBitmapRenderingContext);
 
+impl canvas_element::CanvasContextHandle for ImageBitmapRenderingContext {
+    fn FromContext(context: &dyn CanvasRenderingContext) -> Option<Self> {
+        let owner = (context as &dyn std::any::Any).downcast_ref::<ImageBitmapContextOwner>()?;
+        Some(owner.0.clone())
+    }
+}
+
 impl CanvasRenderingContext for ImageBitmapContextOwner {
     fn GetContextType(&self) -> CanvasContextType {
         CanvasContextType::BitmapRenderer
@@ -212,23 +219,12 @@ impl CanvasRenderingContext for ImageBitmapContextOwner {
     fn TransferToImageBitmap(&mut self) -> Option<Canvas2DImage> {
         self.0.TransferToImageBitmap()
     }
-    fn AsImageBitmapRenderingContext(&self) -> Option<&ImageBitmapRenderingContext> {
-        Some(&self.0)
-    }
 }
 
 /// ImageBitmapRenderingContext::Factory (the "bitmaprenderer" factory
 /// modules/canvas registers for HTMLCanvasElement and OffscreenCanvas).
 #[derive(Default)]
-pub struct ImageBitmapRenderingContextFactory {
-    created: Option<ImageBitmapRenderingContext>,
-}
-
-impl ImageBitmapRenderingContextFactory {
-    pub fn TakeCreated(&mut self) -> Option<ImageBitmapRenderingContext> {
-        self.created.take()
-    }
-}
+pub struct ImageBitmapRenderingContextFactory;
 
 impl CanvasContextFactory for ImageBitmapRenderingContextFactory {
     fn Create(
@@ -242,7 +238,6 @@ impl CanvasContextFactory for ImageBitmapRenderingContextFactory {
             return None;
         }
         let context = ImageBitmapRenderingContext::new(attributes, width, height);
-        self.created = Some(context.clone());
         Some(Box::new(ImageBitmapContextOwner(context)))
     }
 }

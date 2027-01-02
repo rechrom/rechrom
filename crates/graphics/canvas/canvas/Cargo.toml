@@ -5,4 +5,4 @@ edition = "2021"
 
 [dependencies]
 canvas_2d = { path = "../canvas_2d" }
-canvas_record = { path = "../canvas_record" }
+canvas_element = { path = "../canvas_element" }

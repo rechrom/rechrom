@@ -4,7 +4,8 @@
 use super::animation_events::AnimationEventCurve;
 use crate::gfx_keyframe_model as gfx;
 use scroll_animation::{TimeDelta, TimeTicks};
-use compositor_tree::{geometry::PointF, ElementId};
+use crate::ElementId;
+use ::gfx::geometry::PointF;
 pub use gfx::{Direction, FillMode, LimitDirection, Phase, RunState};
 #[cfg(debug_assertions)]
 use std::sync::atomic::{AtomicI32, Ordering};

@@ -5,20 +5,9 @@
 //! passes its actual immutable child record; no bitmap or DOM rendering is made
 //! by the geometry host. A Canvas2D recorder is still required to expose this API.
 use crate::CanvasElementIdentity;
-// The child record value lives in `canvas_record`, below this recorder.
-pub use canvas_record::CanvasChildPaintRecord;
+pub use canvas_element::{CanvasChildPaintRecord, DrawElementImageError, DrawElementImageGeometryHost};
 use std::{collections::BTreeMap, sync::Arc};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DrawElementImageError {
-    OffscreenCanvas,
-    RequiresLayoutSubtree,
-    NearestAncestorCanvas,
-    DrawableRequired,
-    NoCachedPaintRecord,
-    ClosedElementImage,
-    DifferentCanvas,
-}
 pub struct ElementImage<R: Clone> {
     record: Option<CanvasChildPaintRecord<R>>,
 }
@@ -95,19 +84,6 @@ pub struct ElementImageDraw<R> {
     pub source: ElementImageRect,
     pub destination: ElementImageRect,
     pub animated_image_frame_index_map: Option<Arc<BTreeMap<i32, usize>>>,
-}
-pub trait DrawElementImageGeometryHost {
-    fn CanvasIdentity(&self) -> CanvasElementIdentity;
-    fn VerifyElementEligibility(
-        &self,
-        element: CanvasElementIdentity,
-    ) -> Result<(), DrawElementImageError>;
-    fn UpdateDrawnElementGeometry(
-        &self,
-        element: CanvasElementIdentity,
-        transform: gfx::Transform,
-        update_hit_test_order: bool,
-    );
 }
 /// Specific source Canvas2D/recorder inputs. This interface is implemented by
 /// the owning context, rather than an embedding-provided drawing algorithm.

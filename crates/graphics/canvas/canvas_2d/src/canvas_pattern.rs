@@ -5,62 +5,12 @@
 #![allow(non_snake_case)]
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
 
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
 
 use crate::CanvasException;
 
-static NEXT_CANVAS_IMAGE_ID: AtomicU64 = AtomicU64::new(1);
-
-/// How a [`Canvas2DImage`]'s pixels store alpha.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Canvas2DImageAlpha {
-    Premultiplied,
-    Unpremultiplied,
-}
-
-/// The source image of drawImage / createPattern: one immutable RGBA8 frame
-/// (Blink's StaticBitmapImage from GetSourceImageForCanvas), shared by `Arc`
-/// with the record that draws it. `id` identifies the frame for raster
-/// caches; a new frame gets a new id.
-#[derive(Clone, Debug)]
-pub struct Canvas2DImage {
-    pub id: u64,
-    pub width: u32,
-    pub height: u32,
-    /// Tightly packed RGBA8 rows.
-    pub pixels: Arc<image_resource::PixelBuffer>,
-    pub alpha: Canvas2DImageAlpha,
-    /// CanvasImageSource::WouldTaintOrigin is false.
-    pub origin_clean: bool,
-}
-
-impl Canvas2DImage {
-    /// A frame over `pixels` (width * height * 4 bytes). None when the
-    /// storage does not hold the frame.
-    pub fn new(
-        width: u32,
-        height: u32,
-        pixels: Arc<image_resource::PixelBuffer>,
-        alpha: Canvas2DImageAlpha,
-        origin_clean: bool,
-    ) -> Option<Self> {
-        let len = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
-        if width == 0 || height == 0 || pixels.len() < len {
-            return None;
-        }
-        Some(Self {
-            id: NEXT_CANVAS_IMAGE_ID.fetch_add(1, Ordering::Relaxed),
-            width,
-            height,
-            pixels,
-            alpha,
-            origin_clean,
-        })
-    }
-}
+pub use canvas_resource::{Canvas2DImage, Canvas2DImageAlpha};
 
 /// Pattern::RepeatMode (platform/graphics/pattern.h).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

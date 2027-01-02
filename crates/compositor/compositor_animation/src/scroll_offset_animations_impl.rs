@@ -14,11 +14,8 @@ use super::{
     scroll_offset_animation_curve_factory::ScrollOffsetAnimationCurveFactory as Factory,
 };
 use scroll_animation::{TimeDelta, TimeTicks};
-use compositor_tree::{
-    geometry::{PointF, Vector2dF},
-    target_property::Type as Property,
-    ElementId,
-};
+use crate::{target_property::Type as Property, ElementId};
+use gfx::geometry::{PointF, Vector2dF};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},

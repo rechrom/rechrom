@@ -2,7 +2,7 @@
 // Copyright 2016 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
-use compositor_tree::target_property::TargetProperties;
+use crate::target_property::TargetProperties;
 // Source: cc/trees/property_animation_state.h:1-39;
 //         cc/trees/property_animation_state.cc:1-26.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

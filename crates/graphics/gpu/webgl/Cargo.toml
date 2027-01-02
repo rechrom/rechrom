@@ -4,5 +4,5 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-canvas = { path = "../../canvas/canvas" }
+canvas_element = { path = "../../canvas/canvas_element" }
 gpu_webgl = { path = "../gpu_webgl" }

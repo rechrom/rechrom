@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-use crate::canvas_pattern::Canvas2DImage;
+use canvas_resource::Canvas2DImage;
 use crate::offscreen_canvas::OffscreenCanvasFrame;
 
 /// The placeholders by id (GetPlaceholderCanvasRegistry).
