@@ -735,20 +735,39 @@ impl Pass for ThreeBoxApproxPass<'_> {
     ) {
         use core::arch::wasm32::*;
 
-        let mut cursor = self.cursors;
+        if n <= 0 {
+            return;
+        }
+        // SkBlurEngine.cpp:635-661 keeps the three cursors as pointers.
+        // Check their rings once per segment, including after resuming
+        // from the leading or trailing transparent part of a scanline.
+        for ring in 0..3 {
+            assert!(
+                self.starts[ring] <= self.cursors[ring]
+                    && self.cursors[ring] < self.ends[ring]
+                    && self.ends[ring] <= self.buffer.len()
+            );
+        }
+        let base = self.buffer.as_mut_ptr();
+        let starts = self.starts.map(|i| base.wrapping_add(i));
+        let ends = self.ends.map(|i| base.wrapping_add(i));
+        let mut cursor = self.cursors.map(|i| base.wrapping_add(i));
         let mut sum0 = unsafe { v128_load(self.fSum0.as_ptr().cast()) };
         let mut sum1 = unsafe { v128_load(self.fSum1.as_ptr().cast()) };
         let mut sum2 = unsafe { v128_load(self.fSum2.as_ptr().cast()) };
         let factor = u32x4_splat(self.fDivider.divisorFactor());
         let mut advance = |ring: usize, next: v128| {
-            let i = cursor[ring];
-            let slot = self.buffer[i].as_mut_ptr().cast::<v128>();
-            let old = unsafe { v128_load(slot) };
-            unsafe { v128_store(slot, next) };
-            cursor[ring] = if i + 1 < self.ends[ring] {
-                i + 1
+            // SAFETY: each cursor starts inside its nonempty ring. We
+            // advance by one [u32; 4] or wrap to the start before the
+            // next load. Only the comparison may use a one-past pointer.
+            let slot = cursor[ring];
+            let old = unsafe { v128_load(slot.cast()) };
+            unsafe { v128_store(slot.cast(), next) };
+            let following = slot.wrapping_add(1);
+            cursor[ring] = if following < ends[ring] {
+                following
             } else {
-                self.starts[ring]
+                starts[ring]
             };
             old
         };
@@ -781,7 +800,8 @@ impl Pass for ThreeBoxApproxPass<'_> {
             v128_store(self.fSum1.as_mut_ptr().cast(), sum1);
             v128_store(self.fSum2.as_mut_ptr().cast(), sum2);
         }
-        self.cursors = cursor;
+        // SAFETY: all cursors still point into the same scratch slice.
+        self.cursors = cursor.map(|p| unsafe { p.offset_from_unsigned(base) });
     }
 
     #[cfg(not(all(target_arch = "wasm32", not(skvx_disable_simd))))]
