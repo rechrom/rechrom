@@ -37,6 +37,18 @@ pub struct NativeDOMObject {
     pub object: Rc<dyn Any>,
 }
 
+/// The two ScriptWrappables held by ElementRareData for attributes.
+/// Called only at wrapper creation and retirement, not on each read.
+pub fn AttributeOwner(object: &dyn ScriptNativeObject) -> Option<u64> {
+    use dom::persistent_document::attr::{Attr, NamedNodeMap};
+    let native = object.AsAny().downcast_ref::<NativeDOMObject>()?;
+    match native.interface {
+        "Attr" => native.object.downcast_ref::<Attr>()?.OwnerElement(),
+        "NamedNodeMap" => Some(native.object.downcast_ref::<NamedNodeMap>()?.element),
+        _ => None,
+    }
+}
+
 impl ScriptNativeObject for NativeDOMObject {
     fn AsAny(&self) -> &dyn Any {
         self

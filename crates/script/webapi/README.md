@@ -2390,8 +2390,9 @@ Group 9 (routed, the last pending script):
   body (fragment_parser.cc:285-331).
 - Element.attributes: Chromium's attr.idl and named_node_map.idl are bound
   natively (`webapi_dom::named_node_map`): one NamedNodeMap per element and
-  one Attr per attribute (`AttrNodes`, held by the facade), detached Attrs
-  keep their value, setNamedItem(NS) / removeNamedItem(NS) with
+  one Attr per attribute in the DOM owner (`persistent_document::attr`).
+  The wrapper graph traces both directions while attached. Detached Attrs
+  keep their value. The bindings implement setNamedItem(NS) / removeNamedItem(NS) with
   InUseAttributeError / NotFoundError, indexed and named properties through
   the wrapper's property path, and an Attr's Node members (nodeType 2,
   nodeName, nodeValue / textContent, ownerDocument). Other Node members and

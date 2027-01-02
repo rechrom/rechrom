@@ -63,6 +63,7 @@ pub use hit_test_element::DOMHitTestElementKind;
 mod tree_scope_hit_test;
 mod element_check_visibility;
 pub use element_check_visibility::CheckVisibilityOptions as DOMCheckVisibilityOptions;
+pub mod attr;
 pub mod content_frames;
 mod editing_serialization_mutation;
 mod html_inner_text;
@@ -1603,6 +1604,7 @@ pub struct PersistentDocument {
     // AssignedSlot and drives canvas flat-tree lifecycle, not a second tree.
     slots_by_name: TrustedIdMap<usize, HashMap<SharedUTF16, HashSet<usize>>>,
     image_map_state: RefCell<html_image_map::ImageMapDocumentState>,
+    element_attributes: RefCell<TrustedIdMap<u64, attr::ElementAttributes>>,
     node_reference_observers: crate::node_references::NodeReferenceObservers,
     node_removal_observer:
         Option<std::rc::Weak<dyn crate::node_removal_observer::DocumentNodeRemovalObserver>>,
@@ -1960,6 +1962,7 @@ impl PersistentDocument {
             named_item_counts: HashMap::new(),
             slots_by_name: Default::default(),
             image_map_state: RefCell::new(Default::default()),
+            element_attributes: Default::default(),
             node_reference_observers: Default::default(),
             node_removal_observer: None,
             attribute_lifecycle: Rc::new(
@@ -8654,6 +8657,14 @@ impl PersistentDocument {
         };
         self.arena[element].InvalidateSerializationAttributeValues(local_name, namespace_uri);
         self.arena[element].AttributeStorageWillChange();
+        // Element::RemoveAttributeInternal, element.cc:8255-8256.
+        // Detach before erasing the old value, also for non-script writers.
+        if !self.element_attributes.get_mut().is_empty() {
+            self.DetachAttrIfExists(
+                self.arena[element].Id(),
+                &self.arena[element].attributes[attribute_index],
+            );
+        }
         self.arena[element].attributes.remove(attribute_index);
         self.arena[element].attribute_utf16.remove(attribute_index);
         if namespace_uri.is_empty()

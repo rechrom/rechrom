@@ -59,7 +59,6 @@ impl DOMJavaScriptBindings {
             store: &self.native_store,
             emit_mutation: &self.emit_mutation,
             mutation_observers: &self.native_mutation_observers,
-            attr_nodes: &self.attr_nodes,
             dom_implementations: &self.dom_implementations,
             selection_object: &self.selection_object,
             token_lists: &self.token_lists,

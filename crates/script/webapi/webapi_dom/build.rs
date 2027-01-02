@@ -54,7 +54,7 @@ fn main() {
                 "getElementsByTagName", "getElementsByTagNameNS", "getElementsByClassName",
                 // Element::getAttributeNode / getAttributeNodeNS /
                 // setAttributeNode / setAttributeNodeNS / removeAttributeNode
-                // over the facade's Attr nodes (`named_node_map::AttrNodes`)
+                // over the Document's Attr nodes
                 // through `NodeBindingHost::AttrNode`.
                 "getAttributeNode", "getAttributeNodeNS", "setAttributeNode",
                 "setAttributeNodeNS", "removeAttributeNode",

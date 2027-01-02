@@ -6,18 +6,12 @@
 //! reads the live attribute while attached and keeps its value once
 //! removed (Attr::standalone_value_).
 //!
-//! Both are wrappers of the Window's store (`wrappers::DOMWrapperStore`);
-//! the per-Window Attr node list is [`AttrNodes`], held by the facade.
-//! A NamedNodeMap's indexed and named properties are its item() /
-//! getNamedItem() ([`IndexedOrNamedProperty`]). Attr is a Node in Blink:
-//! its Node members are answered by [`AttrNodeMember`] (nodeType 2,
-//! nodeName / nodeValue / textContent are name and value); the other Node
-//! members are not answered for an Attr.
-
-use std::cell::RefCell;
-use std::collections::HashMap;
+//! The Document owns the attribute nodes and maps. The Window's wrapper
+//! store projects each native object to script. A NamedNodeMap's indexed
+//! and named properties are its item() and getNamedItem().
 use std::rc::Rc;
 
+use dom::persistent_document::attr::{Attr as AttrOwner, AttrName, NamedNodeMap as NamedNodeMapOwner};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use dom::persistent_document::{DOMAttribute, DOMNamespace, DOMNodeType};
 use dom::Document;
@@ -28,128 +22,10 @@ use crate::idl::{AttrImpl, NamedNodeMapImpl};
 use crate::operations::DOMOperation;
 use crate::wrappers::{DOMWrapperStore, NativeOf};
 
-/// NamedNodeMap (named_node_map.h): `element_`.
-pub struct NamedNodeMapOwner {
-    pub element: u64,
-}
-
-/// The attribute an Attr names: (namespace, prefix, local name).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct AttrName {
-    namespace: String,
-    prefix: String,
-    local: String,
-}
-
-impl AttrName {
-    fn Of(attribute: &DOMAttribute) -> Self {
-        Self {
-            namespace: attribute.namespace_uri.clone(),
-            prefix: attribute.prefix.clone(),
-            local: attribute.local_name.clone(),
-        }
-    }
-    fn Qualified(&self) -> String {
-        if self.prefix.is_empty() {
-            self.local.clone()
-        } else {
-            format!("{}:{}", self.prefix, self.local)
-        }
-    }
-    fn Matches(&self, attribute: &DOMAttribute) -> bool {
-        attribute.namespace_uri == self.namespace && attribute.local_name == self.local
-    }
-}
-
-/// Attr (attr.h): its element while attached, its name and, once
-/// detached, its standalone value.
-pub struct AttrOwner {
-    name: AttrName,
-    element: RefCell<Option<u64>>,
-    standalone_value: RefCell<String>,
-}
-
-impl AttrOwner {
-    /// Attr::ownerElement (the element's id), while attached.
-    pub(crate) fn OwnerElement(&self) -> Option<u64> {
-        *self.element.borrow()
-    }
-    /// Whether `attribute` is the one this Attr names.
-    pub(crate) fn Names(&self, attribute: &DOMAttribute) -> bool {
-        self.name.Matches(attribute)
-    }
-    /// The Attr's name with its standalone value (Attr::value of a
-    /// detached Attr).
-    pub(crate) fn StandaloneAttribute(&self) -> DOMAttribute {
-        DOMAttribute {
-            prefix: self.name.prefix.clone(),
-            local_name: self.name.local.clone(),
-            namespace_uri: self.name.namespace.clone(),
-            value: self.standalone_value.borrow().clone(),
-        }
-    }
-}
-
-/// The Window's Attr nodes (ElementRareData::GetAttrNodeList of each
-/// element): one Attr per (element, attribute) while it is attached.
-#[derive(Default)]
-pub struct AttrNodes {
-    nodes: RefCell<HashMap<(u64, AttrName), Rc<AttrOwner>>>,
-    maps: RefCell<HashMap<u64, Rc<NamedNodeMapOwner>>>,
-}
-
-impl AttrNodes {
-    /// Element::attributesForBindings: the element's one NamedNodeMap.
-    pub fn NamedNodeMap(&self, element: u64) -> Rc<NamedNodeMapOwner> {
-        self.maps
-            .borrow_mut()
-            .entry(element)
-            .or_insert_with(|| Rc::new(NamedNodeMapOwner { element }))
-            .clone()
-    }
-    /// Element::EnsureAttr (element.cc): the attached Attr of `attribute`.
-    fn Ensure(&self, element: u64, attribute: &DOMAttribute) -> Rc<AttrOwner> {
-        let name = AttrName::Of(attribute);
-        self.nodes
-            .borrow_mut()
-            .entry((element, name.clone()))
-            .or_insert_with(|| {
-                Rc::new(AttrOwner {
-                    name,
-                    element: RefCell::new(Some(element)),
-                    standalone_value: RefCell::new(String::new()),
-                })
-            })
-            .clone()
-    }
-    /// Element::EnsureAttr for another member of this area (an XPath
-    /// result's Attr nodes, `xpath_binding`).
-    pub(crate) fn EnsureAttr(&self, element: u64, attribute: &DOMAttribute) -> Rc<AttrOwner> {
-        self.Ensure(element, attribute)
-    }
-    /// Element::DetachAttrNodeAtIndex: the Attr keeps `value` and leaves
-    /// the element's list.
-    fn Detach(&self, element: u64, attribute: &DOMAttribute) -> Rc<AttrOwner> {
-        let attr = self.Ensure(element, attribute);
-        self.nodes.borrow_mut().remove(&(element, attr.name.clone()));
-        *attr.element.borrow_mut() = None;
-        *attr.standalone_value.borrow_mut() = attribute.value.clone();
-        attr
-    }
-    /// Element::AttachAttrNodeToElement: `attr` becomes `element`'s.
-    fn Attach(&self, element: u64, attr: &Rc<AttrOwner>) {
-        *attr.element.borrow_mut() = Some(element);
-        self.nodes
-            .borrow_mut()
-            .insert((element, attr.name.clone()), attr.clone());
-    }
-}
-
 /// The receiver of one generated NamedNodeMap or Attr member.
 pub struct AttrBinding<'a> {
     pub document: &'a Document,
     pub store: &'a dyn DOMWrapperStore,
-    pub nodes: &'a AttrNodes,
     pub receiver: u64,
     pub mutation: Option<DOMMutation>,
 }
@@ -191,19 +67,6 @@ impl AttrBinding<'_> {
             ..Default::default()
         }
     }
-    /// The live value of an attached Attr, else its standalone value
-    /// (Attr::value, attr.cc:67-72).
-    fn Value(&self, attr: &AttrOwner) -> String {
-        if let Some(element) = *attr.element.borrow() {
-            if let Some(attribute) = self
-                .Attributes(element)
-                .and_then(|attributes| attributes.iter().find(|a| attr.name.Matches(a)))
-            {
-                return attribute.value.clone();
-            }
-        }
-        attr.standalone_value.borrow().clone()
-    }
     /// Element::setAttributeNode / setAttributeNodeNS (element.cc), shared
     /// by NamedNodeMap::setNamedItem(NS): the old Attr of the same name is
     /// detached and returned, `attr` takes its place.
@@ -211,28 +74,28 @@ impl AttrBinding<'_> {
         let attr = NativeOf::<AttrOwner>(self.store, attr.id).map_err(|_| {
             IDLException::TypeError("parameter 1 is not of type 'Attr'.".into())
         })?;
-        let owner = *attr.element.borrow();
+        let owner = attr.OwnerElement();
         if owner.is_some_and(|owner| owner != element) {
             return Err(IDLException::DOM(
                 "InUseAttributeError",
                 "The node provided is an attribute node that is already an attribute of another Element; attribute nodes must be explicitly cloned.",
             ));
         }
-        let value = self.Value(&attr);
+        let value = attr.Value(self.document);
         let old = self
             .Attributes(element)
-            .and_then(|attributes| attributes.iter().find(|a| attr.name.Matches(a)).cloned());
+            .and_then(|attributes| attributes.iter().find(|a| attr.Names(a)).cloned());
         if owner == Some(element) {
             return Ok(Some(self.Wrap(attr)));
         }
-        let previous = old.map(|old| self.nodes.Detach(element, &old));
-        self.nodes.Attach(element, &attr);
+        let previous = old.map(|old| self.document.DetachAttribute(element, &old));
+        self.document.AttachAttrNodeToElement(element, &attr);
         self.mutation = Some(DOMMutation {
             mutation_type: DOMMutationType::kSetAttribute,
             target_node_id: element,
-            name: attr.name.local.clone(),
-            prefix: attr.name.prefix.clone(),
-            namespace_uri: attr.name.namespace.clone(),
+            name: attr.Name().local.clone(),
+            prefix: attr.Name().prefix.clone(),
+            namespace_uri: attr.Name().namespace.clone(),
             value,
             ..Default::default()
         });
@@ -252,7 +115,7 @@ impl NamedNodeMapImpl for AttrBinding<'_> {
         let attribute = self
             .Attributes(map.element)
             .and_then(|attributes| attributes.get(index as usize).cloned());
-        Ok(attribute.map(|attribute| self.Wrap(self.nodes.Ensure(map.element, &attribute))))
+        Ok(attribute.map(|attribute| self.Wrap(self.document.EnsureAttr(map.element, &attribute))))
     }
     // NamedNodeMap::getNamedItem -> Element::getAttributeNode.
     fn getNamedItem(&mut self, name: DOMString) -> IDLResult<Option<HostObjectRef>> {
@@ -264,7 +127,7 @@ impl NamedNodeMapImpl for AttrBinding<'_> {
                 .find(|a| AttrName::Of(a).Qualified() == name)
                 .cloned()
         });
-        Ok(attribute.map(|attribute| self.Wrap(self.nodes.Ensure(map.element, &attribute))))
+        Ok(attribute.map(|attribute| self.Wrap(self.document.EnsureAttr(map.element, &attribute))))
     }
     // NamedNodeMap::getNamedItemNS -> Element::getAttributeNodeNS.
     fn getNamedItemNS(
@@ -281,7 +144,7 @@ impl NamedNodeMapImpl for AttrBinding<'_> {
                 .find(|a| a.namespace_uri == namespace && a.local_name == local_name)
                 .cloned()
         });
-        Ok(attribute.map(|attribute| self.Wrap(self.nodes.Ensure(map.element, &attribute))))
+        Ok(attribute.map(|attribute| self.Wrap(self.document.EnsureAttr(map.element, &attribute))))
     }
     fn setNamedItem(&mut self, attr: HostObjectRef) -> IDLResult<Option<HostObjectRef>> {
         let map = self.Map()?;
@@ -309,7 +172,7 @@ impl NamedNodeMapImpl for AttrBinding<'_> {
                 format!("No item with name '{text}' was found."),
             ));
         };
-        let attr = self.nodes.Detach(map.element, &attribute);
+        let attr = self.document.DetachAttribute(map.element, &attribute);
         self.mutation = Some(Self::RemoveMutation(map.element, &attribute));
         Ok(self.Wrap(attr))
     }
@@ -333,7 +196,7 @@ impl NamedNodeMapImpl for AttrBinding<'_> {
                 format!("No item with name '{namespace}::{local_name}' was found."),
             ));
         };
-        let attr = self.nodes.Detach(map.element, &attribute);
+        let attr = self.document.DetachAttribute(map.element, &attribute);
         self.mutation = Some(Self::RemoveMutation(map.element, &attribute));
         Ok(self.Wrap(attr))
     }
@@ -342,47 +205,47 @@ impl NamedNodeMapImpl for AttrBinding<'_> {
 impl AttrImpl for AttrBinding<'_> {
     fn namespaceURI(&self) -> IDLResult<Option<DOMString>> {
         let attr = self.Attr()?;
-        Ok((!attr.name.namespace.is_empty()).then(|| DOMString::Text(attr.name.namespace.clone())))
+        Ok((!attr.Name().namespace.is_empty()).then(|| DOMString::Text(attr.Name().namespace.clone())))
     }
     fn prefix(&self) -> IDLResult<Option<DOMString>> {
         let attr = self.Attr()?;
-        Ok((!attr.name.prefix.is_empty()).then(|| DOMString::Text(attr.name.prefix.clone())))
+        Ok((!attr.Name().prefix.is_empty()).then(|| DOMString::Text(attr.Name().prefix.clone())))
     }
     fn localName(&self) -> IDLResult<DOMString> {
-        Ok(DOMString::Text(self.Attr()?.name.local.clone()))
+        Ok(DOMString::Text(self.Attr()?.Name().local.clone()))
     }
     fn name(&self) -> IDLResult<DOMString> {
-        Ok(DOMString::Text(self.Attr()?.name.Qualified()))
+        Ok(DOMString::Text(self.Attr()?.Name().Qualified()))
     }
     fn value(&self) -> IDLResult<DOMString> {
         let attr = self.Attr()?;
-        Ok(DOMString::Text(self.Value(&attr)))
+        Ok(DOMString::Text(attr.Value(self.document)))
     }
     // Attr::setValue (attr.cc:74-88): an attached Attr sets its element's
     // attribute; a detached one its standalone value.
     fn setValue(&mut self, value: DOMString) -> IDLResult<()> {
         let attr = self.Attr()?;
         let value = value.ToText();
-        let element = *attr.element.borrow();
+        let element = attr.OwnerElement();
         match element {
             Some(element) => {
                 self.mutation = Some(DOMMutation {
                     mutation_type: DOMMutationType::kSetAttribute,
                     target_node_id: element,
-                    name: attr.name.local.clone(),
-                    prefix: attr.name.prefix.clone(),
-                    namespace_uri: attr.name.namespace.clone(),
+                    name: attr.Name().local.clone(),
+                    prefix: attr.Name().prefix.clone(),
+                    namespace_uri: attr.Name().namespace.clone(),
                     value,
                     ..Default::default()
                 });
             }
-            None => *attr.standalone_value.borrow_mut() = value,
+            None => attr.SetStandaloneValue(value),
         }
         Ok(())
     }
     fn ownerElement(&self) -> IDLResult<Option<HostObjectRef>> {
         let attr = self.Attr()?;
-        let element = *attr.element.borrow();
+        let element = attr.OwnerElement();
         Ok(element.map(|id| HostObjectRef { id }))
     }
     // Attr::specified: always true.
@@ -392,7 +255,7 @@ impl AttrImpl for AttrBinding<'_> {
 }
 
 /// An Attr node member of Element (element.cc), answered over the
-/// Window's Attr nodes by [`ElementAttrNode`].
+/// Document's Attr nodes by [`ElementAttrNode`].
 pub enum ElementAttrOperation {
     /// Element::getAttributeNode (element.cc:8292-8304).
     Get { name: String },
@@ -417,14 +280,12 @@ pub enum ElementAttrOperation {
 pub fn ElementAttrNode(
     document: &Document,
     store: &dyn DOMWrapperStore,
-    nodes: &AttrNodes,
     element: u64,
     operation: ElementAttrOperation,
 ) -> IDLResult<(Option<HostObjectRef>, Option<DOMMutation>)> {
     let mut binding = AttrBinding {
         document,
         store,
-        nodes,
         receiver: 0,
         mutation: None,
     };
@@ -435,7 +296,7 @@ pub fn ElementAttrNode(
             let attribute = binding.Attributes(element).and_then(|attributes| {
                 attributes.iter().find(|a| AttrName::Of(a).Qualified() == name).cloned()
             });
-            attribute.map(|attribute| binding.Wrap(nodes.Ensure(element, &attribute)))
+            attribute.map(|attribute| binding.Wrap(document.EnsureAttr(element, &attribute)))
         }
         ElementAttrOperation::GetNS { namespace, local_name } => {
             let attribute = binding.Attributes(element).and_then(|attributes| {
@@ -444,21 +305,21 @@ pub fn ElementAttrNode(
                     .find(|a| a.namespace_uri == namespace && a.local_name == local_name)
                     .cloned()
             });
-            attribute.map(|attribute| binding.Wrap(nodes.Ensure(element, &attribute)))
+            attribute.map(|attribute| binding.Wrap(document.EnsureAttr(element, &attribute)))
         }
         ElementAttrOperation::Set { attr } => binding.SetAttributeNode(element, attr)?,
         ElementAttrOperation::Remove { attr } => {
             let attr = NativeOf::<AttrOwner>(store, attr.id).map_err(|_| {
                 IDLException::TypeError("parameter 1 is not of type 'Attr'.".into())
             })?;
-            if *attr.element.borrow() != Some(element) {
+            if attr.OwnerElement() != Some(element) {
                 return Err(IDLException::DOM(
                     "NotFoundError",
                     "The node provided is owned by another element.",
                 ));
             }
             let attribute = binding.Attributes(element).and_then(|attributes| {
-                attributes.iter().find(|a| attr.name.Matches(a)).cloned()
+                attributes.iter().find(|a| attr.Names(a)).cloned()
             });
             let Some(attribute) = attribute else {
                 return Err(IDLException::DOM(
@@ -467,20 +328,15 @@ pub fn ElementAttrNode(
                 ));
             };
             // Element::DetachAttrNodeAtIndex: the Attr keeps the value.
-            let detached = nodes.Detach(element, &attribute);
+            let detached = document.DetachAttribute(element, &attribute);
             binding.mutation = Some(AttrBinding::RemoveMutation(element, &attribute));
             Some(binding.Wrap(detached))
         }
         ElementAttrOperation::Create { namespace, prefix, local_name } => {
-            Some(binding.Wrap(Rc::new(AttrOwner {
-                name: AttrName {
-                    namespace,
-                    prefix,
-                    local: local_name,
-                },
-                element: RefCell::new(None),
-                standalone_value: RefCell::new(String::new()),
-            })))
+            Some(binding.Wrap(Rc::new(AttrOwner::Standalone(
+                AttrName { namespace, prefix, local: local_name },
+                String::new(),
+            ))))
         }
     };
     Ok((answer, binding.mutation))
@@ -492,7 +348,6 @@ pub fn ElementAttrNode(
 pub fn DispatchAttr(
     document: &Document,
     store: &dyn DOMWrapperStore,
-    nodes: &AttrNodes,
     interface: &str,
     receiver: u64,
     operation: IDLOperation,
@@ -502,7 +357,6 @@ pub fn DispatchAttr(
     let mut binding = AttrBinding {
         document,
         store,
-        nodes,
         receiver,
         mutation: None,
     };
@@ -531,7 +385,6 @@ pub fn DispatchAttr(
 pub fn IndexedOrNamedProperty(
     document: &Document,
     store: &dyn DOMWrapperStore,
-    nodes: &AttrNodes,
     receiver: u64,
     member: &str,
 ) -> Option<HostResult> {
@@ -546,7 +399,6 @@ pub fn IndexedOrNamedProperty(
     let mut binding = AttrBinding {
         document,
         store,
-        nodes,
         receiver,
         mutation: None,
     };
@@ -567,7 +419,6 @@ pub fn IndexedOrNamedProperty(
 pub fn AttrNodeMember(
     document: &Document,
     store: &dyn DOMWrapperStore,
-    nodes: &AttrNodes,
     receiver: u64,
     operation: IDLOperation,
     member: &str,
@@ -576,7 +427,6 @@ pub fn AttrNodeMember(
     let mut binding = AttrBinding {
         document,
         store,
-        nodes,
         receiver,
         mutation: None,
     };
@@ -584,9 +434,9 @@ pub fn AttrNodeMember(
     let value = |value: HostValue| Some(DOMOperation::Done(webapi_bindings::host_result::value(value)));
     match (operation, member) {
         (IDLOperation::Get, "nodeType") => value(HostValue::Number(2.0)),
-        (IDLOperation::Get, "nodeName") => value(HostValue::String(attr.name.Qualified())),
+        (IDLOperation::Get, "nodeName") => value(HostValue::String(attr.Name().Qualified())),
         (IDLOperation::Get, "nodeValue" | "textContent") => {
-            value(HostValue::String(binding.Value(&attr)))
+            value(HostValue::String(attr.Value(document)))
         }
         (IDLOperation::Set, "nodeValue" | "textContent") => {
             let text = match arguments.first() {
@@ -606,7 +456,7 @@ pub fn AttrNodeMember(
             })
         }
         (IDLOperation::Get, "ownerDocument") => {
-            let element = *attr.element.borrow();
+            let element = attr.OwnerElement();
             let owner = element
                 .and_then(|element| document.FindNodeById(element))
                 .and_then(|index| document.Node(index).OwnerDocumentNode())

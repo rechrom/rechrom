@@ -275,6 +275,16 @@ impl DOMHostGraph {
             cells,
         }
     }
+    /// ElementRareData holds the NamedNodeMap and materialized Attr nodes
+    /// (element.cc:1773-1782,12236-12268). Both trace the element back
+    /// (named_node_map.cc:131-134, attr.cc:125-128). Use the member's id
+    /// as the element slot, as for live collections. Neither end is a root.
+    pub(super) fn AttributeReference(&self, element: u64, id: HostObjectId, attached: bool) {
+        self.Publish([
+            C::Reference { owner: element, slot: id, target: attached.then_some(id) },
+            C::Reference { owner: id, slot: COLLECTION_OWNER, target: attached.then_some(element) },
+        ]);
+    }
     pub(super) fn Collection(&self, id: HostObjectId, collection: &NodeCollection) {
         let mut pending = self.pending.borrow_mut();
         pending.push(C::Object { id });
@@ -340,6 +350,13 @@ impl DOMHostGraph {
             self.published_anchors.set(None);
             debug_assert_ne!(id, WINDOW, "the Window's listeners outlive wrapper GC");
             if let Some(abort) = self.window_store.get() {
+                // A detached subtree and its attributes can be collected
+                // together. Do not leave an element slot naming a retired id.
+                if let Some(element) = abort.BoundNativeObject(id).and_then(|object| {
+                    webapi_dom::script_wrappers::AttributeOwner(&*object)
+                }) {
+                    self.AttributeReference(element, id, false);
+                }
                 abort.Retire(id);
             }
             if let Some(target) = listeners.remove(&id) {
@@ -516,6 +533,17 @@ impl HostObjectTraceSource for DOMHostGraph {
                         slot: OWNER_DOCUMENT,
                         target: Some(document),
                     }),
+                    N::Attr { element, attr, attached } => {
+                        // NativeDOMObject::ScriptIdentity is the address of
+                        // the native. The weak handle prevents address reuse
+                        // while queued. Never create a wrapper for tracing.
+                        use webapi_bindings::wrapper_store::NativeObjectStore;
+                        if let Some(id) = self.window_store.get()
+                            .and_then(|store| store.WrapperId(attr.as_ptr() as usize))
+                        {
+                            self.AttributeReference(element, id, attached);
+                        }
+                    }
                     N::Child {
                         parent,
                         child,

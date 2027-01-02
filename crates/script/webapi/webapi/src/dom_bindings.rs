@@ -254,9 +254,6 @@ pub struct DOMJavaScriptBindings {
     element_internals: webapi_html::element_internals::ElementInternalsObjects,
     /// Each Document's DOMImplementation ([SameObject] implementation).
     dom_implementations: RefCell<foundation::IdMap<HostObjectId, Rc<dyn std::any::Any>>>,
-    /// The elements' NamedNodeMaps and Attr nodes (`webapi_dom::
-    /// named_node_map`).
-    attr_nodes: webapi_dom::named_node_map::AttrNodes,
     /// HTMLMedia's element tracks and their live list wrappers.
     text_tracks: Option<RefCell<text_tracks::TrackWrappers>>,
     /// The document's DOMSelection ([SameObject] getSelection).

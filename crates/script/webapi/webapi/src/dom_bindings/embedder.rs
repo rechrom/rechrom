@@ -274,7 +274,6 @@ impl DOMJavaScriptBindings {
             dataset_wrappers: Default::default(),
             element_internals: Default::default(),
             dom_implementations: Default::default(),
-            attr_nodes: Default::default(),
             text_tracks: html_media.then(Default::default),
             selection_object: Rc::new(dom_objects::SelectionOwner),
             _mutation_observer_host: mutation_observer_host,

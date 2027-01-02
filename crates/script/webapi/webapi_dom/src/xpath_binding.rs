@@ -13,7 +13,7 @@
 //! (`platform_objects::DOMArea::PrepareXPathMember`). Document's members are
 //! DocumentXPathEvaluator's: the generated XPathEvaluator dispatch with the
 //! Document as receiver. An XPathResult's Attr nodes are the element's one
-//! Attr nodes (`named_node_map::AttrNodes`).
+//! Attr nodes (`dom::persistent_document::attr`).
 
 pub const AVAILABLE: bool = foundation::WEB_MODULES.api.xpath;
 
@@ -34,7 +34,7 @@ use javascript::javascript_runtime::{
 use webapi_bindings::idl::{DOMString, IDLException, IDLOperation, IDLResult};
 
 use crate::idl::*;
-use crate::named_node_map::{AttrNodes, AttrOwner};
+use dom::persistent_document::attr::Attr as AttrOwner;
 use crate::wrappers::{DOMWrapperStore, NativeOf};
 
 /// The interfaces of this module.
@@ -302,7 +302,6 @@ impl XPathExpressionImpl for XPathExpressionBinding<'_> {
 pub struct XPathResultBinding<'a> {
     pub owner: &'a RefCell<DOM>,
     pub store: &'a dyn DOMWrapperStore,
-    pub attr_nodes: &'a AttrNodes,
     pub receiver: u64,
 }
 
@@ -328,7 +327,7 @@ impl XPathResultBinding<'_> {
                     namespace_uri,
                     value: String::new(),
                 };
-                let attr = self.attr_nodes.EnsureAttr(element, &attribute);
+                let attr = self.owner.borrow().GetDocument().EnsureAttr(element, &attribute);
                 Ok(self.store.Wrap("Attr", attr))
             }
             XPathResultNode::ContextAttribute => match &result.context_attr {
@@ -403,7 +402,6 @@ impl XPathResultImpl for XPathResultBinding<'_> {
 pub fn DispatchXPath(
     owner: &RefCell<DOM>,
     store: &dyn DOMWrapperStore,
-    attr_nodes: &AttrNodes,
     interface: &str,
     receiver: u64,
     operation: IDLOperation,
@@ -429,7 +427,6 @@ pub fn DispatchXPath(
             let mut binding = XPathResultBinding {
                 owner,
                 store,
-                attr_nodes,
                 receiver,
             };
             DispatchXPathResult(&mut binding, operation, member, arguments)

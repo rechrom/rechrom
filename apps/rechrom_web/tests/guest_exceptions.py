@@ -33,6 +33,30 @@ function test() {
       all[0] === document.documentElement, all(0) === all.item('0'),
       single, count, both.length, all.length - before, all instanceof HTMLAllCollection];
   });
+  // A framework may walk attributes during insertBefore's element reactions.
+  // The first indexed read leaves no local retaining its Attr wrapper.
+  observe('attributes', () => {
+    const reads = [];
+    customElements.define('x-attributes', class extends HTMLElement {
+      connectedCallback() {
+        const attrs = this.attributes;
+        reads.push(attrs[0].name, attrs[0].name, attrs[0].value);
+        attrs[0].marker = 7;
+      }
+    });
+    const el = document.createElement('x-attributes');
+    el.setAttribute('data-a', 'first');
+    document.body.insertBefore(el, null);
+    const attr = el.getAttributeNode('data-a');
+    el.setAttribute('data-a', 'second');
+    el.removeAttribute('data-a');
+    el.setAttribute('data-a', 'third');
+    reads.push(attr.marker, attr.ownerElement === null, attr.value, el.attributes[0] !== attr);
+    const replaced = el.setAttributeNode(attr);
+    reads.push(replaced.value, replaced.ownerElement === null, el.attributes[0] === attr);
+    el.remove();
+    return reads;
+  });
   // Video caption controls read the selected option through the collection.
   observe('selection', () => {
     const select = document.createElement('select');
@@ -123,6 +147,7 @@ def check(browser, url):
         assert result == {
             "all": ["undefined", False, True, False, True, True, False,
                     True, True, True, 2, 1, 1, True],
+            "attributes": ["data-a", "data-a", "first", 7, True, "second", True, "third", True, True],
             "selection": ["B", "A", 0, -1, False],
             "replace": ["/one", 1], "push": ["/two", 2, None],
             "invalid": "TypeError", "crossOrigin": "SecurityError",
