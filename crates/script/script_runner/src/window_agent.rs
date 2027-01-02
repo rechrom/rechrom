@@ -687,6 +687,34 @@ impl WindowAgent {
         })
     }
 
+    /// JSBasedEventListener::Invoke (js_based_event_listener.cc:103-147).
+    /// A borrowed dispatchEvent runs with the method's JS context but
+    /// the target's bindings. Resolve both live Windows before entering
+    /// the target context. A detached or inaccessible frame fails closed.
+    pub fn EventTargetRealm(
+        &self,
+        document: &Rc<dyn IDocumentEngine>,
+    ) -> webapi::dom_bindings::EventTargetRealm {
+        let agent = self.self_.clone();
+        let document = Rc::downgrade(document);
+        Rc::new(move |host| {
+            let windows = agent.upgrade()?.Windows();
+            let document = document.upgrade()?;
+            let target = windows.iter().find(|w| Rc::ptr_eq(&w.document, &document))?;
+            let identity = host.RealmIdentity();
+            let caller = windows.iter().find(|window| {
+                let Some(realm) = window.Realm() else { return false };
+                let mut same = false;
+                host.WithRealm(&realm, &mut |current| same = current.RealmIdentity() == identity)
+                    .is_ok() && same
+            })?;
+            if !crate::window_proxy::CanAccess(&caller.document, &document) {
+                return None;
+            }
+            target.Realm()
+        })
+    }
+
     /// The DOM bindings' Window projection door over this Agent's registry.
     pub fn WindowViewProjector(&self) -> webapi::dom_bindings::DOMWindowViewProjector {
         let agent = self.self_.clone();

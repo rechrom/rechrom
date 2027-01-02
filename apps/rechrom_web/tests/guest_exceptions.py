@@ -243,6 +243,19 @@ function test() {
     fire.call(undefined, new Event('local'));
     return [add === window.addEventListener, received];
   });
+  observe('borrowedPerformance', () => {
+    const seen = [];
+    const child = other.performance;
+    Performance.prototype.setResourceTimingBufferSize.call(child, 1000);
+    const listener = e => seen.push(e.type);
+    add.call(child, 'resourcetimingbufferfull', listener);
+    performance.dispatchEvent(new Event('resourcetimingbufferfull'));
+    child.dispatchEvent(new other.Event('resourcetimingbufferfull'));
+    fire.call(child, new other.Event('resourcetimingbufferfull'));
+    remove.call(child, 'resourcetimingbufferfull', listener);
+    child.dispatchEvent(new other.Event('resourcetimingbufferfull'));
+    return seen;
+  });
   observe('invalidTarget', () => add.call(Object.create(Window.prototype), 'submit', () => {}));
   const timer = other.setTimeout.bind(window);
   const raf = other.requestAnimationFrame.bind(window);
@@ -304,6 +317,7 @@ def check(browser, url):
             "selection": ["B", "A", 0, -1, False],
             "replace": ["/one", 1], "push": ["/two", 2, None],
             "invalid": "TypeError", "crossOrigin": "SecurityError",
+            "borrowedPerformance": ["resourcetimingbufferfull", "resourcetimingbufferfull"],
             "windowListeners": [True, ["submit", "submit", "local"]], "invalidTarget": "TypeError",
             "invalidWindow": "TypeError", "cancelled": True, "timer": 42, "raf": True,
             "walk": 1600, "overflow": "RangeError", "getter": "RangeError",

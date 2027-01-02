@@ -187,6 +187,7 @@ pub(super) fn FrameWindowDOMHost(
     DOMBindingsHost {
         event_handler_registry,
         window_operation_receiver: Some(agent.WindowOperationReceiver(&doc.document)),
+        event_target_realm: Some(agent.EventTargetRealm(&doc.document)),
         convert_window_view: Some(agent.WindowViewConverter()),
         // The Document's AnimationEngine (Document::Timeline,
         // Element::animate): every frame's Window reaches its own.

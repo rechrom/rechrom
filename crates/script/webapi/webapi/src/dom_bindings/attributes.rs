@@ -700,6 +700,27 @@ impl DOMJavaScriptBindings {
                         interaction::navigation::History,
                     >(value).is_some()
                 }
+                // EventTarget members enter the receiver's namespace
+                // after conversion. Validate a native wrapper in its own
+                // store, and an Event by the native reference dispatch
+                // consumes (realm_events::ArgumentEvent). Nodes keep
+                // their own wrapper check below.
+                [value @ HostValue::Retained(..), HostValue::String(interface), ..]
+                    if (interface == "EventTarget"
+                        || webapi_window::performance::PerformanceInterface(interface).is_some())
+                        && self.LocalHostObject(value).is_none()
+                        && !webapi_bindings::native_reference::NamesNodeOfAnotherDocument(value) =>
+                {
+                    cross_document::CrossDocumentPort::NativeImplements(value, interface)
+                }
+                [value @ HostValue::Retained(..), HostValue::String(interface), ..]
+                    if interface == "Event"
+                        && webapi_bindings::native_reference::RetainedNativeOwner::<
+                            interaction::events::EventRef,
+                        >(value).is_some() =>
+                {
+                    true
+                }
                 // A node of another Document (a same-origin frame's): one
                 // heap in Blink, so V8Node::HasInstance accepts it and the
                 // member runs its cross-document algorithm

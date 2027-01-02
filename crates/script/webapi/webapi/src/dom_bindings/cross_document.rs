@@ -118,6 +118,24 @@ impl CrossDocumentPort {
         }
     }
 
+    // V8PerIsolateData::HasInstance (v8_per_isolate_data.cc:236-254)
+    // uses the wrapper's own type, even for a method borrowed from a
+    // different realm. As for nodes, only its owner can interpret its id.
+    pub(super) fn NativeImplements(value: &HostValue, interface: &str) -> bool {
+        use webapi_bindings::native_reference::{LocalHostObject, RetainedNamespace};
+        let Some(owner) = RetainedNamespace(value) else { return false };
+        let Some(id) = LocalHostObject(value, &|| Some(owner.clone())) else { return false };
+        owner.Upgrade()
+            .and_then(|namespace| namespace.NativeDocumentOwner())
+            .and_then(|port| port.downcast::<Self>().ok())
+            .is_some_and(|port| match interface {
+                "EventTarget" => port.native_store.NativeTarget(id).is_some(),
+                _ => webapi_window::window_members::PerformanceObjectImplements(
+                    &*port.native_store, id, interface,
+                ),
+            })
+    }
+
     /// The bindings' scoped emitter (`SetScopedMutationEmitter`).
     pub(super) fn SetScopedMutationEmitter(&self, emitter: Option<ScopedDOMMutationEmitter>) {
         *self.scoped_emit_mutation.borrow_mut() = emitter;

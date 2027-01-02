@@ -12,6 +12,60 @@ use super::*;
 use webapi_bindings::binding_member::BindingMemberRef;
 use webapi_bindings::wrapper_store::GeneratedCall;
 
+// The generated method's realm need not own its receiver. Use the
+// receiver's bindings consistently for both registration and dispatch
+// (event_target.cc:575-600,841-869, js_based_event_listener.cc:103-147).
+struct EventTargetContext {
+    realm: WeakJavaScriptRealm,
+    namespace: Option<JavaScriptHostObjectNamespace>,
+    resolve: EventTargetRealm,
+}
+
+impl EventTargetContext {
+    fn For(bindings: &DOMJavaScriptBindings) -> Option<Self> {
+        Some(Self {
+            resolve: bindings.services.host.event_target_realm.clone()?,
+            realm: bindings.runtime_realm.clone(),
+            namespace: bindings.HostObjectNamespace(),
+        })
+    }
+
+    fn Invoke(
+        self,
+        runtime: &mut dyn JavaScriptHostRuntime,
+        run: impl FnOnce(&mut dyn JavaScriptHostRuntime) -> HostResult,
+    ) -> HostResult {
+        let Some(owner) = self.realm.Upgrade() else {
+            return DOMJavaScriptBindings::type_error("Illegal invocation");
+        };
+        let mut identity = None;
+        if let Err(error) = runtime.WithRealm(&owner, &mut |target| {
+            identity = Some(target.RealmIdentity());
+        }) {
+            return HostResult { exception: Some(error), ..Default::default() };
+        }
+        if identity == Some(runtime.RealmIdentity()) {
+            return run(runtime);
+        }
+        // A different realm requires the Window Agent's live access
+        // check. Never dispatch on a replacement Document's Window.
+        let Some(realm) = (self.resolve)(runtime) else {
+            return DOMJavaScriptBindings::type_error("Illegal invocation");
+        };
+        let mut run = Some(run);
+        let mut answer = None;
+        if let Err(error) = runtime.WithRealm(&realm, &mut |target| {
+            if identity == Some(target.RealmIdentity()) {
+                let _entered = self.namespace.as_ref().map(|ns| target.EnterHostObjectNamespace(ns));
+                answer = Some(run.take().unwrap()(target));
+            }
+        }) {
+            return HostResult { exception: Some(error), ..Default::default() };
+        }
+        answer.unwrap_or_else(|| DOMJavaScriptBindings::type_error("Illegal invocation"))
+    }
+}
+
 impl DOMJavaScriptBindings {
     pub(super) fn PrepareHostInvocation(&mut self, call: &HostCall<'_>) -> Option<HostContinuation> {
         if call.receiver == 0 && call.operation == HostOperation::kCall
@@ -840,7 +894,11 @@ impl DOMJavaScriptBindings {
             // The generated EventTarget.dispatchEvent passes the checked
             // Event alone (`webapi_events::bindings`).
             if let [event] = arguments {
-                return Some(webapi_events::realm_events::PrepareGeneratedDispatch(&*self, id, event));
+                let dispatch = webapi_events::realm_events::PrepareGeneratedDispatch(&*self, id, event);
+                let Some(context) = EventTargetContext::For(self) else {
+                    return Some(dispatch);
+                };
+                return Some(Box::new(move |runtime| context.Invoke(runtime, dispatch)));
             }
             return Some(webapi_events::realm_events::PrepareSyntheticDispatch(&*self, id, arguments));
         }
@@ -1425,6 +1483,19 @@ impl DOMJavaScriptBindings {
     }
 
     pub(super) fn InvokeHostWithRuntime(
+        &mut self,
+        call: &HostCall<'_>,
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> HostResult {
+        if BindingMemberRef::Of(call).is_some_and(|binding| binding.interface.name == "EventTarget") {
+            if let Some(context) = EventTargetContext::For(self) {
+                return context.Invoke(runtime, |target| self.InvokeInContext(call, target));
+            }
+        }
+        self.InvokeInContext(call, runtime)
+    }
+
+    fn InvokeInContext(
         &mut self,
         call: &HostCall<'_>,
         runtime: &mut dyn JavaScriptHostRuntime,

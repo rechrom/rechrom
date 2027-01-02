@@ -74,7 +74,7 @@ pub use interaction::events::{EventListenerInvocation, EventListenerResult, Even
 pub use webapi_window::window_supplements::VisualViewportGeometry;
 pub use doors::{
     CloseWatcherHost, DOMBindingsHost, DOMSelectionHost, DOMWindowViewConverter,
-    DOMWindowViewProjector, WindowOperationReceiver, DocumentFocusState, FrameProperty, FramePropertyGetter,
+    DOMWindowViewProjector, WindowOperationReceiver, EventTargetRealm, DocumentFocusState, FrameProperty, FramePropertyGetter,
     ClipboardReadRepresentations, ClipboardRepresentations, NamedChildFrameGetter, PostMessageSource, ReadPostMessageSource, SystemClipboardHost,
     TextControlSelectionHost,
 };

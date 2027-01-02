@@ -28,6 +28,9 @@ pub type WindowOperationReceiver = Rc<
         &mut dyn JavaScriptHostRuntime,
     ) -> Option<(JavaScriptRealm, Rc<RefCell<crate::realm_global::WindowJavaScriptBindings>>)>,
 >;
+/// Resolve the EventTarget's current Window realm only if the generated
+/// method's realm can access it (js_based_event_listener.cc:119-147).
+pub type EventTargetRealm = Rc<dyn Fn(&mut dyn JavaScriptHostRuntime) -> Option<JavaScriptRealm>>;
 pub type DOMWindowViewConverter = Rc<
     dyn Fn(
         &HostValue,
@@ -165,6 +168,7 @@ pub struct DOMBindingsHost {
     /// Existing LocalFrame Window/proxy bindings supply cross-realm conversion
     /// and projection. No WebAPI-owned Window or Frame identity table is made.
     pub window_operation_receiver: Option<WindowOperationReceiver>,
+    pub event_target_realm: Option<EventTargetRealm>,
     pub convert_window_view: Option<DOMWindowViewConverter>,
     pub project_window_view: Option<DOMWindowViewProjector>,
     /// Original Frame's CSS-to-physical LayoutZoomFactor for drag locations.
