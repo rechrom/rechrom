@@ -131,7 +131,13 @@ impl FontFaceImpl for FontFaceBinding<'_, '_> {
     }
     /// FontFace::family (font_face.cc:293-296).
     fn family(&self) -> IDLResult<DOMString> {
-        Ok(DOMString::Text(self.Face()?.Family().Utf8()))
+        let face = self.Face()?;
+        let name = face.Family();
+        Ok(DOMString::Text(if face.FontFamilyNeedsQuoting() {
+            style::queries::SerializeFontFamily(&name).Utf8()
+        } else {
+            name.Utf8()
+        }))
     }
     /// FontFace::setFamily (font_face.cc:346-354): the face's family, then
     /// InvalidateFontFaceOnDescriptorUpdate (the DOM owner reports the

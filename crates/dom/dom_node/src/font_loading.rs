@@ -100,6 +100,7 @@ pub struct FontFace {
     world: weborigin::content_security_policy::CSPWorld,
     context: Weak<FontLoadingDocument>,
     family: RefCell<AtomicString>,
+    font_family_needs_quoting: Cell<bool>,
     descriptors: RefCell<HashMap<u16, ValueRef>>,
     status: Cell<FontFaceLoadStatus>,
     error: RefCell<Option<Rc<FontFaceError>>>,
@@ -117,6 +118,7 @@ impl FontFace {
             world,
             context: Rc::downgrade(context),
             family: RefCell::new(family),
+            font_family_needs_quoting: Cell::new(false),
             descriptors: RefCell::new(HashMap::new()),
             status: Cell::new(FontFaceLoadStatus::Unloaded),
             error: RefCell::new(None),
@@ -140,6 +142,11 @@ impl FontFace {
     }
     pub fn Family(&self) -> AtomicString {
         self.family.borrow().clone()
+    }
+    /// FontFace::family (font_face.cc:293-296). The string-source
+    /// constructor sets this flag once. setFamily does not reset it.
+    pub fn FontFamilyNeedsQuoting(&self) -> bool {
+        self.font_family_needs_quoting.get()
     }
     pub fn SetFamily(self: &Rc<Self>, family: AtomicString) {
         if *self.family.borrow() == family {
@@ -726,7 +733,9 @@ impl FontFace {
         self: &Rc<Self>,
         source: &BlinkString,
         parser: &style_parser::css_parser_context::CSSParserContext,
+        family_needs_quoting: bool,
     ) {
+        self.font_family_needs_quoting.set(family_needs_quoting);
         match style_parser::font_face_descriptors::ParseFontFaceDescriptor(D::Src, source, parser) {
             Ok(value) => self.InitializeDescriptor(D::Src, value),
             Err(_) => self.SetError(Some(FontFaceError {

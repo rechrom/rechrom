@@ -47,9 +47,9 @@ pub fn ValueForFontFamily(style: &ComputedStyle) -> ValueRef {
     let mut result = Vec::new();
     let mut family = Some(style.GetFontDescription().Family());
     while let Some(current) = family {
-        let name = current.FamilyName().Utf8();
+        let name = current.FamilyName();
         result.push(if current.FamilyIsGeneric() {
-            values::identifier(match name.as_str() {
+            values::identifier(match name.Utf8().as_str() {
                 "cursive" => CSSValueID::kCursive,
                 "fantasy" => CSSValueID::kFantasy,
                 "monospace" => CSSValueID::kMonospace,
@@ -61,7 +61,9 @@ pub fn ValueForFontFamily(style: &ComputedStyle) -> ValueRef {
             })
         } else {
             Value::Shared(CSSValuePayload::kFontFamilyClass(
-                values::CSSFontFamilyValue(name.into()),
+                values::CSSFontFamilyValue(foundation::String::from_utf16(
+                    name.utf16_units().unwrap_or_default(),
+                )),
             ))
         });
         family = unsafe { current.Next().as_ref() };

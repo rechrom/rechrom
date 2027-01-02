@@ -198,7 +198,10 @@ impl DocumentResourceFetcher {
             DOMFontFace::InitializeFromStrings(&context, family, descriptors, world, &parser);
         match source {
             FontFaceSourceInput::CSS(text) => {
-                face.InitializeSource(&text, &parser);
+                // FontFace::Create (font_face.cc:163-172,554-557). Only the
+                // string-source overload records this before parsing src.
+                let needs_quoting = style::queries::FontFamilyNeedsQuoting(&face.Family());
+                face.InitializeSource(&text, &parser, needs_quoting);
                 self.RegisterPendingFontFace(face.clone(), false, None);
             }
             FontFaceSourceInput::Binary(bytes) => {

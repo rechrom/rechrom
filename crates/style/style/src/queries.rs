@@ -112,3 +112,21 @@ pub fn InspectorInlineDeclarations(tree: &style_contracts::style_document::Style
     let inline = ResolveInlineStyle(&element.InlineStyle(), mode);
     ProjectDeclarations(&inline.Declarations())
 }
+
+fn FontFamilyValue(name: &foundation::AtomicString) -> crate::css_values::CSSFontFamilyValue {
+    crate::css_values::CSSFontFamilyValue(foundation::String::from_utf16(
+        name.utf16_units().unwrap_or_default(),
+    ))
+}
+
+/// FontFace::SetFontFamilyNeedsQuoting (core/css/font_face.cc:554-557).
+pub fn FontFamilyNeedsQuoting(name: &foundation::AtomicString) -> bool {
+    FontFamilyValue(name).FontFamilyNeedsQuoting()
+}
+
+/// FontFace::family uses the same CSSOM serialization as CSSFontFamilyValue
+/// (core/css/font_face.cc:293-296, core/css/css_markup.cc:225-232).
+pub fn SerializeFontFamily(name: &foundation::AtomicString) -> foundation::String {
+    use crate::css_value::CSSValueSubclass;
+    FontFamilyValue(name).CustomCSSText()
+}

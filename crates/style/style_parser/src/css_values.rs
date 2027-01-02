@@ -1479,9 +1479,9 @@ impl CSSValueSubclass for CSSLinearTimingFunctionValue {
 // cpp: css_font_family_value.h:23-46; css_font_family_value.cc:29-42
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CSSFontFamilyValue(pub String);
-impl CSSValueSubclass for CSSFontFamilyValue {
-    fn CustomCSSText(&self) -> String {
-        // cpp: css_markup.cc:225-232; css_parsing_utils.cc:4415-4432.
+impl CSSFontFamilyValue {
+    pub fn FontFamilyNeedsQuoting(&self) -> bool {
+        // cpp: css_parsing_utils.cc:4415-4432.
         // CSSFontFamilySerialization is experimental and disabled by default.
         let name = self.0.Utf8();
         let reserved = [
@@ -1504,9 +1504,14 @@ impl CSSValueSubclass for CSSFontFamilyValue {
             "math",
             "fangsong",
         ];
-        if reserved.iter().any(|word| name.eq_ignore_ascii_case(word))
+        reserved.iter().any(|word| name.eq_ignore_ascii_case(word))
             || !crate::css_markup::IsCSSTokenizerIdentifier(&foundation::StringView::from(&self.0))
-        {
+    }
+}
+impl CSSValueSubclass for CSSFontFamilyValue {
+    fn CustomCSSText(&self) -> String {
+        // cpp: css_font_family_value.cc:31; css_markup.cc:225-232.
+        if self.FontFamilyNeedsQuoting() {
             crate::css_markup::SerializeString(&self.0)
         } else {
             self.0.clone()
@@ -2185,14 +2190,14 @@ impl CSSValueSubclass for CSSValueList {
         };
         // Blink css_value_list.cc, CSSValueList::CustomCSSText. A child can
         // serialize to empty text, including the stacking axis of Grid Lanes.
-        let mut result = std::string::String::new();
+        let mut result = foundation::StringBuilder::new();
         for value in &self.values {
-            if !result.is_empty() {
-                result.push_str(separator);
+            if !result.empty() {
+                result.Append(separator);
             }
-            result.push_str(&value.CssText().Utf8());
+            result.AppendString(&value.CssText());
         }
-        String::from(result.as_str())
+        result.ReleaseString()
     }
     fn Equals(&self, other: &Self) -> bool {
         self.separator == other.separator && self.values == other.values
