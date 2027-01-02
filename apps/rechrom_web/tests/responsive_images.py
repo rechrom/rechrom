@@ -48,6 +48,9 @@ DENSITY = """<!doctype html><style>img { display:block }</style>
 <picture><source id="second" srcset="shared.svg" width="88" height="31">
 <source srcset="shared.svg" width="31" height="33">
 <img src="shared.svg" width="25" height="25"></picture>
+<picture><source id="conditional" media="(width < 1px)" srcset="shared.svg" width="61" height="27">
+<source media="screen" srcset="shared.svg" width="47" height="23">
+<img src="shared.svg" width="25" height="25"></picture>
 <script>
 const resized = document.getElementById('resized');
 const measure = () => Array.from(document.images, img => {
@@ -58,10 +61,13 @@ window.onload = () => {
   const samples = [measure()];
   const first = document.getElementById('first');
   first.setAttribute('width', '64');
+  const conditional = document.getElementById('conditional');
+  conditional.setAttribute('media', '(width > 1px)');
   resized.sizes = '50.5px';
   requestAnimationFrame(() => requestAnimationFrame(() => {
     samples.push(measure());
     first.removeAttribute('height');
+    conditional.setAttribute('media', 'print');
     document.getElementById('second').remove();
     resized.sizes = '101px';
     requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -128,9 +134,10 @@ if __name__ == "__main__":
         actual = sample(browser, host, False)
         assert actual == expected, (actual, expected)
         print("Lazy image requests and natural widths match Chromium", browser.version)
-        # A sizes-only change affects just the third image. The two
-        # pictures share URL and img attributes but not source dimensions.
+        # The pictures share one URL. The last switches between sources
+        # on media mutation, replacing its retained query each time.
         expected = sample(browser, host, True, DENSITY)
+        assert [row[-1][2:] for row in expected[1]] == [[47, 23], [61, 27], [47, 23]], expected
         actual = sample(browser, host, False, DENSITY)
         assert actual == expected, (actual, expected)
         print("Shared images, picture dimensions, sizes mutations and Content-DPR match Chromium", browser.version)

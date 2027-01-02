@@ -13,7 +13,7 @@ pub fn ResponsiveMediaMatches(
     if query.trim().is_empty() {
         return true;
     }
-    let set = style::parser::media_query_parser::ParseMediaQuerySet(query);
+    let set = style::queries::ParseMediaQuerySet(query);
     style::media_queries::MediaQueryEvaluator::new(values).Eval(&set)
 }
 
@@ -69,7 +69,7 @@ pub fn SelectResponsiveImage(
                 break;
             }
             let source = document.Node(child);
-            if !source.IsHTMLElement("source") {
+            if !document.IsHTMLSourceElement(child) {
                 continue;
             }
             let attribute = |name| {
@@ -83,17 +83,21 @@ pub fn SelectResponsiveImage(
                     element: document.ElementHandle(child),
                     srcset: attribute("srcset"),
                     sizes: attribute("sizes"),
-                    media: attribute("media"),
+                    // The live element already owns its parsed media list.
+                    media: None,
                     image_type: attribute("type"),
                 });
         }
     }
-    SelectResponsiveImageFromAttributes(
-        &input,
-        values,
-        is_loaded,
-        bitmap_types,
-    )
+    // HTMLSourceElement::CreateMediaQueryList (html_source_element.cc:70-82)
+    // retains the parsed query. Re-evaluate it with current frame values.
+    SelectImageCandidate(&input, values, is_loaded, bitmap_types, |source| {
+        source
+            .element
+            .and_then(|element| element.Index(document))
+            .and_then(|index| document.HTMLSourceMediaQuery(index))
+            .is_none_or(|set| style::media_queries::MediaQueryEvaluator::new(values).Eval(set))
+    })
 }
 
 /// The native srcset/sizes/media path is shared by HTMLImageElement and the
@@ -104,6 +108,19 @@ pub fn SelectResponsiveImageFromAttributes(
     values: &style::media_queries::MediaValuesCached,
     is_loaded: &dyn Fn(&str) -> bool,
     bitmap_types: &[&str],
+) -> Option<dom::persistent_document::ResponsiveImageSelection> {
+    // Speculative sources have no HTMLSourceElement yet.
+    SelectImageCandidate(input, values, is_loaded, bitmap_types, |source| {
+        ResponsiveMediaMatches(source.media.as_deref().unwrap_or(""), values)
+    })
+}
+
+fn SelectImageCandidate(
+    input: &crate::ResponsiveImageInput,
+    values: &style::media_queries::MediaValuesCached,
+    is_loaded: &dyn Fn(&str) -> bool,
+    bitmap_types: &[&str],
+    media_matches: impl Fn(&crate::ResponsiveImageSourceInput) -> bool,
 ) -> Option<dom::persistent_document::ResponsiveImageSelection> {
     use style::media_queries::MediaValues;
 
@@ -130,15 +147,17 @@ pub fn SelectResponsiveImageFromAttributes(
             },
         )
     };
+    // HTMLImageElement::FindBestFitImageFromPictureParent
+    // (html_image_element.cc:506-541) checks srcset and type before media.
     for source in &input.picture_sources {
-        if !ResponsiveMediaMatches(source.media.as_deref().unwrap_or(""), values)
-            || !SupportedResponsiveImageType(source.image_type.as_deref(), bitmap_types)
-        {
-            continue;
-        }
         let Some(srcset) = source.srcset.as_deref().filter(|value| !value.is_empty()) else {
             continue;
         };
+        if !SupportedResponsiveImageType(source.image_type.as_deref(), bitmap_types)
+            || !media_matches(source)
+        {
+            continue;
+        }
         let sizes = source.sizes.as_deref();
         let sizes = if sizes.is_none() && input.allows_auto_sizes {
             Some("auto")

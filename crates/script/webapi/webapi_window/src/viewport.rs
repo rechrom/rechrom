@@ -9,11 +9,7 @@ use style::media_queries::forced_colors::ForcedColors;
 use style::media_queries::web_preferences::PointerDeviceSettings;
 use style::PreferredColorScheme;
 
-/// A parsed media query list (core/css/media_list.h MediaQuerySet), as
-/// MediaQuerySet::Create / ParseMediaQuerySet produces it.
-pub type MediaQuerySet = style::media_queries::media_query_set::MediaQuerySet<
-    style::css_numeric_literal_value::CSSNumericLiteralValue,
->;
+pub use style::queries::MediaQuerySet;
 
 #[derive(Clone)]
 pub struct WindowViewport {
@@ -63,7 +59,7 @@ impl WindowViewport {
     /// MediaQueryList::matches for `query` against this Window's media
     /// values and the widget's screen information.
     pub fn MediaQueryMatches(&self, query: &str) -> bool {
-        use style::parser::media_query_parser::ParseMediaQuerySet;
+        use style::queries::ParseMediaQuerySet;
         self.Evaluate(&ParseMediaQuerySet(query))
     }
 

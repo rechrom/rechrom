@@ -2197,10 +2197,8 @@ const STYLE_OUTSIDE_ALLOWANCES: &[&str] = &[
     "SetInlineCSSText",                        // TODO(style-three-doors): remove
     // Value and parser modules re-exported from internal crates.
     "css_markup",                              // TODO(style-three-doors): remove
-    "css_numeric_literal_value",               // TODO(style-three-doors): remove
     "css_property_names",                      // TODO(style-three-doors): remove
     "parsed_style_sheet",                      // TODO(style-three-doors): remove
-    "parser",                                  // TODO(style-three-doors): remove
     "selector_document",                       // TODO(style-three-doors): remove
 ];
 

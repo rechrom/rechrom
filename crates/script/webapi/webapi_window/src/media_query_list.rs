@@ -122,7 +122,7 @@ impl MediaQueryMatcher {
         viewport: &WindowViewport,
         query: &str,
     ) -> HostObjectRef {
-        use style::parser::media_query_parser::ParseMediaQuerySet;
+        use style::queries::ParseMediaQuerySet;
         let id = store.Allocate();
         let list = Rc::new(MediaQueryList {
             media: ParseMediaQuerySet(query),

@@ -1077,7 +1077,7 @@ fn FrameDocumentServices(
                 };
                 let evaluator =
                     style::parsed_style_sheet::CachedMediaQueryEvaluator::FromCachedData(&values);
-                let queries = style::parser::media_query_parser::ParseMediaQuerySet(condition);
+                let queries = style::queries::ParseMediaQuerySet(condition);
                 evaluator.EvalSet(&queries)
             }),
         }),

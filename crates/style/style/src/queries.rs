@@ -45,6 +45,11 @@ pub fn InspectorRuleSource(
     Some((sheet.Identity(), [a, b, c, d], text))
 }
 
+/// MediaQuerySet::Create (core/css/media_list.cc:60-74). Window keeps
+/// the parsed list for re-evaluation as the frame's media values change.
+pub use crate::media_queries::media_query_evaluator::MediaQuerySetValue as MediaQuerySet;
+pub use crate::parser::media_query_parser::ParseMediaQuerySet;
+
 /// Stateless CSS grammar reads shared by FontFaceSet and Web Animations.
 pub use crate::{ParseEasingFunction, ParseFontForMatching, ParsedEasingFunction};
 pub use crate::css_value_keywords::CSSValueID;
