@@ -489,7 +489,7 @@ pub fn AdjustForForcedColorsMode(
     ) {
         let mut description = builder.GetFontDescription().clone();
         description.SetVariantEmoji(FontVariantEmoji::kTextVariantEmoji);
-        builder.StageFontDescription(&description);
+        builder.StageFontDescription(description);
     }
     if builder.InternalForcedColor().IsSystemColor() {
         let color =

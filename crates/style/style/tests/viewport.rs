@@ -188,7 +188,7 @@ fn page_size_typed_values_convert_to_computed_style_unzoomed_dimensions() {
     let mut font = b.GetFontDescription().clone();
     font.SetSpecifiedSize(16.);
     font.SetComputedSize(32.);
-    b.StageFontDescription(&font);
+    b.StageFontDescription(font);
     b.SetEffectiveZoom(2.);
     for (text, kind, width, height) in [
         ("letter landscape", PageSizeType::kFixed, 1056., 816.),

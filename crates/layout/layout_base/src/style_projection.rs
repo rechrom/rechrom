@@ -302,7 +302,7 @@ pub fn ProjectListMarkerImage(
     if !zoom.is_finite() || zoom <= 0.0 {
         return None;
     }
-    let side = unsafe { computed_style.GetFont().as_ref() }
+    let side = unsafe { computed_style.BoundFont().as_ref() }
         .and_then(|font| unsafe { font.PrimaryFont().as_ref() })
         .map_or_else(
             || computed_style.GetFontDescription().ComputedSize() / 2.0,

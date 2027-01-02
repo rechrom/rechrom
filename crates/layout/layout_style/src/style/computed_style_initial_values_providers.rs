@@ -1,5 +1,4 @@
-use font_engine::description::Font;
-use foundation::MakeGarbageCollected;
+use font_engine::description::FontDescription;
 
 use super::computed_style_initial_values::ComputedStyleInitialValues;
 use super::theme_defaults::layout_style_defaults;
@@ -15,7 +14,7 @@ impl ComputedStyleInitialValues {
 
     // cpp: layoutng_style/style/computed_style_initial_values.h:1651
     // cpp: layoutng_style/style/computed_style_initial_values_providers.cc:12-14
-    pub fn InitialFont() -> *mut Font {
-        MakeGarbageCollected(Font::default())
+    pub fn InitialFont() -> FontDescription {
+        FontDescription::default()
     }
 }

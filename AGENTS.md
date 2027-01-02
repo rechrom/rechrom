@@ -2527,6 +2527,9 @@ host. No GPU playback backend exists yet.
   the same per-document font cache used by Layout. Adapters queue misses.
   Each CSSFontSelector tracks whether style consumed a provisional result.
   Use fresh bindings for child frames and document replacements.
+  Keep the canonical ComputedStyle description-only during cascade and
+  inheritance. Layout selects a Font on its resident copy. Read CSS values
+  via GetFontDescription() and check BoundFont() when selection is optional.
   Style resolves `font-size: math` from the parent's description and
   `IFontMetricsEngine::MathScriptScales`. Layout binds that resolved size
   once, preserving inherited and author-specified sizes at every math depth.

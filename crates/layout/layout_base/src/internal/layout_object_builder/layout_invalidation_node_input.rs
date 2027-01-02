@@ -297,7 +297,7 @@ fn restyle_in_place(
     // dirtying layout for kFontsChanged.
     let font_retained = layout_equivalent
         || (kind != NodeKind::kText
-            && !unsafe { &*previous }.GetFont().is_null()
+            && !unsafe { &*previous }.BoundFont().is_null()
             && unsafe { record.input.computed_style.as_ref() }
                 .is_some_and(|old| FontRequestInputsEqual(old, unsafe { &*new_style })));
     let layout_style = if font_retained {

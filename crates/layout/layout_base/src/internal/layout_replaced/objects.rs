@@ -559,7 +559,7 @@ impl LayoutInputReplaced {
             },
         );
         // LayoutListMarkerImage::DefaultSize.
-        let default_size = unsafe { style.GetFont().as_ref() }
+        let default_size = unsafe { style.BoundFont().as_ref() }
             .and_then(|font| unsafe { font.PrimaryFont().as_ref() })
             .map_or_else(
                 || PhysicalSize::new(LayoutUnit::from_signed(300), LayoutUnit::from_signed(150)),

@@ -1,7 +1,7 @@
 use font_engine::description::{Font, FontBaseline, FontHeight};
-use foundation::{LayoutUnit};
-use style_values::{EDominantBaseline};
-use foundation::{Length, MinimumValueForLength};
+use foundation::LayoutUnit;
+use foundation::MinimumValueForLength;
+use style_values::EDominantBaseline;
 
 use super::computed_style::{ComputedStyle, ComputedStyleBuilder};
 
@@ -9,14 +9,10 @@ use super::computed_style::{ComputedStyle, ComputedStyleBuilder};
 impl ComputedStyleBuilder {
     // cpp: layoutng_style/style/computed_style_font_metrics.cc:31-36
     pub fn FontHeight(&self) -> LayoutUnit {
-        let font_data = unsafe { (&*self.GetFont()).PrimaryFont() };
-        if !font_data.is_null() {
-            return unsafe {
-                (&*font_data)
-                    .GetFontMetrics()
-                    .GetFontHeight(FontBaseline::kAlphabeticBaseline)
-                    .LineHeight()
-            };
+        if let Some(metrics) = self.GetFontSizeStyle().PrimaryMetrics() {
+            return metrics
+                .GetFontHeight(FontBaseline::kAlphabeticBaseline)
+                .LineHeight();
         }
         LayoutUnit::default()
     }
@@ -51,38 +47,17 @@ impl ComputedStyle {
     // cpp: layoutng_style/style/computed_style_font_metrics.cc:67-71
     // cpp: layoutng_style/style/computed_style.h:872
     pub fn GetFontHeight(&self, baseline: FontBaseline) -> FontHeight {
-        let font_data = unsafe { (&*self.GetFont()).PrimaryFont() };
-        if !font_data.is_null() {
-            return unsafe { (&*font_data).GetFontMetrics().GetFontHeight(baseline) };
-        }
-        FontHeight::default()
-    }
-
-    // cpp: layoutng_style/style/computed_style_font_metrics.cc:73-86
-    // cpp: layoutng_style/style/computed_style.h:1245
-    pub fn ComputedLineHeightFromLength(line_height: &Length, font: &Font) -> f32 {
-        if line_height.IsAuto() {
-            let primary_font = font.PrimaryFont();
-            if !primary_font.is_null() {
-                return unsafe { (&*primary_font).GetFontMetrics().FloatLineSpacing() };
-            }
-            return 0.0;
-        }
-        if line_height.HasPercent() {
-            return MinimumValueForLength(
-                line_height,
-                LayoutUnit::from_f32(font.GetFontDescription().ComputedSize()),
-            )
-            .ToFloat();
-        }
-        debug_assert!(line_height.IsFixed());
-        line_height.Pixels()
+        self.GetFontSizeStyle()
+            .PrimaryMetrics()
+            .map_or_else(FontHeight::default, |metrics| {
+                metrics.GetFontHeight(baseline)
+            })
     }
 
     // cpp: layoutng_style/style/computed_style.h:1246
     // cpp: layoutng_style/style/computed_style_font_metrics.cc:88-90
     pub fn ComputedLineHeight(&self) -> f32 {
-        Self::ComputedLineHeightFromLength(self.LineHeight(), unsafe { &*self.GetFont() })
+        self.GetFontSizeStyle().ComputedLineHeight()
     }
 
     // cpp: layoutng_style/style/computed_style.h:1248
@@ -106,6 +81,16 @@ impl ComputedStyle {
     // cpp: layoutng_style/style/computed_style.h:1247
     // cpp: layoutng_style/style/computed_style_font_metrics.cc:105-107
     pub fn ComputedLineHeightAsFixed(&self) -> LayoutUnit {
-        self.ComputedLineHeightAsFixedForFont(unsafe { &*self.GetFont() })
+        if let Some(font) = unsafe { self.BoundFont().as_ref() } {
+            return self.ComputedLineHeightAsFixedForFont(font);
+        }
+        let height = self.LineHeight();
+        if height.IsAuto() {
+            LayoutUnit::default()
+        } else if height.HasPercent() {
+            MinimumValueForLength(height, self.ComputedFontSizeAsFixedValue())
+        } else {
+            LayoutUnit::FromFloatRound(height.Pixels())
+        }
     }
 }

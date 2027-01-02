@@ -23,6 +23,13 @@ Measurement supplies UTF-16 text widths for date and time controls.
 A service queues its own misses and returns `StyleFontResult`. Call
 `StyleEnvironment::FontsChanged()` when the available fonts change.
 
+The document's computed style shares an immutable `FontDescription` with
+descendants that inherit the same font. Use `GetFontDescription()` for CSS
+values, including before layout. Layout binds a `Font` on its own style
+copy. A paint-only update can retain that binding when the font request
+is unchanged. `BoundFont()` returns null before selection. Use `GetFont()`
+only where layout guarantees a binding, such as shaping.
+
 ## Standalone style calculation
 
 The built-in DOM implements [IStyleDocument](../dom/dom_node/src/style_document.rs).

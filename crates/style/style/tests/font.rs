@@ -45,6 +45,33 @@ fn update(owner: &mut dom::DOM) {
 }
 
 #[test]
+fn canonical_styles_share_descriptions_without_selecting_layout_fonts() {
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML(
+        concat!(
+            "<div id=p style='font-size:20px;line-height:150%'>",
+            "<span id=c style='color:red'>child</span>",
+            "<span id=d style='font-size:30px;line-height:17px'>other</span></div>",
+        ),
+    );
+    update(&mut owner);
+    let parent = computed_style(&owner, "p");
+    let child = computed_style(&owner, "c");
+    let other = computed_style(&owner, "d");
+    for style in [parent, child, other] {
+        assert!(style.BoundFont().is_null());
+        assert!(style.GetFontSizeStyle().XHeight().is_none());
+    }
+    assert!(std::ptr::eq(parent.GetFontDescription(), child.GetFontDescription()));
+    assert_eq!(parent.ComputedFontSize(), 20.);
+    assert_eq!(parent.ComputedLineHeight(), 30.);
+    assert_eq!(parent.ComputedLineHeightAsFixed().ToFloat(), 30.);
+    assert_eq!(other.ComputedFontSize(), 30.);
+    assert_eq!(other.ComputedLineHeight(), 17.);
+    assert_eq!(other.ComputedLineHeightAsFixed().ToFloat(), 17.);
+}
+
+#[test]
 fn font_metric_completion_invalidates_only_metric_dependent_styles() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML(
@@ -89,6 +116,7 @@ fn font_metric_completion_invalidates_only_metric_dependent_styles() {
             })
             .unwrap()
     };
+    assert!(computed_style(&owner, "metric").BoundFont().is_null());
     let metric = index("metric");
     let pseudo = index("pseudo");
     let retained = index("retained");

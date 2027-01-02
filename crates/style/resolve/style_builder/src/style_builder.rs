@@ -3054,7 +3054,7 @@ fn ApplyFont(
         }
         _ => return Err(LonghandApplicationError::Unsupported(id)),
     }
-    b.StageFontDescription(&d);
+    b.StageFontDescription(d);
     Ok(())
 }
 
@@ -3509,7 +3509,7 @@ mod shadow_properties_production_tests {
         // The document engine stages computed font size before resolving em.
         let mut font = b.GetFontDescription().clone();
         font.SetComputedSize(16.0);
-        b.StageFontDescription(&font);
+        b.StageFontDescription(font);
         apply(
             &mut b,
             None,

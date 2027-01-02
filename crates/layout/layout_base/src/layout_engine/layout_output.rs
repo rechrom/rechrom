@@ -1439,7 +1439,7 @@ impl<'a> PaintFragmentCursor<'a> {
     pub fn TextPaintShouldSkipDrawing(self) -> bool {
         let object =
             unsafe { self.source.GetLayoutObject().as_ref() }.expect("native text LayoutObject");
-        let font = unsafe { object.StyleRef().GetFont().as_ref() }.expect("canonical text Font");
+        let font = unsafe { object.StyleRef().BoundFont().as_ref() }.expect("canonical text Font");
         font.ShouldSkipDrawing()
     }
 

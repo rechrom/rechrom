@@ -1,7 +1,7 @@
 use std::cell::Cell;
 
-use font_engine::description::Font;
-use foundation::{g_null_atom, keywords, AtomicString, Color, DynamicRangeLimit, DynamicRangeLimitKind, LineCap, LineJoin, MakeGarbageCollected, Member, ScopedRefPtr, TabSize, TouchAction, Vector, Visitor, WindRule};
+use super::style_font::StyleFont;
+use foundation::{g_null_atom, keywords, AtomicString, Color, DynamicRangeLimit, DynamicRangeLimitKind, LineCap, LineJoin, Member, ScopedRefPtr, TabSize, TouchAction, Vector, Visitor, WindRule};
 use style_values::{ETextTransform};
 use style_values::{CSSValueID, EAlignmentBaseline, EAspectRatioType, EBaselineSource, EBorderStyle, EBoxDecorationBreak, EBufferedRendering, EColorInterpolation, EColorRendering, ECursor, EDominantBaseline, EFrameSizing, EMaskType, EShapeRendering, ETextAnchor, ETextBoxTrim, EVectorEffect, StyleAspectRatio, TextDecorationThickness};
 use foundation::{EmptyTransformOperations, Length, LengthBox, LengthPoint, LengthSize};
@@ -950,7 +950,7 @@ impl Default for StyleInheritedData {
             ),
             inherited_visited_data_: Member::from_ptr(StyleInheritedVisitedData::Create()),
             highlight_data_data_: Member::from_ptr(StyleHighlightDataData::Create()),
-            font_: Member::from_ptr(MakeGarbageCollected(Font::default())),
+            font_: StyleFont::new(super::computed_style_initial_values::ComputedStyleInitialValues::InitialFont()),
             container_font_: Member::default(),
             inherited_variables_: StyleInheritedVariables::default(),
             letter_spacing_: Length::Fixed(0),
@@ -975,7 +975,7 @@ impl Clone for StyleInheritedData {
             inherited_forced_colors_data_: self.inherited_forced_colors_data_.clone(),
             inherited_visited_data_: self.inherited_visited_data_.clone(),
             highlight_data_data_: self.highlight_data_data_.clone(),
-            font_: self.font_.clone(),
+            font_: self.font_,
             container_font_: self.container_font_.clone(),
             inherited_variables_: self.inherited_variables_.clone(),
             letter_spacing_: self.letter_spacing_.clone(),

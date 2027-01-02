@@ -713,16 +713,14 @@ fn reattaching_a_parent_preserves_only_unchanged_child_font_requests() {
         layout_geometry(&mut engine);
         let bound = unsafe { &*child }.StyleRef().GetFont();
         assert!(!bound.is_null());
-        assert_ne!(bound, style.GetFont());
+        assert!(style.BoundFont().is_null());
 
         let mut builder = ComputedStyleBuilder::from_style(style);
         let mut description = style.GetFontDescription().clone();
         description.SetComputedSize(27.);
         description.SetSpecifiedSize(27.);
         description.SetAdjustedSize(27.);
-        builder.SetFont(foundation::Member::from_ptr(foundation::MakeGarbageCollected(
-            font_engine::description::Font::new(description),
-        )));
+        builder.StageFontDescription(description);
         let changed = foundation::Persistent::from_ptr(builder.TakeStyle().cast_mut());
         let mut changed_child = std::ptr::null_mut();
         let update = engine.UpdateTree(dom::DOM::new().GetDocument(), LayoutTreeUpdate::Rebuild {
@@ -736,7 +734,7 @@ fn reattaching_a_parent_preserves_only_unchanged_child_font_requests() {
                 // Check before PrepareTree can resolve the same font again.
                 assert_ne!(same, child);
                 assert_eq!(unsafe { &*same }.StyleRef().GetFont(), bound);
-                assert_ne!(unsafe { &*changed_child }.StyleRef().GetFont(), bound);
+                assert!(unsafe { &*changed_child }.StyleRef().BoundFont().is_null());
             },
         });
         assert!(update.layout);
@@ -763,7 +761,7 @@ fn animated_opacity_keeps_the_resolved_font_only_for_the_same_font_request() {
         layout_geometry(&mut engine);
         let bound = unsafe { &*child }.StyleRef().GetFont();
         assert!(!bound.is_null());
-        assert_ne!(style.GetFont(), bound);
+        assert!(style.BoundFont().is_null());
 
         // Observe each sample before a subsequent layout can rebind the font.
         let resources = StyleResourceData::default();
@@ -775,11 +773,7 @@ fn animated_opacity_keeps_the_resolved_font_only_for_the_same_font_request() {
                 description.SetComputedSize(27.);
                 description.SetSpecifiedSize(27.);
                 description.SetAdjustedSize(27.);
-                builder.SetFont(foundation::Member::from_ptr(
-                    foundation::MakeGarbageCollected(font_engine::description::Font::new(
-                        description,
-                    )),
-                ));
+                builder.StageFontDescription(description);
             }
             let sample = foundation::Persistent::from_ptr(builder.TakeStyle().cast_mut());
             let sample = unsafe { &*sample.Get() };
@@ -794,7 +788,9 @@ fn animated_opacity_keeps_the_resolved_font_only_for_the_same_font_request() {
             let resident = unsafe { &*child }.StyleRef();
             assert_eq!(resident.Opacity(), opacity);
             if change_font {
-                assert_eq!(resident.GetFont(), sample.GetFont());
+                assert!(sample.BoundFont().is_null());
+                assert!(resident.BoundFont().is_null());
+                assert!(std::ptr::eq(resident.GetFontDescription(), sample.GetFontDescription()));
                 assert_eq!(resident.ComputedFontSize(), 27.);
             } else {
                 assert_eq!(resident.GetFont(), bound);

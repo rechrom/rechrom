@@ -78,14 +78,10 @@ impl<'a> FontSizes<'a> {
         self.root_style.SpecifiedFontSize() * zoom
     }
     fn ExFor(style: &ComputedStyle, zoom: f32) -> f32 {
-        let font = unsafe { style.GetFont().as_ref() };
-        let data = font.and_then(|font| unsafe { font.PrimaryFont().as_ref() });
-        match data {
-            Some(data) if data.GetFontMetrics().HasXHeight() => {
-                data.GetFontMetrics().XHeight() / style.EffectiveZoom() * zoom
-            }
-            _ => style.SpecifiedFontSize() / 2.,
-        }
+        style.GetFontSizeStyle().XHeight().map_or_else(
+            || style.SpecifiedFontSize() / 2.,
+            |value| value / style.EffectiveZoom() * zoom,
+        )
     }
     pub fn Ex(&self, zoom: f32) -> f32 {
         Self::ExFor(self.style, zoom)
@@ -94,11 +90,10 @@ impl<'a> FontSizes<'a> {
         Self::ExFor(self.root_style, zoom)
     }
     fn ChFor(style: &ComputedStyle, zoom: f32) -> f32 {
-        unsafe { style.GetFont().as_ref() }
-            .and_then(|font| unsafe { font.PrimaryFontWithDigitZero().as_ref() })
-            .map_or(0., |data| {
-                data.GetFontMetrics().ZeroWidth() / style.EffectiveZoom() * zoom
-            })
+        style.GetFontSizeStyle().ZeroWidth().map_or_else(
+            || 0.,
+            |value| value / style.EffectiveZoom() * zoom,
+        )
     }
     pub fn Ch(&self, zoom: f32) -> f32 {
         Self::ChFor(self.style, zoom)
@@ -107,13 +102,10 @@ impl<'a> FontSizes<'a> {
         Self::ChFor(self.root_style, zoom)
     }
     fn IcFor(style: &ComputedStyle, zoom: f32) -> f32 {
-        unsafe { style.GetFont().as_ref() }
-            .and_then(|font| unsafe { font.PrimaryFontWithCjkWater().as_ref() })
-            .and_then(|data| *data.IdeographicInlineSize())
-            .map_or_else(
-                || style.SpecifiedFontSize() * zoom,
-                |size| size / style.EffectiveZoom() * zoom,
-            )
+        style.GetFontSizeStyle().IdeographicInlineSize().map_or_else(
+            || style.SpecifiedFontSize() * zoom,
+            |value| value / style.EffectiveZoom() * zoom,
+        )
     }
     pub fn Ic(&self, zoom: f32) -> f32 {
         Self::IcFor(self.style, zoom)
@@ -122,11 +114,10 @@ impl<'a> FontSizes<'a> {
         Self::IcFor(self.root_style, zoom)
     }
     fn CapFor(style: &ComputedStyle, zoom: f32) -> f32 {
-        unsafe { style.GetFont().as_ref() }
-            .and_then(|font| unsafe { font.PrimaryFont().as_ref() })
-            .map_or(0., |data| {
-                data.GetFontMetrics().CapHeight() / style.EffectiveZoom() * zoom
-            })
+        style.GetFontSizeStyle().CapHeight().map_or_else(
+            || 0.,
+            |value| value / style.EffectiveZoom() * zoom,
+        )
     }
     pub fn Cap(&self, zoom: f32) -> f32 {
         Self::CapFor(self.style, zoom)
@@ -152,11 +143,7 @@ impl<'a> LineHeightSize<'a> {
         }
     }
     fn For(style: &ComputedStyle, zoom: f32) -> f32 {
-        unsafe { style.GetFont().as_ref() }.map_or(0., |font| {
-            ComputedStyle::ComputedLineHeightFromLength(style.LineHeight(), font)
-                / style.EffectiveZoom()
-                * zoom
-        })
+        style.ComputedLineHeight() / style.EffectiveZoom() * zoom
     }
     pub fn Lh(&self, zoom: f32) -> f32 {
         Self::For(self.style, zoom)

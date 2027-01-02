@@ -13,7 +13,7 @@ pub(super) fn PreservePaintOnlyFontBinding(
     style: *const StyleComputedStyle,
     previous: &StyleComputedStyle,
 ) -> *const StyleComputedStyle {
-    let font = previous.GetFont();
+    let font = previous.BoundFont();
     let container_font = previous.ContainerFont();
     if font.is_null() && container_font.is_null() {
         return style;
@@ -22,7 +22,7 @@ pub(super) fn PreservePaintOnlyFontBinding(
     // replacement was derived from the previous resident style): installing
     // them again would copy an identical ComputedStyle.
     let incoming = unsafe { &*style };
-    if (font.is_null() || std::ptr::eq(incoming.GetFont(), font))
+    if (font.is_null() || std::ptr::eq(incoming.BoundFont(), font))
         && (container_font.is_null() || std::ptr::eq(incoming.ContainerFont(), container_font))
     {
         return style;
@@ -48,9 +48,7 @@ pub(super) fn FontRequestInputsEqual(
     previous: &StyleComputedStyle,
     current: &StyleComputedStyle,
 ) -> bool {
-    !previous.GetFont().is_null()
-        && !current.GetFont().is_null()
-        && previous.GetWritingMode() == current.GetWritingMode()
+    previous.GetWritingMode() == current.GetWritingMode()
         && previous.GetTextOrientation() == current.GetTextOrientation()
         && previous.EffectiveZoom() == current.EffectiveZoom()
         && previous.GetFontDescription() == current.GetFontDescription()

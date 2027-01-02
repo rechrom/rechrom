@@ -245,6 +245,12 @@ fn same_arc<T>(left: &Option<Arc<T>>, right: &Option<Arc<T>>) -> bool {
     }
 }
 
+// Family chains, locales and OpenType settings are owned or reference
+// counted. A standalone description has no layout heap edges.
+impl foundation::Traceable for FontDescription {
+    fn Trace(&self, _: &mut foundation::Visitor<'_>) {}
+}
+
 // cpp: font_engine/fonts/font_description_data.cc:109-125
 impl PartialEq for FontDescription {
     fn eq(&self, other: &Self) -> bool {

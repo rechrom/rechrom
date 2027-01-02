@@ -3501,7 +3501,7 @@ impl LineBreaker {
                 }
                 let mut spacing = ShapeResultSpacing::new(self.spacing_.Text(), self.is_svg_text_);
                 spacing
-                    .SetSpacingFromDescription(unsafe { &*style.GetFont() }.GetFontDescription());
+                    .SetSpacingFromDescription(style.GetFontDescription());
                 debug_assert_eq!(spacing.LetterSpacing(), self.spacing_.LetterSpacing());
                 debug_assert_eq!(spacing.WordSpacing(), self.spacing_.WordSpacing());
             }

@@ -14,12 +14,12 @@ pub(super) fn InitialLetterTextStyle(
 ) -> *const StyleComputedStyle {
     let box_style = initial_letter_box.StyleRef();
     let paragraph = initial_letter_box.ContainingBlock();
-    let box_font = box_style.GetFont();
+    let box_font = box_style.BoundFont();
     if paragraph.is_null() || box_style.InitialLetter().IsNormal() || box_font.is_null() {
         return box_style;
     }
     let paragraph_style = unsafe { &*paragraph }.StyleRef();
-    let paragraph_font = paragraph_style.GetFont();
+    let paragraph_font = paragraph_style.BoundFont();
     if paragraph_font.is_null() {
         return box_style;
     }

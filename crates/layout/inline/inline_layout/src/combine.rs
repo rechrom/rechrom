@@ -7,7 +7,7 @@ use layout_base::internal::layout_object::LayoutObject;
 use layout_base::internal::layout_text::LayoutText;
 use layout_base::internal::layout_text_combine::LayoutTextCombine;
 use layout_style::style::{
-    computed_style::{ComputedStyle, ComputedStyleBuilder},
+    computed_style::ComputedStyleBuilder,
     computed_style_constants::EVerticalAlign,
     style_intrinsic_length::{StyleIntrinsicLength, StyleIntrinsicLengthOptions},
 };
@@ -91,9 +91,9 @@ pub(super) fn AdjustStyleForCombinedText(builder: &mut ComputedStyleBuilder) {
 // using the vertical font before switching its contents to horizontal.
 pub(super) fn AdjustStyleForTextCombine(builder: &mut ComputedStyleBuilder) {
     debug_assert_eq!(builder.Display(), EDisplay::kInlineBlock);
-    let font = unsafe { &*builder.GetFont() };
-    debug_assert!(IsVerticalBaseline(font.GetFontDescription().Orientation()));
-    let one_em = ComputedStyle::ComputedFontSizeAsFixed(font);
+    let description = builder.GetFontDescription();
+    debug_assert!(IsVerticalBaseline(description.Orientation()));
+    let one_em = foundation::LayoutUnit::FromFloatRound(description.ComputedSize());
     let line_height = builder.FontHeight();
     let width = Length::Fixed(line_height.ToFloat());
     let height = Length::Fixed(one_em.ToFloat());
