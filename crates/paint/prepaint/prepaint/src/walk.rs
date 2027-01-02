@@ -1552,7 +1552,8 @@ impl PrePaintTreeWalk {
         if context_changed || !data.WasWalked() {
             return Err(SKIP_REJECT_FORCED);
         }
-        if base.blocking_wheel_event_handler_changed
+        if base.effective_allowed_touch_action_changed
+            || base.blocking_wheel_event_handler_changed
             || base.canvas_contents.is_some()
             || parent_invalidation.NeedsSubtreeWalk()
             || fragment.GetLayoutObject().is_some_and(LayoutObject::IsSVGHiddenContainer)
@@ -1643,9 +1644,12 @@ impl PrePaintTreeWalk {
             ctx.inherited.properties.nodes.effect = logical.effect;
             ctx.inherited.properties.effect_id = logical.effect_id;
         }
-        // Source pre_paint_tree_walk.cc:270-282,725-730. The source registry
+        // Source pre_paint_tree_walk.cc:256-300,725-730. The source registry
         // invalidates the affected native subtree; this walk updates its
         // resident LayoutObject/FragmentData before paint invalidation.
+        ctx.inherited.effective_allowed_touch_action_changed |= fragment
+            .pre_paint_invalidation
+            .effective_allowed_touch_action_changed;
         ctx.inherited.blocking_wheel_event_handler_changed |= fragment
             .pre_paint_invalidation
             .blocking_wheel_event_handler_changed;
@@ -1687,7 +1691,12 @@ impl PrePaintTreeWalk {
         let blocking_wheel_changed = fragment.WriteFragmentPaintData(fragment.Id(), |resident| {
             let changed = resident.paint.InsideBlockingWheelEventHandler() != inside
                 && resident.paint.UpdateInsideBlockingWheelEventHandler(inside);
-            if ctx.inherited.blocking_wheel_event_handler_changed || changed {
+            // InvalidatePaintForHitTesting repaints the painting layer
+            // without invalidating the display item client.
+            if ctx.inherited.effective_allowed_touch_action_changed
+                || ctx.inherited.blocking_wheel_event_handler_changed
+                || changed
+            {
                 resident.paint.InvalidatePaintForHitTest();
             }
             if changed {
@@ -1976,6 +1985,8 @@ impl PrePaintTreeWalk {
         {
             let children = &mut node.cache.as_mut().unwrap().children;
             children.inside_blocking_wheel_event_handler = inside;
+            children.effective_allowed_touch_action_changed =
+                inherited.effective_allowed_touch_action_changed;
             children.blocking_wheel_event_handler_changed =
                 inherited.blocking_wheel_event_handler_changed;
         }
@@ -2775,6 +2786,7 @@ impl PrePaintTreeWalk {
             return Err(CLEAN_REJECT_FORCED);
         }
         if invalidation.needs_paint_property_update
+            || invalidation.effective_allowed_touch_action_changed
             || invalidation.blocking_wheel_event_handler_changed
         {
             return Err(CLEAN_REJECT_OWN_PROPERTY);
@@ -2790,6 +2802,7 @@ impl PrePaintTreeWalk {
             return Err(CLEAN_REJECT_OWN_LAYOUT);
         }
         if invalidation.child_pre_paint_blocked_by_display_lock
+            || ctx.inherited.effective_allowed_touch_action_changed
             || ctx.inherited.blocking_wheel_event_handler_changed
             || ctx.inherited.canvas_contents.is_some()
             || ctx.invalidation.NeedsSubtreeWalk()
@@ -2913,6 +2926,7 @@ impl PrePaintTreeWalk {
         }
         ChildContext {
             inside_blocking_wheel_event_handler: inside,
+            effective_allowed_touch_action_changed: inherited.effective_allowed_touch_action_changed,
             blocking_wheel_event_handler_changed: inherited.blocking_wheel_event_handler_changed,
             paint_offset: ChildGeometryOrigin(fragment, FragmentPaintOffset(data), scroll_origin),
             cull: StoredCullRects(data, Some(inherited.cull)).1,
@@ -3639,6 +3653,7 @@ impl PrePaintTreeWalk {
         }
         InheritedContext {
             inside_blocking_wheel_event_handler: base.inside_blocking_wheel_event_handler,
+            effective_allowed_touch_action_changed: base.effective_allowed_touch_action_changed,
             blocking_wheel_event_handler_changed: base.blocking_wheel_event_handler_changed,
             // The frame's LayoutView starts at the owner's replaced content
             // box, rounded as the frame's location (the frame view's
@@ -3724,6 +3739,7 @@ impl PrePaintTreeWalk {
         if child.GetLayoutObject().is_some_and(LayoutObject::IsSVGHiddenContainer) {
             return InheritedContext {
                 inside_blocking_wheel_event_handler: base.inside_blocking_wheel_event_handler,
+                effective_allowed_touch_action_changed: base.effective_allowed_touch_action_changed,
                 blocking_wheel_event_handler_changed: base.blocking_wheel_event_handler_changed,
                 paint_offset: Offset::default(),
                 cull: None,
@@ -3755,6 +3771,7 @@ impl PrePaintTreeWalk {
             let properties = fixed.properties.clone();
             return InheritedContext {
                 inside_blocking_wheel_event_handler: base.inside_blocking_wheel_event_handler,
+                effective_allowed_touch_action_changed: base.effective_allowed_touch_action_changed,
                 blocking_wheel_event_handler_changed: base.blocking_wheel_event_handler_changed,
                 paint_offset: fixed.paint_offset,
                 cull: fixed.cull,
@@ -3773,6 +3790,7 @@ impl PrePaintTreeWalk {
         let properties = base.properties.clone();
         InheritedContext {
             inside_blocking_wheel_event_handler: base.inside_blocking_wheel_event_handler,
+            effective_allowed_touch_action_changed: base.effective_allowed_touch_action_changed,
             blocking_wheel_event_handler_changed: base.blocking_wheel_event_handler_changed,
             paint_offset: ResolveChildGeometryOrigin(
                 child,
@@ -4198,6 +4216,7 @@ impl PrePaintTreeWalk {
         let properties = self.document.viewport_properties.clone();
         let context = InheritedContext {
             inside_blocking_wheel_event_handler: false,
+            effective_allowed_touch_action_changed: false,
             blocking_wheel_event_handler_changed: false,
             paint_offset: Offset::default(),
             // Blink's CullRect::ChangedEnough keeps an expanded sliding

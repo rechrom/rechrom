@@ -237,11 +237,17 @@ pub(super) fn StyleImpact(
     let fields = ::recalc::style_difference::FieldInvalidationDiff(old_computed_style, new_computed_style);
     // cpp: ComputedStyle::VisualInvalidationDiff, computed_style.cc:753-780.
     let layout = StyleFieldsNeedLayout(old_computed_style, new_computed_style, fields);
+    // LayoutObject::StyleDidChange (layout_object.cc:3474-3498) and
+    // PrePaintTreeWalk::InvalidatePaintForHitTesting (pre_paint_tree_walk.cc:
+    // 284-300). Entering or leaving auto changes hit-test data independently
+    // of the visual field diff. Pass that change to the retained paint update.
+    let was_auto = old_computed_style.EffectiveTouchAction() == foundation::TouchAction::kAuto;
+    let is_auto = new_computed_style.EffectiveTouchAction() == foundation::TouchAction::kAuto;
     (
         StyleUpdateImpact {
             reattach: false,
             layout: pseudo_impact.layout || layout,
-            paint: pseudo_impact.paint || fields != 0 || layout,
+            paint: pseudo_impact.paint || fields != 0 || layout || was_auto != is_auto,
         },
         reattach,
     )

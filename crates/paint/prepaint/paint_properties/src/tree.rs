@@ -566,6 +566,7 @@ pub struct CanvasContentsContext {
 #[derive(Clone)]
 pub struct InheritedContext {
     pub inside_blocking_wheel_event_handler: bool,
+    pub effective_allowed_touch_action_changed: bool,
     pub blocking_wheel_event_handler_changed: bool,
     /// context_.current.paint_offset before this object's UpdatePaintOffset:
     /// LOCAL to the inherited transform (`properties.nodes.transform`).
@@ -593,6 +594,7 @@ pub struct InheritedContext {
 #[derive(Clone)]
 pub struct ChildContext {
     pub inside_blocking_wheel_event_handler: bool,
+    pub effective_allowed_touch_action_changed: bool,
     pub blocking_wheel_event_handler_changed: bool,
     /// The children's context_.current.paint_offset (ChildGeometryOrigin),
     /// LOCAL to `properties.nodes.transform`.

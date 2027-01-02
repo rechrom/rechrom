@@ -27,6 +27,8 @@ for (const type of ['pointerdown', 'pointermove', 'pointercancel', 'pointerup',
         window.addEventListener('touchmove', preventMove, {passive: false});
       if (DYNAMIC && step === 1)
         window.removeEventListener('touchmove', preventMove);
+      if (DYNAMIC && step === 2) document.body.style.touchAction = 'none';
+      if (DYNAMIC && step === 3) document.body.style.touchAction = 'auto';
       step++;
       events = [];
       cancelable = {};
@@ -59,10 +61,10 @@ def drag(browser, policy, host=None):
             points = [] if y is None else [dict(x=185, y=y + top, id=1)]
             cdp.send("Input.dispatchTouchEvent", dict(type="touch" + kind, touchPoints=points))
 
-        # Change listeners on the same document and widget, with the same
-        # pointer listeners present throughout all three gestures.
+        # Keep one document and widget. A touch-action change must update
+        # the hit region even when it has no effect on painted pixels.
         results = []
-        for _ in range(3 if policy == "auto" else 1):
+        for _ in range(5 if policy == "auto" else 1):
             page.wait_for_timeout(250)
             touch("Start", 580)
             for n in range(1, 13):
@@ -91,7 +93,10 @@ if __name__ == "__main__":
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
         for policy in ("auto", "none", "prevent", "pan-x", "pan-y", "manipulation"):
             expected = drag(browser, policy)
-            moves = [True, False, True] if policy == "auto" else [policy in ("pan-y", "manipulation")]
+            if policy == "auto":
+                moves = [True, False, True, False, True]
+            else:
+                moves = [policy in ("pan-y", "manipulation")]
             assert [row[0] for row in expected] == moves, expected
             actual = drag(browser, policy, sys.argv[1])
             assert actual == expected, (policy, actual, expected)

@@ -206,6 +206,7 @@ impl<'a> FragmentPaintPropertyTreeBuilder<'a> {
         let parent_paint_offset = self.parent_paint_offset.unwrap_or_default();
         let inherited = InheritedContext {
             inside_blocking_wheel_event_handler: false,
+            effective_allowed_touch_action_changed: false,
             blocking_wheel_event_handler_changed: false,
             paint_offset: parent_paint_offset,
             cull: parent_cull_rect,
@@ -346,6 +347,7 @@ impl<'a> FragmentPaintPropertyTreeBuilder<'a> {
                 inside_blocking_wheel_event_handler: fragment
                     .paint
                     .InsideBlockingWheelEventHandler(),
+                effective_allowed_touch_action_changed: false,
                 blocking_wheel_event_handler_changed: false,
                 paint_offset: ChildGeometryOrigin(
                     fragment,

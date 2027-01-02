@@ -200,7 +200,9 @@ impl BackgroundPaintLocation {
 /// Chromium dirty-bit facts consumed by the fragment-local PrePaint tracker.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PrePaintInvalidation {
+    pub effective_allowed_touch_action_changed: bool,
     pub blocking_wheel_event_handler_changed: bool,
+    pub descendant_effective_allowed_touch_action_changed: bool,
     pub descendant_blocking_wheel_event_handler_changed: bool,
     pub needs_paint_property_update: bool,
     pub descendant_needs_paint_property_update: bool,
@@ -236,7 +238,8 @@ pub struct PrePaintInvalidation {
 
 impl PrePaintInvalidation {
     pub fn own(self) -> bool {
-        self.blocking_wheel_event_handler_changed
+        self.effective_allowed_touch_action_changed
+            || self.blocking_wheel_event_handler_changed
             || self.needs_paint_property_update
             || self.should_check_for_paint_invalidation
             || self.should_check_layout_for_paint_invalidation
@@ -245,7 +248,8 @@ impl PrePaintInvalidation {
     }
 
     pub fn descendants(self) -> bool {
-        self.descendant_blocking_wheel_event_handler_changed
+        self.descendant_effective_allowed_touch_action_changed
+            || self.descendant_blocking_wheel_event_handler_changed
             || self.descendant_needs_paint_property_update
             || self.descendant_should_check_layout_for_paint_invalidation
             || self.subtree_should_check_for_paint_invalidation
@@ -254,8 +258,8 @@ impl PrePaintInvalidation {
 
     /// The part of `own()` that only a PrePaint walk consumes into the state
     /// a resident hit test reads: layout geometry
-    /// (ShouldCheckLayoutForPaintInvalidation) and the blocking wheel-handler
-    /// region (the kBlockingWheelEventHandler subtree-walk reason).
+    /// (ShouldCheckLayoutForPaintInvalidation) and the touch-action and
+    /// blocking wheel-handler regions.
     ///
     /// The other `own()` bits are not evidence of a stale resident node:
     /// the paint-invalidation bits never change hit-test state, container
@@ -265,12 +269,15 @@ impl PrePaintInvalidation {
     /// stays set after the retained scroll and direct composited-animation
     /// updates, which write the resident property nodes without a walk.
     pub fn own_hit_test_inputs(self) -> bool {
-        self.blocking_wheel_event_handler_changed || self.should_check_layout_for_paint_invalidation
+        self.effective_allowed_touch_action_changed
+            || self.blocking_wheel_event_handler_changed
+            || self.should_check_layout_for_paint_invalidation
     }
 
     /// The descendant aggregate of `own_hit_test_inputs()`.
     pub fn descendant_hit_test_inputs(self) -> bool {
-        self.descendant_blocking_wheel_event_handler_changed
+        self.descendant_effective_allowed_touch_action_changed
+            || self.descendant_blocking_wheel_event_handler_changed
             || self.descendant_should_check_layout_for_paint_invalidation
     }
 }

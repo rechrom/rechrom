@@ -234,6 +234,15 @@ impl LayoutObject {
                 self.SetBackgroundNeedsFullPaintInvalidation();
             }
         }
+        // LayoutObject::StyleDidChange (layout_object.cc:3474-3498). An
+        // effective auto transition changes the recorded touch region even
+        // if all visual fields are equal. Anonymous objects have no target.
+        let was_auto = unsafe { old_style.as_ref() }
+            .is_none_or(|style| style.EffectiveTouchAction() == foundation::TouchAction::kAuto);
+        let is_auto = new_style.EffectiveTouchAction() == foundation::TouchAction::kAuto;
+        if was_auto != is_auto && self.DOMNodeHandle().is_some() {
+            self.MarkEffectiveAllowedTouchActionChanged();
+        }
     }
 
     pub fn AnonymousHasStylePropagationOverrideBase(&mut self) -> bool {

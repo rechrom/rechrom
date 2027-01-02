@@ -163,9 +163,14 @@ pub(crate) fn ExportPrePaintInvalidation(
         return Default::default();
     }
     let object = unsafe { &*object };
+    use crate::internal::pre_paint_subtree_walk_reasons::PrePaintSubtreeWalkReason as Reason;
+    let own = object.GetPrePaintSubtreeWalkReasons();
+    let descendants = object.GetDescendantPrePaintSubtreeWalkReasons();
     crate::fragment_tree::PrePaintInvalidation {
-        blocking_wheel_event_handler_changed: object.GetPrePaintSubtreeWalkReasons().contains(crate::internal::pre_paint_subtree_walk_reasons::PrePaintSubtreeWalkReason::kBlockingWheelEventHandler),
-        descendant_blocking_wheel_event_handler_changed: object.GetDescendantPrePaintSubtreeWalkReasons().contains(crate::internal::pre_paint_subtree_walk_reasons::PrePaintSubtreeWalkReason::kBlockingWheelEventHandler),
+        effective_allowed_touch_action_changed: own.contains(Reason::kEffectiveAllowedTouchAction),
+        descendant_effective_allowed_touch_action_changed: descendants.contains(Reason::kEffectiveAllowedTouchAction),
+        blocking_wheel_event_handler_changed: own.contains(Reason::kBlockingWheelEventHandler),
+        descendant_blocking_wheel_event_handler_changed: descendants.contains(Reason::kBlockingWheelEventHandler),
         needs_paint_property_update: object.NeedsPaintPropertyUpdate(),
         descendant_needs_paint_property_update: object.DescendantNeedsPaintPropertyUpdate(),
         child_pre_paint_blocked_by_display_lock: object.ChildPrePaintBlockedByDisplayLock(),
