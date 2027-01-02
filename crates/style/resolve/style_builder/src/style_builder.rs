@@ -958,6 +958,43 @@ fn ApplyLayerImages(
     Ok(())
 }
 
+// CSSPrimitiveValue::ComputeNumber / ConvertTo<T> share the existing CSSMath
+// expression resolver. Missing relative-unit context remains typed Unsupported.
+fn ComputeNumber(
+    id: CSSPropertyID,
+    b: &ComputedStyleBuilder,
+    v: &Value,
+    root: f32,
+    media: &MediaValuesCachedData,
+) -> std::result::Result<f64, LonghandApplicationError> {
+    match v.Payload() {
+        CSSValuePayload::kNumericLiteralClass(n)
+            if matches!(n.GetType(), UnitType::kNumber | UnitType::kInteger) =>
+        {
+            Ok(n.DoubleValue())
+        }
+        CSSValuePayload::kMathFunctionClass(math)
+            if math.Category()
+                == crate::css_math_expression_node::CalculationResultCategory::Number =>
+        {
+            math.ComputeValue(
+                &mut MathLengthResolver(
+                    id,
+                    b.GetFontDescription().ComputedSize(),
+                    root,
+                    b.EffectiveZoom(),
+                    media,
+                    Some(CurrentComputedLineHeight(b)),
+                    None,
+                ),
+                None,
+            )
+            .map_err(|_| LonghandApplicationError::Unsupported(id))
+        }
+        _ => Err(LonghandApplicationError::InvalidValue(id)),
+    }
+}
+
 // cpp: css_primitive_value.cc:418-424 ComputeLengthDouble; css_numeric_literal_value.cc:131-135
 // ComputeLengthPx (the literal has no ComputeLengthDouble).
 // Font metric-dependent units are intentionally not approximated with media-query metrics.
