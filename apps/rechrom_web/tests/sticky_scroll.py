@@ -131,6 +131,62 @@ def check(browser, url, dpr):
     page.close()
 
 
+# A positioned group with two descendant layers is eligible for paint
+# subsequence caching. Its own style stays unchanged as the sticky parent
+# acquires and releases a transform (paint_layer_painter.cc:249-253).
+NAV = """<!doctype html>
+<style>
+body { margin:0; height:2400px; background:white }
+nav { position:sticky; top:0; width:160px; background:#00cc80 }
+.group { position:relative; display:flex; height:40px }
+i { display:inline-block; width:40px; height:40px; background:#ff1040 }
+i + i { position:relative }
+.moved { transform:translateX(200px) }
+</style>
+<div style="height:100px"></div>
+<nav><div class=group><i></i><i></i><i></i></div></nav>
+<script>
+addEventListener('scroll', () => {
+  document.querySelector('nav').classList.toggle('moved', scrollY > 200);
+});
+</script>"""
+
+
+def check_inherited_transform(browser, url, dpr):
+    page = browser.new_page(viewport={"width": 960, "height": 640}, device_scale_factor=dpr)
+    try:
+        page.route("**/welcome.html", lambda route: route.fulfill(content_type="text/html", body=NAV))
+        page.goto(url, wait_until="commit")
+        page.wait_for_function("document.querySelector('output').hidden")
+
+        def pixels(y, expected):
+            # Sample normal content, a positioned child and the background
+            # at both locations, including where cached content must vanish.
+            page.wait_for_function("""([y, expected]) => {
+              const ctx = document.querySelector('canvas').getContext('2d');
+              const scale = devicePixelRatio;
+              return [30,90,140,230,290,340].every((x,i) => {
+                const [r,g,b] = ctx.getImageData(x*scale, (86+y)*scale, 1, 1).data;
+                return (r<<16 | g<<8 | b) === expected[i];
+              });
+            }""", arg=[y, expected], timeout=10000)
+
+        def wheel(dy):
+            page.locator("canvas").dispatch_event("wheel", {
+                "clientX": 600, "clientY": 220, "deltaY": dy, "deltaMode": 0,
+            })
+
+        group = [0xff1040, 0xff1040, 0x00cc80]
+        empty = [0xffffff] * 3
+        pixels(120, group + empty)
+        wheel(300)
+        pixels(20, empty + group)
+        wheel(-150)
+        pixels(20, group + empty)
+    finally:
+        page.close()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("url")
@@ -141,6 +197,7 @@ if __name__ == "__main__":
         try:
             for scale in (1, 2):
                 check(chromium, args.url, scale)
+                check_inherited_transform(chromium, args.url, scale)
                 print(f"Sticky scroll at {scale}x passed")
         finally:
             chromium.close()

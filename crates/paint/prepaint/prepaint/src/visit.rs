@@ -4,6 +4,7 @@ use culling::ICullRectUpdater;
 use layout::result::{FragmentPaintData, PaintFragmentCursor, PrePaintSlot};
 use layout::values::NodeKind;
 use layout_style::style::computed_style::ComputedStyle;
+use paint_artifact::paint_property_tree::PaintPropertyChangeType;
 use paint_artifact::PaintRect;
 use paint_input_types::layout_input::Offset;
 use paint_properties::{
@@ -109,11 +110,17 @@ impl<'a> FragmentPaintPropertyTreeBuilder<'a> {
                 }
             }
         }
-        // Source: paint_property_tree_builder.cc:2955-2981
-        // UpdateLocalBorderBoxContext -> SetLocalBorderBoxProperties
-        // (fragment_data.h:152-155). Chromium clears it for objects with no
-        // layer, properties or containing-block role; PaintTreeNode always
-        // carries its state, and the dual write mirrors that.
+        // UpdateLocalBorderBoxContext (paint_property_tree_builder.cc:
+        // 2955-2996). Even a layer with no slots of its own can start using
+        // a different transform, clip or effect when an ancestor changes.
+        // Compare node identities before overwriting the fragment state so
+        // IssueInvalidationsAfterUpdate repaints cached subsequences. A
+        // value update on the same live nodes needs no such invalidation.
+        // We store the state on every occurrence. A first visit has no
+        // prior chunks to invalidate.
+        if data.LocalBorderBoxPropertiesRef().is_some_and(|old| old != local_border_box_properties) {
+            self.walk.own_change_log.push(PaintPropertyChangeType::NodeAddedOrRemoved);
+        }
         data.SetLocalBorderBoxProperties(local_border_box_properties.clone());
     }
 
