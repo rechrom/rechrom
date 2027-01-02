@@ -16,6 +16,7 @@ use std::sync::Arc;
 pub(crate) struct PageProperties {
     parent: PropertyTreeState,
     pub content: PropertyTreeState,
+    pub cull: PaintRect,
 }
 
 impl PageProperties {
@@ -33,9 +34,22 @@ impl PageProperties {
         }
         let mut content = parent.clone();
         AttachPageContent(store, &mut content, page);
+        // PrintContext::PageRect (core/page/print_context.cc:71-91) and
+        // WebLocalFrameImpl::SpoolPage (web_local_frame_impl.cc:472-485).
+        // At the page-area boundary the screen scroll has already been
+        // excluded. Test ink in stitched coordinates, before the paper
+        // transform and the destination clip.
+        let cull = PaintRect {
+            x: page.stitched.offset.left.ToDouble(),
+            y: page.stitched.offset.top.ToDouble(),
+            width: page.stitched.size.width.ToDouble(),
+            height: page.stitched.size.height.ToDouble(),
+        }
+        .enclosing();
         *slot = Some(Self {
             parent: parent.clone(),
             content,
+            cull,
         });
     }
 }

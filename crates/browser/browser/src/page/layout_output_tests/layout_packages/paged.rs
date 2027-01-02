@@ -203,6 +203,18 @@ fn print_page_uses_one_sheet_and_keeps_previous_recordings() {
                 [255, 238, 204, 255]
             };
             let color = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]][index];
+            // A page clip alone would hide the other two fills at replay
+            // time. Only the visible block belongs in the recording.
+            let fills: Vec<_> = record
+                .items
+                .iter()
+                .filter(|op| {
+                    op.r#type == paint::artifact::DisplayItemType::kDrawRect
+                        && op.rect.height == 160.
+                })
+                .map(|op| op.rect.width)
+                .collect();
+            assert_eq!(fills, [[80., 60., 40.][index]]);
             let end = 24 + [80, 60, 40][index];
             assert_eq!(pixel(2, 2), paper);
             assert_eq!(pixel(24, 20), color);
@@ -427,6 +439,52 @@ fn nup_centers_the_assembled_sheet_once_and_preserves_logical_pages() {
         drop(page);
         foundation::CollectLayoutHeapForTesting();
         assert!(replay_sheet(&first, 72) == saved);
+    });
+}
+
+#[test]
+fn print_sheet_keeps_adjacent_page_colors_out_of_fractional_edges() {
+    use layout::values::PrintParams;
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let print = |top: &str, bottom: &str| {
+            let mut page = printable_document(
+                &context,
+                &format!(
+                    r#"<!doctype html><style>
+                html{{print-color-adjust:exact}}body{{margin:0}}
+                @page{{size:320px 200px;margin:0}}
+                div{{height:200px;background:{top}}}div+div{{background:{bottom}}}
+                </style><div></div><div></div>"#
+                ),
+            );
+            page.SetPrintParams(Some(PrintParams {
+                pages_per_sheet: 2,
+                ..PrintParams::new(Size {
+                    width: 320.,
+                    height: 200.,
+                })
+            }))
+            .unwrap();
+            assert_eq!(page.PrintSheetCount().unwrap(), 1);
+            page.PrintSheet(0).unwrap()
+        };
+        // At 96 dpi the first page ends at y=142.5. An extra fill
+        // beginning at that edge can tint the partially covered row
+        // even though the destination clip excludes the rest of it.
+        let both = print("red", "blue");
+        let top = print("red", "transparent");
+        let bottom = print("transparent", "blue");
+        for dpi in [72, 96, 144] {
+            let pixels = replay_sheet(&both, dpi);
+            let mid = pixels.len() / 2;
+            let red = replay_sheet(&top, dpi);
+            let blue = replay_sheet(&bottom, dpi);
+            assert!(red[..mid].chunks_exact(4).any(|p| p == [255, 0, 0, 255]));
+            assert!(blue[mid..].chunks_exact(4).any(|p| p == [0, 0, 255, 255]));
+            assert!(pixels[..mid] == red[..mid], "top slot at {dpi} dpi");
+            assert!(pixels[mid..] == blue[mid..], "bottom slot at {dpi} dpi");
+        }
     });
 }
 

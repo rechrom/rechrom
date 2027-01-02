@@ -220,6 +220,31 @@ The browser tests also paint a half-scale sheet and select pages in the
 order 2, 0, 1, 2 without another full layout. They replay held artifacts
 after layout heap collection.
 
+### Culling the continuous flow
+
+[PageProperties](../../../crates/paint/prepaint/prepaint/src/pagination.rs)
+keeps a cull rectangle in stitched coordinates alongside the transform and
+destination clip. When [PrePaint](../../../crates/paint/prepaint/prepaint/src/walk.rs)
+enters a page area it gives that area its own paint offset and the selected
+page's cull rectangle. Every area receives the same window. This preserves
+ink crossing a page break and works for negative x offsets in vertical
+writing. Decorations stay outside this branch.
+
+The regular cull updater maps the window into each layer's local space.
+For paginated content, PrePaint disables the expansion used to prepare
+for scrolling. Screen rendering retains the configured expansion policy.
+Transform animations and other cases that require an infinite cull still
+use the existing conservative decision. This change reduces recorded
+drawing commands. Traversal still includes neighboring fragments.
+
+A [two-page regression](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/paged.rs)
+prints a red page above a blue one. At 96 dpi the red page ends at
+y = 142.5 pixels. Recording the blue fill that begins at this edge can
+tint a partially covered row. The test compares each half of the sheet
+with a recording where the other page is transparent. It checks every
+pixel at 72, 96 and 144 dpi. A separate test checks the actual recorded
+fills when selecting pages in the order 2, 0, 1, 2.
+
 ## Scope
 
 The default sheet has zero margins. [Named pages](layout-named-pages.md),
@@ -242,7 +267,8 @@ measurement but skip intrinsic measurement of the printed root.
 Revision `6c1d401fcca5e1b0030563a90c2f2bba168e0c15` under
 `third_party/blink/renderer/core`.
 
-- `frame/local_frame_view.cc:4303-4344` records a page outside the ordinary paint cycle.
+- `page/print_context.cc:71-91` and `frame/web_local_frame_impl.cc:472-485` supply the stitched cull rectangle.
+- `frame/local_frame_view.cc:4303-4366` records a page outside the ordinary paint cycle. `paint/cull_rect_updater.cc:107-178,210-216` covers printing exceptions and disabling expansion.
 - `frame/pagination_state.cc:73-122` and `paint/pre_paint_tree_walk.cc:1060-1107` place the continuous contents in the selected window.
 - `paint/paint_property_tree_builder.cc:4771-4801` fits the border. `paint/box_fragment_painter.cc:1100-1152` selects the page container.
 - `frame/local_frame.cc:2645-2660` and `paint/paint_property_tree_builder.cc:2946-2952` omit the frame clip for paginated layout.

@@ -2979,7 +2979,8 @@ impl PrePaintTreeWalk {
         let (new_self, new_contents, expanded) = if use_infinite || self.document.IsUnclippedLayoutView(fragment) {
             (None, None, (false, false))
         } else {
-            let expansion_ratio = self.cull_rect_updater.ExpansionRatio(
+            let expansion_ratio = self.document.CullExpansionRatio(
+                self.cull_rect_updater.as_ref(),
                 cursor.DocumentResources().map(|resources| &**resources),
             );
             let (new_self, self_expanded) = self.cull_rect_updater.MapCullRect(
@@ -3429,8 +3430,10 @@ impl PrePaintTreeWalk {
                         x: offset.left.ToDouble(),
                         y: offset.top.ToDouble(),
                     };
-                    child_inherited.properties = self.document.page_properties.as_ref()
-                        .expect("paginated root precedes page areas").content.clone();
+                    let window = self.document.page_properties.as_ref()
+                        .expect("paginated root precedes page areas");
+                    child_inherited.properties = window.content.clone();
+                    child_inherited.cull = Some(window.cull);
                 } else if page.scale != 1. && child.IsPageBorderBox() {
                     crate::pagination::FitBorder(
                         &mut self.document.property_node_store,
@@ -3892,11 +3895,27 @@ impl PrePaintDocument {
         }
     }
 
+    // PrintPage omits compositing information. OverriddenCullRectScope
+    // disables scroll and transform expansion for the entire recording
+    // (local_frame_view.cc:4352-4360, cull_rect_updater.cc:210-216).
+    pub(crate) fn CullExpansionRatio(
+        &self,
+        updater: &dyn ICullRectUpdater,
+        resources: Option<&PaintResources>,
+    ) -> f64 {
+        if self.page.is_some() {
+            0.
+        } else {
+            updater.ExpansionRatio(resources)
+        }
+    }
+
     // LocalFrame::ClipsContent and CullRectUpdater::ShouldUseInfiniteCullRect
     // (cull_rect_updater.cc:108-112,261-275). Without a frame overflow clip
     // there is no scroll cull expansion. Leave both root rects infinite,
-    // but let descendants apply their own clips. Paginated roots paint
-    // beyond the initial content area (Blink local_frame.cc:2645-2660).
+    // but let descendants apply their own clips. Page decorations also
+    // paint with an infinite cull (box_fragment_painter.cc:1100-1112).
+    // Only the document inside each page area uses the stitched window.
     pub(crate) fn IsUnclippedLayoutView(&self, fragment: &FragmentPaintData) -> bool {
         if fragment.IsPaginatedRoot() {
             return true;
@@ -4752,7 +4771,8 @@ impl PrePaintTreeWalk {
                     return Err(8);
                 }
             } else {
-                let expansion_ratio = self.cull_rect_updater.ExpansionRatio(
+                let expansion_ratio = self.document.CullExpansionRatio(
+                    self.cull_rect_updater.as_ref(),
                     cursor.DocumentResources().map(|resources| &**resources),
                 );
                 let local_state = data.LocalBorderBoxProperties();

@@ -303,7 +303,8 @@ impl<'a> FragmentPaintPropertyTreeBuilder<'a> {
             node.cull_rect = None;
             node.self_cull_rect = None;
         } else {
-            let expansion_ratio = self.updater.ExpansionRatio(
+            let expansion_ratio = self.walk.CullExpansionRatio(
+                self.updater,
                 document_resources.map(|resources| &**resources),
             );
             let (self_cull_rect, self_expanded) = self.updater.MapCullRect(

@@ -117,7 +117,8 @@ pub use prepaint_data::cull::{CullRectDecisionInputs, FragmentCullRects, Retaine
 /// Result of Chromium's `ShouldUseInfiniteCullRect` decision. The second bit
 /// is deliberately separate: only canvas subtrees and perspective propagate
 /// the unconditional-infinite rule to descendants. A moving filter makes its
-/// own layer infinite but does not bypass a descendant's local overflow clip.
+/// own layer infinite outside printing. A descendant still observes its
+/// local overflow clip.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InfiniteCullRectDecision {
     pub use_infinite: bool,
@@ -147,25 +148,25 @@ pub(super) fn ShouldUseInfiniteCullRect(
             subtree_should_use_infinite: true,
         };
     }
-    if fragment.GetLayoutObject().is_some_and(LayoutObject::IsInclusiveDescendantOfUnboundedElement) {
+    if fragment.paint.IsInclusiveDescendantOfUnboundedElement() {
         return InfiniteCullRectDecision {
             use_infinite: true,
             subtree_should_use_infinite: false,
         };
     }
-    if fragment.GetLayoutObject().is_some_and(|object| object.CanvasDrawElementEnabledForLayout() && object.IsInCanvasSubtree()) {
+    if fragment.paint.CanvasDrawElementEnabled() && fragment.paint.IsInCanvasSubtree() {
         return InfiniteCullRectDecision {
             use_infinite: true,
             subtree_should_use_infinite: true,
         };
     }
-    if fragment.GetLayoutObject().is_some_and(LayoutObject::IsOverscrollAreaParent) {
+    if fragment.paint.IsOverscrollAreaParent() {
         return InfiniteCullRectDecision {
             use_infinite: true,
             subtree_should_use_infinite: false,
         };
     }
-    if has_filter_that_moves_pixels && !fragment.GetLayoutObject().is_some_and(LayoutObject::IsPrintingForLayout) {
+    if has_filter_that_moves_pixels && !fragment.paint.IsPrinting() {
         return InfiniteCullRectDecision {
             use_infinite: true,
             subtree_should_use_infinite: false,

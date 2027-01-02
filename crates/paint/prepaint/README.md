@@ -88,6 +88,13 @@ scroll admission. [Special paint](prepaint/src/special.rs) maps with zero
 expansion through the same updater. The scope saves the original rectangles
 before each override and restores them on drop.
 
+[Paginated painting](../../layout/README.md) uses zero expansion too.
+[PageProperties](prepaint/src/pagination.rs) supplies the selected page's
+stitched cull rectangle as the walk enters each page area. This lets the
+same updater map the window into local layer space during the existing
+visit. The page decoration branch keeps its infinite cull. See the
+[cross-page examples](../../../docs/logs/architecture/layout-paged-layout.md#culling-the-continuous-flow).
+
 ## Update properties between walks
 
 [PrePaint](prepaint/src/properties.rs) owns the live property store. Paint
