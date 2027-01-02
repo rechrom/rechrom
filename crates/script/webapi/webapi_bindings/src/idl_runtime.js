@@ -330,6 +330,16 @@ function idlGlobalReceiver(receiver) {
   if (receiver != null && receiver !== globalThis && !hostHasInterface(receiver, 'Window'))
     throw new TypeError('Illegal invocation');
 }
+// Web IDL 3.7.6 and bind_gen/interface.py:413-435. Check the native
+// receiver before argument conversion. Keep its identity for dispatch,
+// without reading a replaceable method or property on the target.
+function idlWindowOperationReceiver(receiver) {
+  if (receiver === undefined || receiver === null || receiver === globalThis)
+    return globalThis;
+  if (!hostHasInterface(receiver, 'Window', true))
+    throw new TypeError('Illegal invocation');
+  return receiver;
+}
 // Web IDL 3.7.9 iterable declarations (Blink bind_gen make_iterable and
 // bindings/core/v8/iterable.h): entries / keys / values / forEach /
 // @@iterator on the interface prototype and a "<Name> Iterator" prototype

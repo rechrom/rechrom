@@ -680,7 +680,17 @@ impl Emitter<'_> {
             // a static one, called with the global object.
             let index = Self::MemberIndex(interface, MemberTarget::Operation(op_name, is_static));
             let kind = if is_static { "IDL_STATIC" } else { "IDL_OPERATION" };
-            let callee = if is_static || is_global { "M(globalThis" } else { "M(this" };
+            // bind_gen/interface.py:413-435. A native Window operation runs
+            // on its Web IDL receiver, even when borrowed from another realm.
+            let window_operation = is_global && !is_static && name == "Window"
+                && matches!(self.MemberBound(name, op_name), Some(Bound::Native));
+            let callee = if window_operation {
+                "M(receiver"
+            } else if is_static || is_global {
+                "M(globalThis"
+            } else {
+                "M(this"
+            };
             // A typed-array return value (TextEncoder.encode's Uint8Array)
             // crosses as its bytes (`HostValue::Bytes`, an ArrayBuffer);
             // the wrapper returns the declared view over that buffer, as
@@ -717,7 +727,9 @@ impl Emitter<'_> {
                 }
             };
             let mut body = String::new();
-            if !is_static {
+            if window_operation {
+                body.push_str("    const receiver = idlWindowOperationReceiver(this);\n");
+            } else if !is_static {
                 body.push_str("  ");
                 receiver_check(&mut body);
             }

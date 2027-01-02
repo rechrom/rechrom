@@ -1,4 +1,4 @@
-"""Check document.all, cross-realm History calls and catchable recursion in the WASM guest."""
+"""Check document.all, cross-realm History and Window calls and catchable recursion in the WASM guest."""
 
 import argparse
 import os
@@ -58,11 +58,24 @@ function test() {
   observe('overflow', function recurse() { return 1 + recurse(); });
   observe('getter', () => ({get value() {return this.value;}}).value);
   observe('native', function call() { return call.call(this); });
+  // Borrowing a Window operation does not move the task to the realm
+  // that provided its function. Keep the callbacks on the parent even
+  // when the source frame is removed before the bound method runs.
+  const other = frame.contentWindow;
+  const timer = other.setTimeout.bind(window);
+  const raf = other.requestAnimationFrame.bind(window);
+  observe('invalidWindow', () => other.setTimeout.call({}, () => {}, 0));
+  results.cancelled = true;
+  const pending = setTimeout(() => { results.cancelled = false; }, 0);
+  other.clearTimeout.call(window, pending);
+  frame.remove();
+  timer((value) => { results.timer = value; }, 0, 42);
+  raf(() => { results.raf = true; });
   // A host stack trap disposes the whole browser before this task can run.
-  setTimeout(() => {
+  setTimeout(() => requestAnimationFrame(() => {
     results.after = [location.pathname, history.state?.id, step(800)];
     fetch('/report', {method: 'POST', body: JSON.stringify(results)});
-  }, 0);
+  }), 0);
 }
 setTimeout(test, 0);
 </script>"""
@@ -98,6 +111,7 @@ def check(browser, url):
                     True, True, True, 2, 1, 1, True],
             "replace": ["/one", 1], "push": ["/two", 2, None],
             "invalid": "TypeError", "crossOrigin": "SecurityError",
+            "invalidWindow": "TypeError", "cancelled": True, "timer": 42, "raf": True,
             "walk": 1600, "overflow": "RangeError", "getter": "RangeError",
             "native": "RangeError", "after": ["/two", 2, 1600],
         }, result
