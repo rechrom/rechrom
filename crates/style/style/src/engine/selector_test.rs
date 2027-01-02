@@ -686,6 +686,21 @@ fn check_invalidation_batch(tree: &dyn IStyleDocument, parent: usize, child: usi
     assert!(dirty.DrainStyleChanges().eq([(parent, LocalStyleChange)]));
     assert!(!parent_flags.ChildNeedsStyleInvalidation());
     assert!(dirty.DrainStyleChanges().next().is_none());
+
+    // A callback can schedule the visited node again before the old
+    // iterator is dropped. Keep both that request and the untouched one.
+    dirty.SetNeedsStyleRecalc(child, LocalStyleChange);
+    dirty.SetNeedsStyleRecalc(parent, LocalStyleChange);
+    let mut batch = dirty.DrainStyleChanges();
+    assert_eq!(batch.next(), Some((child, LocalStyleChange)));
+    dirty.SetNeedsStyleRecalc(child, SubtreeStyleChange);
+    drop(batch);
+    let mut pending = dirty.DrainStyleChanges().collect::<Vec<_>>();
+    pending.sort_unstable();
+    let mut expected = [(child, SubtreeStyleChange), (parent, LocalStyleChange)];
+    expected.sort_unstable();
+    assert_eq!(pending, expected);
+    assert!(child_flags.NeedsStyleRecalc());
     child_flags.ClearStyleRecalcFlags();
 }
 

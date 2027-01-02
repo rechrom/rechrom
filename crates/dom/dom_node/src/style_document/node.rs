@@ -280,6 +280,24 @@ impl<'a> StyleNodeView<'a> {
     }
 
     #[inline]
+    pub fn SelectUAPart(&self) -> Option<(usize, DOMSelectUAPartKind)> {
+        self.node.0.SelectUAPart()
+    }
+
+    /// The popup owns the option style. Borrow only for the duration of
+    /// MenuListInnerElement::CustomStyleForLayoutObject.
+    pub fn SelectOptionStyle(&self) -> Option<std::cell::Ref<'a, foundation::Persistent<layout_style::style::computed_style::ComputedStyle>>> {
+        Some(self.node.0.SelectOptionStyleOwner()?.borrow())
+    }
+
+    pub fn SelectSupportsBaseAppearance(&self, appearance: foundation::AppearanceValue) -> bool {
+        matches!(self.state, StateSource::Live(doc, i) if doc.SelectSupportsBaseAppearance(i, appearance))
+    }
+
+    pub fn DataListSupportsBaseAppearance(&self, appearance: foundation::AppearanceValue) -> bool {
+        matches!(self.state, StateSource::Live(doc, i) if doc.DataListSupportsBaseAppearance(i, appearance))
+    }
+
     pub fn CachedDirectionality(&self) -> foundation::TextDirection {
         match self.state {
             StateSource::Live(document, index) => document.CachedDirectionality(index),

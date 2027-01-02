@@ -6,7 +6,7 @@
 
 use crate::longhand_dispatch::LonghandApplicationError;
 use crate::style_builder::FetchedImageBinding;
-use dom::style_document::StyleDocument;
+use dom::style_document::{StyleDocument, StyleRelation};
 use layout_style::style::style_fetched_image::StyleFetchedImage;
 use layout_style::style::style_image::StyleImage;
 
@@ -45,7 +45,17 @@ impl ElementStyleResources<'_> {
     pub fn SVGResourceScope(
         &self,
     ) -> Option<layout_style::style::reference_clip_path_operation::SvgClipResourceScope> {
-        Some(self.document.SVGResourceScope(self.originating_index))
+        Some(self.OriginatingScope())
+    }
+
+    fn OriginatingScope(&self) -> layout_style::style::reference_clip_path_operation::SvgClipResourceScope {
+        let origin = self.document.Traverse(self.originating_index, StyleRelation::CorrespondingSVGElement)
+            .First().unwrap_or(self.originating_index);
+        let root = self.document.TreeScopeRoot(origin);
+        layout_style::style::reference_clip_path_operation::SvgClipResourceScope {
+            document_id: self.document.RootHandle().ArenaId(),
+            tree_scope_id: self.document.Query(root).node.Id(),
+        }
     }
 
     pub fn ResolveMaskSource(
@@ -70,7 +80,7 @@ impl ElementStyleResources<'_> {
             || {
                 let image = foundation::MakeGarbageCollected(StyleMaskSourceImage::Local(
                     value.url_data.clone(),
-                    self.document.SVGResourceScope(self.originating_index),
+                    self.OriginatingScope(),
                 ));
                 Ok(std::ptr::NonNull::new(image.cast()).unwrap())
             },

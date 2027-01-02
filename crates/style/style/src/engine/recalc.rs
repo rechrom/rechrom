@@ -990,15 +990,14 @@ impl DocumentStyleEngine {
                         if let Some((
                             select,
                             dom::persistent_document::DOMSelectUAPartKind::MenuListInner,
-                        )) = document.SelectUAPart(index)
+                        )) = document.Query(index).SelectUAPart()
                         {
-                            let parent = document
-                                .Query(select).style
+                            let select = document.Query(select);
+                            let parent = select.style
                                 .and_then(|s| s.ComputedStyle())
                                 .expect("select styled before its UA inner");
                             if !parent.HasBaseEffectiveAppearance() {
-                                let option_owner = document.SelectOptionStyleOwner(select);
-                                let option_style = option_owner.borrow();
+                                let option_style = select.SelectOptionStyle().expect("native select");
                                 let height = self
                                     .font_selector
                                     .Resolver()
@@ -1008,10 +1007,7 @@ impl DocumentStyleEngine {
                                     .map(|m| m.Height() as f32);
                                 let custom = layout_style::style::menu_list_inner_style::MenuListInnerCustomStyle(
                                     parent, unsafe { option_style.Get().as_ref() },
-                                    {
-                                        let option = document.Query(select);
-                                        option.Has(StyleNodeState::Autofilled) || option.Has(StyleNodeState::AutofillPreview)
-                                    },
+                                    select.Has(StyleNodeState::Autofilled) || select.Has(StyleNodeState::AutofillPreview),
                                     height, document.SelectSourceFeatures().select_remove_overflow_hidden,
                                     &layout_style::style::menu_list_inner_style::MenuListPopupTheme::default(), self.menu_list_native_theme_metrics.expect("native select styling requires actual Theme popup metrics"),
                                 );

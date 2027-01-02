@@ -351,16 +351,6 @@ service! { IStyleResources {
 
     fn VisitSVGInstanceElements(self: &Self, visit: &mut dyn FnMut(usize)) => { self.SVGInstanceElements().for_each(visit) }
         {}
-    fn SVGResourceScope(
-        self: &Self,
-        index: usize
-    ) -> layout_style::style::reference_clip_path_operation::SvgClipResourceScope {
-        layout_style::style::reference_clip_path_operation::SvgClipResourceScope {
-            document_id: self.Context().arena,
-            tree_scope_id: self.RootHandle().Id(),
-        }
-    }
-
     fn SetResolvedStyleResources(self: &mut Self, node: usize, resources: ResolvedStyleResources) {
         self.ContextMut().resources.insert(node, resources);
     }
@@ -376,14 +366,6 @@ service! { IStyleControls {
         style
     }
 
-    fn DataListSupportsBaseAppearance(
-        self: &Self,
-        node: usize,
-        appearance: foundation::AppearanceValue
-    ) -> bool {
-        false
-    }
-
     fn DateTimeEditCustomStyle(
         self: &Self,
         node: usize,
@@ -392,13 +374,6 @@ service! { IStyleControls {
         device_pixel_ratio: f32
     ) -> Result<Option<Persistent<ComputedStyle>>, DateTimeCustomStyleError> {
         Ok(None)
-    }
-
-    fn SelectOptionStyleOwner(
-        self: &Self,
-        select: usize
-    ) -> layout_style::style::menu_list_inner_style::MenuListOptionStyleOwner {
-        Default::default()
     }
 
     fn SelectPickerShouldStoreComputedStyle(
@@ -411,18 +386,6 @@ service! { IStyleControls {
 
     fn SelectSourceFeatures(self: &Self) -> DOMSelectSourceFeatures {
         Default::default()
-    }
-
-    fn SelectSupportsBaseAppearance(
-        self: &Self,
-        select: usize,
-        appearance: foundation::AppearanceValue
-    ) -> bool {
-        false
-    }
-
-    fn SelectUAPart(self: &Self, node: usize) -> Option<(usize, DOMSelectUAPartKind)> {
-        None
     }
 
 }}

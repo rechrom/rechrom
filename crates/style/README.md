@@ -49,7 +49,7 @@ assert_eq!(style.Width().Pixels(), 42.0);
 |---|---|
 | `GetDirtyTraverser()` | Iterate direct targets or borrowed notifications and inspect the sheet revision. |
 | `ClearDirty()` | Acknowledge a completed style pass and leave downstream work intact. |
-| `StyleSheets()` | Collect active author sheets with their tree scopes on a cache miss. Preserve every adoption. |
+| `StyleSheets()` | Borrow a `StyleSheetCollection`. Call `Active()` on cache misses. |
 | `Root()` | Get the document root index. |
 | `Traverse(index, relation)` | Follow DOM, scope, distribution, control or layout-builder edges. Use `First()` or `AsSlice()`. |
 | `Query(index)` | Borrow the node’s style inputs, live states and previous resolved style. |
@@ -65,12 +65,17 @@ child and sibling order for the layout-builder edges. Release node borrows
 before publishing styles. The host remains borrowed for the pass.
 The seven operations are the common tree contract. The full built-in engine
 also consumes [host services](../dom/dom_node/src/style_document/services.rs)
-for invalidation, scopes, CSSOM, interaction, controls, media and resources.
+for invalidation, tree indexes and generated nodes, CSSOM writes, interaction,
+controls and resources. Use `Query` for live element facts, including media
+and control state. Resolve popup, menu and SVG relationships with `Traverse`.
+`StyleImageFor` returns the request state and borrows the available image
+data in one lookup.
 Both `DOM` and its native arena implement these contracts.
 
 For a single-scope HTML tree without browser services, implement
 `IStyleDocument` and `IStandaloneStyleDocument`. Keep a `StyleDocumentContext`
-per tree and provide dense stable indices. Store detached nodes created with
+per tree and provide dense stable indices. Return `self.context.StyleSheets(self.Root())`
+from `StyleSheets()`. Store detached nodes created with
 `DOMNode::ForStyle` and supply author sheets in cascade order. This profile
 does not implement shadow distribution, native controls or resource loading.
 See the [standalone host test](style/src/engine/selector_test.rs) for construction,
@@ -155,7 +160,13 @@ A full traversal visits connected elements lazily through DOM and shadow
 edges, skipping text and avoiding duplicate visits through slots.
 Frame and sheet invalidation can also request a full walk with `ForRecalc`.
 `Notifications` inspects recorded reasons for cache maintenance without
-expanding the tree. Iteration never consumes a change. After successful
+expanding the tree. The loop above leaves notifications intact.
+
+The invalidator uses `SetNeedsStyleInvalidation` and `SetNeedsStyleRecalc`
+on the traverser to mark nodes. Both browser and standalone hosts store the
+flags on the nodes themselves. `DrainStyleChanges()` consumes the sparse
+recalc queue as it yields targets. Dropping the iterator early returns
+unvisited targets to the queue and preserves newly scheduled work. After successful
 publication the engine calls `ClearDirty`. Layout and paint pending sets
 survive that acknowledgement.
 
@@ -170,8 +181,11 @@ checks `Checked` and `Indeterminate` on one borrowed view. The notification
 identifies work. The current state determines the match.
 
 The active sheet cache compares the revision and the user-agent prefix.
-On a miss, `StyleSheets()` collects scoped references. Changed sheet snapshots
-clone owner metadata and share rule contents.
+Reading `StyleSheets().HasPendingEdits()` or `Registered()` skips active
+sheet collection. On a miss, `StyleSheets().Active()` enumerates one scoped
+reference per adoption in cascade order. The browser builds a list of
+references and the single-scope host iterates its existing slice. Changed
+sheet snapshots clone owner metadata and share rule contents.
 
 After selector invalidation, [StyleRecalcRoot](style_invalidation/src/style_recalc_root.rs)
 marks targets and their ancestors through `IStyleDocument`. The default

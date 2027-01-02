@@ -73,12 +73,13 @@ pub(super) fn ShouldStoreComputedStyle(
     if style.Display() != EDisplay::kNone {
         return true;
     }
+    let view = document.Query(index);
     if document.SelectPickerShouldStoreComputedStyle(index, style) == Some(true)
-        || document.DataListSupportsBaseAppearance(index, style.EffectiveAppearance())
+        || view.DataListSupportsBaseAppearance(style.EffectiveAppearance())
     {
         return true;
     }
-    let node = document.Query(index).node;
+    let node = view.node;
     if node.IsHTMLElement("area") {
         return true;
     }

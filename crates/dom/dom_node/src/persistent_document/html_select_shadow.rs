@@ -143,10 +143,7 @@ impl PersistentDocument {
         &self,
         select: usize,
     ) -> layout_style::style::menu_list_inner_style::MenuListOptionStyleOwner {
-        let C::HTMLSelectElement(data) = &self.arena[select].class else {
-            unreachable!("native select")
-        };
-        data.option_style.clone()
+        self.arena[select].SelectOptionStyleOwner().expect("native select").clone()
     }
     pub fn OptionWasElementInserted(&self, option: usize) -> bool {
         matches!(
@@ -457,10 +454,7 @@ impl PersistentDocument {
             .insert(self.arena[select].id);
     }
     pub fn SelectUAPart(&self, node: usize) -> Option<(usize, K)> {
-        match self.arena[node].class {
-            C::HTMLSelectUAPart { select, kind, .. } => Some((select, kind)),
-            _ => None,
-        }
+        self.arena[node].SelectUAPart()
     }
     pub fn SelectListboxElement(&self, select: usize) -> Option<usize> {
         let C::HTMLSelectElement(data) = &self.arena[select].class else {
@@ -802,6 +796,24 @@ impl PersistentDocument {
             self.InvalidateNodeStyle(old.select);
         } else {
             self.AssignSelectSlots(old.select);
+        }
+    }
+}
+
+impl super::DOMNode {
+    pub(crate) fn SelectUAPart(&self) -> Option<(usize, K)> {
+        match self.class {
+            C::HTMLSelectUAPart { select, kind, .. } => Some((select, kind)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn SelectOptionStyleOwner(
+        &self,
+    ) -> Option<&layout_style::style::menu_list_inner_style::MenuListOptionStyleOwner> {
+        match &self.class {
+            C::HTMLSelectElement(data) => Some(&data.option_style),
+            _ => None,
         }
     }
 }

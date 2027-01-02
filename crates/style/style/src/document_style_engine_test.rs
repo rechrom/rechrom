@@ -7037,3 +7037,50 @@ mod style_cascade_document_tests {
         assert_eq!(stats.translated_style_cascade_failures, 0, "{stats:?}");
     }
 }
+
+#[test]
+fn style_resource_queries_keep_request_identity_and_read_live_settings() {
+    use crate::embedder::{IStyleResources, StyleImageResource};
+    use std::rc::Rc;
+
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = dom::DOM::new();
+    let url = "https://example.test/a.svg";
+    assert!(matches!(owner.StyleImageFor(url), StyleImageResource::Missing));
+    let request = owner.GetDocumentMut().EnsureImageResourceContent(url);
+    let before = Rc::strong_count(&request);
+    let StyleImageResource::Pending(pending) = owner.StyleImageFor(url) else {
+        panic!("expected a pending request");
+    };
+    assert!(Rc::ptr_eq(&request, pending));
+    assert_eq!(Rc::strong_count(&request), before);
+    assert!(owner.GetDocumentMut().SetImageResourceFailed(url.into()));
+    assert!(matches!(owner.StyleImageFor(url),
+        StyleImageResource::Failed(failed) if Rc::ptr_eq(&request, failed)));
+
+    let doc = owner.GetDocumentMut();
+    doc.ResetFailedImageResource(url);
+    let retry = doc.EnsureImageResourceContent(url);
+    assert!(!Rc::ptr_eq(&request, &retry));
+    doc.SetImageResourceIsDocument(17, true);
+    doc.SetImageResource(url.into(), dom::ImageResourceMetadata {
+        id: 17,
+        natural_width: 20.,
+        natural_height: 10.,
+        resolution_scale: 1.,
+        orientation: Default::default(),
+        known_to_be_opaque: false,
+        is_cors_same_origin: false,
+    });
+    let StyleImageResource::Loaded { metadata, content, is_document } = owner.StyleImageFor(url) else {
+        panic!("expected the successful retry");
+    };
+    assert!(is_document && Rc::ptr_eq(content, &retry));
+    assert!(std::ptr::eq(metadata, owner.GetDocument().ImageResourceFor(url).unwrap()));
+    let doc = owner.GetDocumentMut();
+    doc.SetDefaultFontSize(18.);
+    doc.SetAccessibilityFontScaleFactor(1.5);
+    assert!(std::ptr::eq(owner.StyleSettings(), owner.GetDocument().StyleSettings()));
+    assert_eq!(owner.StyleSettings().default_font_size, 18.);
+    assert_eq!(owner.StyleSettings().accessibility_scale_factor, 1.5);
+}

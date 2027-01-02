@@ -744,7 +744,10 @@ for selector facts. Read live states on demand. Route node relationships
 through `Traverse`, including control owners and UA shadow parts.
 Keep native arena access in the host implementations. Iterate
 `GetDirtyTraverser()` directly for both incremental and full traversal.
-Collect `StyleSheets` with scope and multiplicity on a cache miss. Use
+Use `DrainStyleChanges()` for the sparse recalc queue. Leave unvisited
+targets pending on early exit. Borrow `StyleSheets()` for collection metadata.
+Enumerate `StyleSheets().Active()` on cache misses, preserving scope and
+multiplicity. Use
 `Root` for the document, follow DOM and distribution edges with `Traverse`, borrow nodes with
 `Query` and publish or clear styles with `SetComputedStyle`. Publish parents
 before their descendants. Keep borrows local, preserve sibling order, shadow

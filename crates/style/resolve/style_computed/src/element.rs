@@ -17,21 +17,22 @@ pub fn SupportsBaseAppearance(
     ) {
         return false;
     }
-    let node = document.Query(element).node;
+    let view = document.Query(element);
+    let node = view.node;
     if node.Namespace() != DOMNamespace::kHTML {
         return false;
     }
 
     if let Some((select, dom::persistent_document::DOMSelectUAPartKind::Picker)) =
-        document.SelectUAPart(element)
+        view.SelectUAPart()
     {
-        return document.SelectSupportsBaseAppearance(select, appearance);
+        return document.Query(select).SelectSupportsBaseAppearance(appearance);
     }
     if node.IsHTMLElement("select") {
-        return document.SelectSupportsBaseAppearance(element, appearance);
+        return view.SelectSupportsBaseAppearance(appearance);
     }
     if node.IsHTMLElement("datalist") {
-        return document.DataListSupportsBaseAppearance(element, appearance);
+        return view.DataListSupportsBaseAppearance(appearance);
     }
 
     if appearance != AppearanceValue::kBase || !document.SelectSourceFeatures().appearance_base {
