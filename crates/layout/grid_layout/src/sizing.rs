@@ -199,14 +199,41 @@ pub fn InitializeTrackCollection(
     }
     unsafe { &mut *layout.SizingCollection(direction) }.BuildSets(style, &available);
 }
+
+impl crate::algorithm::GridLayoutAlgorithm {
+    // Blink grid_layout_algorithm.cc:1264-1281 and
+    // grid_lanes_layout_algorithm.cc:2789-2834. Grid Lanes validates
+    // the inherited axis once. Completing the standalone axis is a
+    // recursive sizing step, even when Grid owns a separate sizing tree.
+    pub(super) fn ValidateSubgridSizes(
+        &self,
+        subtree: &GridSizingSubtree,
+        direction: GridTrackSizingDirection,
+    ) {
+        let mut rebuild = false;
+        if let Some(parent) = self.ParentItem().LanesParent() {
+            let axis = parent.tracks.Direction();
+            if direction != parent.item.RelativeDirectionInSubgrid(axis) {
+                return;
+            }
+            // Lines 523-560,1284-1317,2836-2875. A moved automatic span
+            // replaces the placeholder tracks at every nested level.
+            rebuild = parent.item.is_auto_placed
+                && parent.item.StartLine(axis) != parent.tracks.start_offset;
+        }
+        ValidateMinMaxSizesCache(self.Node(), subtree, direction, rebuild);
+    }
+}
+
 // cpp: layoutng_grid/grid_layout_utils.cc:952-992
-pub fn ValidateMinMaxSizesCache(
+fn ValidateMinMaxSizesCache(
     node: &BlockNode,
     subtree: &GridSizingSubtree,
     direction: GridTrackSizingDirection,
+    rebuild: bool,
 ) -> bool {
     debug_assert!(subtree.HasValidRootFor(node));
-    let mut invalidate = false;
+    let mut invalidate = rebuild;
     let mut child = subtree.FirstChild();
     if child.IsPresent() {
         let items = unsafe { &*subtree.GetGridItems() };
@@ -219,12 +246,13 @@ pub fn ValidateMinMaxSizesCache(
                 &item.node,
                 &child,
                 item.RelativeDirectionInSubgrid(direction),
+                rebuild,
             );
             child = child.NextSibling();
         }
     }
     let layout = unsafe { &*subtree.LayoutData() };
-    if layout.IsSubgridWithStandaloneAxis(direction) {
+    if rebuild || layout.IsSubgridWithStandaloneAxis(direction) {
         assert!(node.IsGrid());
         let grid = GridNode::new(node.GetLayoutBox());
         if !invalidate {

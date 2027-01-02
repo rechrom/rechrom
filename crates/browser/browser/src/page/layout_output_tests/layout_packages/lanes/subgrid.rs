@@ -522,3 +522,47 @@ fn grid_lanes_inside_grid_sizes_its_own_implicit_row() {
         assert_eq!(rect(&page, "c"), [25., 0., 35., 22.]);
     });
 }
+
+#[test]
+fn nested_subgrid_keeps_its_standalone_size_across_column_resizes() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = host_page(
+            &context,
+            layout::LayoutOptions {
+                grid_lanes: Some(Arc::new(GridLanesLayoutEngine)),
+                ..Default::default()
+            },
+        );
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>
+            body { margin:0 }
+            #wrap { width:306px; column-gap:12px; column-fill:auto }
+            #lanes { width:92px; grid-template-columns:36px 43px; gap:4px }
+            .sub { display:grid; grid-template-columns:subgrid; grid-column:1/-1 }
+            </style>
+            <main id="wrap" style="column-count:3;height:49px"><div id="lanes">
+              <div class="sub"><div class="sub">
+                <div id="first" style="grid-column:1;height:17px"></div>
+                <div id="second" style="grid-column:2;height:29px"></div>
+              </div></div>
+              <div id="next" style="grid-column:1;height:31px"></div>
+            </div></main>"#,
+        )
+        .unwrap();
+        enable_grid_lanes(&mut page, |_| {});
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        // Initial placement inherits two tracks. The fragment has no
+        // layout subtree, so the nested grid stacks its two children.
+        assert_eq!(rect(&page, "second")[1], 17.);
+        assert_eq!(rect(&page, "next")[1], 33.);
+        restyle(&mut page, "wrap", "column-count:3;height:67px");
+        assert_eq!(rect(&page, "next")[1], 50.);
+        restyle(&mut page, "wrap", "");
+        assert_eq!(rect(&page, "second")[1], 0.);
+        assert_eq!(rect(&page, "next")[1], 50.);
+        // A content change invalidates the standalone size.
+        restyle(&mut page, "first", "grid-column:1;height:23px");
+        assert_eq!(rect(&page, "next")[1], 33.);
+    });
+}

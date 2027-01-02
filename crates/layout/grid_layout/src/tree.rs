@@ -96,12 +96,16 @@ impl SubgriddedItemData {
         }
     }
 
+    pub fn LanesParent(&self) -> Option<&GridLanesSubgrid> {
+        match *self {
+            Self::Lanes(parent) => Some(unsafe { &*parent }),
+            _ => None,
+        }
+    }
+
     // Blink grid_lanes_layout_algorithm.cc:1284-1317,2836-2881.
     pub fn InitialBaselineSpan(&self) -> Option<GridSpan> {
-        let Self::Lanes(parent) = *self else {
-            return None;
-        };
-        let tracks = unsafe { &(*parent).tracks };
+        let tracks = &self.LanesParent()?.tracks;
         self.is_auto_placed
             .then(|| tracks.InitialSubgridSpan(self.Span(tracks.Direction()).SpanSize()))
     }

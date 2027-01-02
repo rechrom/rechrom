@@ -778,9 +778,7 @@ impl GridLayoutAlgorithm {
     // an automatic child can change after sizing, so only explicit spans
     // inherit the parent's line names.
     pub(super) fn RootLineResolver(&self) -> GridLineResolver {
-        let constraint = self.GetConstraintSpace()
-            .AlgorithmConstraint::<grid_tracks::lanes::GridLanesSubgrid>();
-        if let Some(parent) = unsafe { constraint.as_ref() } {
+        if let Some(parent) = self.ParentItem().LanesParent() {
             return self.BuildGridLineResolver(
                 &self.ParentItem().SubgriddedAreaInParent(),
                 Some(&parent.ParentLineResolver()),
@@ -1129,7 +1127,7 @@ impl GridLayoutAlgorithm {
         additional: *mut bool,
     ) {
         let subtree = GridSizingSubtree::new(tree, 0);
-        ValidateMinMaxSizesCache(self.Node(), &subtree, direction);
+        self.ValidateSubgridSizes(&subtree, direction);
         if tree.HasBaselines() {
             self.ComputeBaselineAlignment(
                 tree.FinalizeTree(),

@@ -591,6 +591,24 @@ the resolved span and retained track geometry for child layout. The
 change track sizes at constant container width, move a nested grid,
 collect the layout heap, change the gutter and switch placement modes.
 
+Grid owns the subgrid size cache. A standalone Grid root validates it
+in both sizing directions. When Grid Lanes owns the root, Grid maps the
+parent track axis to the child's writing mode and validates that axis.
+Sizing the standalone axis continues the same tree traversal. If an
+automatically placed subgrid moves from its provisional start, the
+inherited tracks change throughout its subtree. Grid invalidates the
+cached intrinsic sizes at every level before completing those tracks.
+See `grid_lanes_layout_algorithm.cc:523-560,2792-2875` and
+`grid/grid_layout_utils.cc:1173-1213`.
+
+The Page regression `nested_subgrid_keeps_its_standalone_size_across_column_resizes`
+places two items of heights 17px and 29px on separate inherited columns.
+The next item starts at 33px including the 4px gap. The fragmented pass
+lays out the nested items on separate rows, using 46px. On resizing the
+multicolumn container, the next item starts at 50px. An edit to the first
+item after leaving multicolumn layout invalidates the intrinsic size and
+restores the 33px offset. Chromium 156 reproduces all four steps.
+
 The opposite direction has a separate boundary. At the pin,
 `grid/grid_item.cc:189-209` checks `IsGrid()` when identifying subgrids.
 A Grid Lanes box with no inherited span uses implicit tracks even when
