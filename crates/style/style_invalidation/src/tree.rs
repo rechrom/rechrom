@@ -13,7 +13,7 @@ pub use crate::element::{
 // have no role in active selector invalidation. Each connected shadow scope is
 // entered once through its existing DOM owner, including hidden DOM elements.
 pub fn ConnectedElements(document: &StyleDocument) -> impl Iterator<Item = usize> + '_ {
-    let mut stack = document.ActiveTreeScopes();
+    let mut stack = document.StyleSheets().Scopes();
     stack.reverse();
     std::iter::from_fn(move || loop {
         let index = stack.pop()?;

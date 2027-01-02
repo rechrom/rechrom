@@ -155,7 +155,7 @@ fn DocumentNeedsStyleUpdate(document: &StyleDocument) -> bool {
         || state.GlobalInputsChanged()
         || state.HasNodeChanges()
         || state.FontsNeedUpdate()
-        || (CSS_REGISTRY.Contains(CSSModule::CSSOMEditing) && document.HasPendingCSSOMEdits())
+        || (CSS_REGISTRY.Contains(CSSModule::CSSOMEditing) && document.StyleSheets().HasPendingEdits())
         || document.NeedsSVGUseInstanceUpdate()
 }
 

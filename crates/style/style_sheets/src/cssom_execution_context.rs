@@ -287,7 +287,7 @@ impl DocumentCSSOMSource {
                 document: owner.document.clone(),
                 base_url: SourceURL::Value(String::from_latin1_in(
                     urls.base.map_or("", |url| url.AsStr()).as_bytes(),
-                    &document.StyleSheetAllocators().strings,
+                    &document.StyleSheets().Allocators().strings,
                 )),
                 in_quirks_mode,
                 is_html_document: document.Query(document.Root()).Has(StyleNodeState::InHTMLDocument),
@@ -305,7 +305,7 @@ impl DocumentCSSOMSource {
                     current,
                     String::new(),
                     None,
-                    document.StyleSheetAllocators().parsed.clone(),
+                    document.StyleSheets().Allocators().parsed.clone(),
                 ),
             ));
         }

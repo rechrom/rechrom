@@ -608,7 +608,7 @@ impl DocumentStyleEngine {
                         collaborators.property_registry = Some(&self.property_registry);
                         collaborators.function_registry = function_registry;
                         collaborators.font_metrics = self.font_selector.Resolver();
-                        let animation_samples = document.AnimationStyles(node.Id());
+                        let animation_samples = view.AnimationStyles();
                         let animation_interpolations = if animation_samples.is_empty() {
                             Ok(None)
                         } else {
@@ -640,7 +640,7 @@ impl DocumentStyleEngine {
                             }
                         };
                         let transition_samples =
-                            document.TransitionStyles(node.Id());
+                            view.TransitionStyles();
                         let transition_interpolations = if transition_samples.is_empty() {
                             Ok(None)
                         } else {

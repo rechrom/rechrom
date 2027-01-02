@@ -803,20 +803,19 @@ fn AncestorAfterChangeInheritedValue(
     };
     let mut ancestor = document.Traverse(index, dom::style_document::StyleRelation::FlatParent).First();
     while let Some(current) = ancestor {
-        if document.Query(current).node.Type() != DOMNodeType::kElement {
+        let view = document.Query(current);
+        if view.node.Type() != DOMNodeType::kElement {
             return None;
         }
-        let style = document
-            .Query(current).style
+        let style = view.style
             .and_then(|resolved| unsafe { resolved.computed_style_owner.Get().as_ref() })?;
         // The value was overridden below this ancestor: no ancestor
         // animation reaches the element.
         if ComputedValueText(property, style).as_deref() != Some(value) {
             return None;
         }
-        let ancestor_id = document.Query(current).node.Id();
-        if names_property(document.TransitionStyles(ancestor_id))
-            || names_property(document.AnimationStyles(ancestor_id))
+        if names_property(view.TransitionStyles())
+            || names_property(view.AnimationStyles())
         {
             let base = unsafe { &*style.GetBaseComputedStyleOrThis() };
             return ComputedValueText(property, base);
@@ -849,7 +848,7 @@ fn CalculateTransitionUpdate(
     use crate::css_property_names::{RegisteredPropertyName, ResolveCSSPropertyID};
     use style_model::properties::css_direction_aware_resolver::ResolvePhysical;
     let writing_direction = after.GetWritingDirection();
-    let animated = document.AnimationStyles(node_id);
+    let animated = document.Query(index).AnimationStyles();
     let mut properties = Vec::new();
     let mut listed = Some(Vec::new());
     let mut consider = |longhand: CSSPropertyID,

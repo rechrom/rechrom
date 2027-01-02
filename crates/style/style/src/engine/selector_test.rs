@@ -599,7 +599,10 @@ fn style_document_standalone_traversal_tracks_siblings_and_publication() {
     {
         let document: &dyn IStyleDocument = owner.GetDocument();
         assert!(!document.GetDirtyTraverser().GlobalInputsChanged());
-        assert_eq!(document.StyleSheets().len(), 1);
+        let sheets = document.StyleSheets();
+        assert_eq!(sheets.Active().len(), 1);
+        assert_eq!(sheets.Registered().len(), 1);
+        assert!(std::ptr::eq(sheets.Active().next().unwrap().1, &sheets.Registered()[0]));
         assert!(document.Traverse(document.Root(), Children).First().is_some());
         let children = document.Traverse(parent, Children);
         let text = children.AsSlice()[1];
@@ -665,7 +668,8 @@ fn style_document_distinguishes_dom_children_and_slot_assignment() {
 fn standalone_host_recalculates_without_a_browser_document() {
     use crate::embedder::{
         IStandaloneStyleDocument, IStyleDocument, IStyleInvalidation, IStyleSheets,
-        StyleDocumentContext, StyleNodeFlags, StyleNodeState, StyleNodeView, StyleNodes, StyleRelation,
+        StyleDocumentContext, StyleNodeFlags, StyleNodeState, StyleNodeView, StyleNodes,
+        StyleRelation, StyleSheetCollection,
     };
     use dom::persistent_document::DOMNode;
 
@@ -676,7 +680,6 @@ fn standalone_host_recalculates_without_a_browser_document() {
         nodes: Vec<DOMNode>,
         subject: StyleNodeFlags,
         styles: Vec<Option<ResolvedNodeStyle>>,
-        collections: Cell<usize>,
     }
     impl IStandaloneStyleDocument for Tree {
         fn Context(&self) -> &StyleDocumentContext {
@@ -699,9 +702,8 @@ fn standalone_host_recalculates_without_a_browser_document() {
         fn ClearDirty(&mut self) {
             self.context.changes.ClearStyleDirty();
         }
-        fn StyleSheets(&self) -> Vec<(usize, &CSSStyleSheet)> {
-            self.collections.set(self.collections.get() + 1);
-            self.context.sheets.iter().map(|s| (0, s)).collect()
+        fn StyleSheets(&self) -> StyleSheetCollection<'_> {
+            self.context.StyleSheets(self.Root())
         }
         fn Root(&self) -> usize {
             0
@@ -745,17 +747,37 @@ fn standalone_host_recalculates_without_a_browser_document() {
         nodes,
         subject: StyleNodeFlags::default(),
         styles: (0..4).map(|_| None).collect(),
-        collections: Cell::new(0),
     };
     let sheet = crate::ParseCSSIn(
         "body > div { width: 19px } div:hover { width: 27px }",
-        tree.StyleSheetAllocators(),
+        tree.StyleSheets().Allocators(),
     );
     tree.AppendStyleSheet(sheet);
     let source = Rc::new(RefCell::new(tree));
     let inputs = Rc::new(StyleEnvironment::default());
     let weak = Rc::downgrade(&source);
-    let mut engine = DocumentStyleEngine::new(weak, inputs.clone(), Default::default());
+    // Count actual collections, not borrows of the sheet allocator or CSSOM
+    // pending bit. A state-only recalc must leave the candidate cache intact.
+    #[derive(Default)]
+    struct CountCollections(Cell<usize>);
+    impl IActiveStyleSheetsEngine for CountCollections {
+        fn CollectActiveStyleSheets(
+            &self,
+            context: &mut ActiveStyleSheetsContext<'_>,
+        ) -> Result<(), StyleSheetError> {
+            self.0.set(self.0.get() + 1);
+            ActiveStyleSheetsEngine.CollectActiveStyleSheets(context)
+        }
+    }
+    let collections = Rc::new(CountCollections::default());
+    let components = StyleComponents {
+        style_sheets: Rc::new(StyleSheetEngine::new(
+            collections.clone(),
+            Rc::new(RuleSetSynchronizationEngine),
+        )),
+        ..Default::default()
+    };
+    let mut engine = DocumentStyleEngine::new(weak, inputs.clone(), components);
     let engine: &mut dyn IStyleEngine = &mut engine;
     engine.RecalcStyle().unwrap();
     let width = || {
@@ -770,24 +792,44 @@ fn standalone_host_recalculates_without_a_browser_document() {
             .Pixels()
     };
     assert_eq!(width(), 19.);
-    assert_eq!(source.borrow().collections.get(), 1);
+    assert_eq!(collections.0.get(), 1);
     let read = source.borrow();
+    let sheets = read.StyleSheets();
+    assert!(std::ptr::eq(sheets.Active().next().unwrap().1, &read.context.sheets[0]));
+    assert_eq!(sheets.Scopes(), [read.Root()]);
+    assert!(!sheets.HasPendingEdits());
+    assert!(!sheets.HasMediaElements());
+    assert!(!sheets.HasFullscreenElements());
     assert!(engine.RecalcStyle().unwrap().impact.IsEmpty());
     drop(read);
     source.borrow_mut().subject.Set(StyleNodeState::Hover, true);
     source.borrow_mut().InvalidateAllStyles();
     engine.RecalcStyle().unwrap();
     assert_eq!(width(), 27.);
-    assert_eq!(source.borrow().collections.get(), 1);
+    assert_eq!(collections.0.get(), 1);
     source.borrow_mut().subject.Set(StyleNodeState::Hover, false);
     let sheet = crate::ParseCSSIn(
         "body > div { width: 31px }",
-        source.borrow().StyleSheetAllocators(),
+        source.borrow().StyleSheets().Allocators(),
     );
     source.borrow_mut().AppendStyleSheet(sheet);
     engine.RecalcStyle().unwrap();
     assert_eq!(width(), 31.);
-    assert_eq!(source.borrow().collections.get(), 2);
+    assert_eq!(collections.0.get(), 2);
+
+    // Pending edits are visible before the next collection. Materialize the
+    // revision through the same writer the engine uses during a style pass.
+    let mut tree = source.borrow_mut();
+    tree.context.MarkCSSOMEditsPending();
+    assert!(tree.StyleSheets().HasPendingEdits());
+    let mut seen = 0;
+    tree.CommitCSSOMEdits(&mut |_| {
+        seen += 1;
+        None
+    });
+    assert_eq!(seen, 2);
+    assert!(!tree.StyleSheets().HasPendingEdits());
+    assert_eq!(collections.0.get(), 2);
 }
 
 

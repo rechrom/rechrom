@@ -244,7 +244,7 @@ impl StyleResolver<'_, '_> {
         }
         // core/style/list_style_type_data.cc:80-99. ::part can name
         // the outer tree and ::slotted the slot's tree.
-        let scope = self.document.StyleTreeScopeRoot(unsafe { kind.GetTreeScope().as_ref() })
+        let scope = self.document.StyleSheets().ScopeRoot(unsafe { kind.GetTreeScope().as_ref() })
             .and_then(|root| CounterStylesForScope(self.document, root, |scope| {
                 self.ScopedRuleCollectionFor(scope)
             }));

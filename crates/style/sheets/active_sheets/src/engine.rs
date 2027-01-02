@@ -182,7 +182,7 @@ impl<'a> ActiveStyleSheetsContext<'a> {
     pub fn Candidates(&self) -> impl ExactSizeIterator<Item = ActiveStyleSheetCandidate<'a>> + 'a {
         let document = self.document;
         IStyleDocument::StyleSheets(document)
-            .into_iter()
+            .Active()
             .map(move |(scope, sheet)| ActiveStyleSheetCandidate {
                 document,
                 scope,

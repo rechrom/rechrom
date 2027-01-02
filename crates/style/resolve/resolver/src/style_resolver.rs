@@ -1187,9 +1187,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
         } else {
             state.element
         };
-        let (transform, opacity) = self
-            .document
-            .AnimationPropertyFlags(self.document.Query(animation_subject).node.Id());
+        let (transform, opacity) = self.document.Query(animation_subject).AnimationPropertyFlags();
         if transform || opacity {
             browser_tracing::instant(
                 "style",
@@ -1211,9 +1209,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
     // cpp: Element::GetElementAnimations, over the document's sampled
     // animation effects and this resolution's interpolations.
     fn ElementAnimations(&self, element: usize) -> Option<ElementAnimations> {
-        let (effect_transform, effect_opacity) = self
-            .document
-            .AnimationPropertyFlags(self.document.Query(element).node.Id());
+        let (effect_transform, effect_opacity) = self.document.Query(element).AnimationPropertyFlags();
         let animations = ElementAnimations {
             has_animations: effect_transform
                 || effect_opacity
@@ -2142,9 +2138,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
             self.collaborators.transitions,
         ];
         let affects = |property| maps.iter().flatten().any(|map| map.Affects(property));
-        let (effect_transform, effect_opacity) = self
-            .document
-            .AnimationPropertyFlags(self.document.Query(animating).node.Id());
+        let (effect_transform, effect_opacity) = self.document.Query(animating).AnimationPropertyFlags();
         let opacity = effect_opacity || affects(Id::kOpacity);
         let transform = effect_transform || affects(Id::kTransform);
         let rotate = affects(Id::kRotate);

@@ -236,8 +236,8 @@ fn ImplicitScopeTriggerForRuleSet(
     if !has_implicit_scope {
         return None;
     }
-    if document.IsStyleSheetAdoptedByTreeScope(sheet.Identity(), scope_root) {
-        document.AdoptedStyleSheetImplicitScopeTrigger(sheet.Identity(), scope_root)
+    if document.StyleSheets().IsAdopted(sheet.Identity(), scope_root) {
+        document.Traverse(scope_root, dom::style_document::StyleRelation::ShadowHost).First()
     } else {
         document
             .FindNodeById(sheet.owner_node_id)

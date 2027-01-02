@@ -436,7 +436,7 @@ fn CommitCSSOMEdits(document: &mut StyleDocument) {
     if !CSS_REGISTRY.Contains(CSSModule::CSSOMEditing) {
         return;
     }
-    if document.HasPendingCSSOMEdits() {
+    if document.StyleSheets().HasPendingEdits() {
         let mut trace = browser_tracing::span("style_rules", "StyleEngine.CommitCSSOMEdits");
         let mut committed = 0;
         document.CommitCSSOMEdits(&mut |sheet| {

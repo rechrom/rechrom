@@ -424,3 +424,52 @@ fn live_state(doc: &Document, i: usize, state: StyleNodeState) -> bool {
         UserInvalid => doc.MatchesUserValidityPseudoClass(i, false),
     }
 }
+
+// These inputs belong to the queried element. The underlying declaration
+// maps stay with the animation owner, including across recalc retries.
+type StyleSamples = std::collections::BTreeMap<u64, Vec<cssom::CSSDeclaration>>;
+static EMPTY_SAMPLES: StyleSamples = StyleSamples::new();
+
+impl<'a> StyleNodeView<'a> {
+    pub fn AnimationStyles(self) -> &'a StyleSamples {
+        match self.state {
+            StateSource::Live(doc, _) => doc.AnimationStyles(self.node.Id()),
+            StateSource::Stored(_) => &EMPTY_SAMPLES,
+        }
+    }
+
+    pub fn TransitionStyles(self) -> &'a StyleSamples {
+        match self.state {
+            StateSource::Live(doc, _) => doc.TransitionStyles(self.node.Id()),
+            StateSource::Stored(_) => &EMPTY_SAMPLES,
+        }
+    }
+
+    pub fn AnimationPropertyFlags(self) -> (bool, bool) {
+        match self.state {
+            StateSource::Live(doc, _) => doc.AnimationPropertyFlags(self.node.Id()),
+            StateSource::Stored(_) => (false, false),
+        }
+    }
+
+    pub fn VisitVTTStyleSheets(self, visitor: &mut dyn FnMut(&std::rc::Rc<cssom::CSSStyleSheet>)) {
+        if let StateSource::Live(doc, i) = self.state {
+            doc.VisitVTTStyleSheets(i, visitor);
+        }
+    }
+
+    pub fn NeedsStyleSheetParsing(self) -> bool {
+        matches!(self.state, StateSource::Live(doc, _) if doc.NeedsStyleSheetParsing(self.node.Id()))
+    }
+
+    /// The CSS tree scope identity is retained at its root. A document root
+    /// and a single-scope embedder both use the null binding.
+    pub fn StyleTreeScope(
+        self,
+    ) -> Option<std::rc::Rc<foundation::Persistent<style_values::TreeScope>>> {
+        match self.state {
+            StateSource::Live(doc, i) => doc.StyleTreeScope(i),
+            StateSource::Stored(_) => None,
+        }
+    }
+}
