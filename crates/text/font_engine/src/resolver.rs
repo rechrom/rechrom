@@ -463,7 +463,7 @@ fn PrepareFontFace(face: &FontFace, components: &FontComponents) -> PreparedFont
             || face.variations.iter().any(|axis| axis.tag == WEIGHT_TAG)
             || font.HasVariationAxis(WEIGHT_TAG),
         font,
-        backend: factory.filter(|f| f.Supports(&face.bytes)).map(|f| f.Create(face)),
+        backend: factory.filter(|f| f.Supports(face)).map(|f| f.Create(face)),
         instances: Rc::default(),
     }
 }

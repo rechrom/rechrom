@@ -398,6 +398,22 @@ pub struct HarfBuzzShaper {
     text_: String,
 }
 
+// harfbuzz_shaper.cc:286-307,349-356. GPOS can add fractional positions
+// even to integer advances. Round each 16.16 component after hb_shape_full.
+pub(crate) fn RoundHarfBuzzBufferPositions(buffer: &mut Utf16Run) {
+    fn RoundHarfBuzzPosition(position: &mut i32) {
+        if *position & 0xffff != 0 {
+            *position = ((*position as f32 / 65536.).round() as i32) << 16;
+        }
+    }
+    for glyph in &mut buffer.glyphs {
+        RoundHarfBuzzPosition(&mut glyph.x_offset);
+        RoundHarfBuzzPosition(&mut glyph.y_offset);
+        RoundHarfBuzzPosition(&mut glyph.x_advance);
+        RoundHarfBuzzPosition(&mut glyph.y_advance);
+    }
+}
+
 impl HarfBuzzShaper {
     // cpp: font_engine/fonts/shaping/harfbuzz_shaper.h:50-50
     pub fn new(text: String) -> Self {
@@ -1380,6 +1396,28 @@ mod tests {
                 assert_eq!(g.x_advance, (PLATFORM_SHAPING_ADVANCE * 65536.) as i32);
             }
         }
+    }
+
+    #[test]
+    fn pixel_aligned_positions_round_signed_components_per_glyph() {
+        let mut first = glyph(9, 1);
+        first.x_offset = -32768;
+        first.y_offset = 32767;
+        first.x_advance = 98304;
+        first.y_advance = -98303;
+        let mut second = glyph(8, 0);
+        second.x_advance = 65536;
+        let mut buffer = Utf16Run {
+            glyphs: vec![first, second],
+            direction: 5,
+            script: u32::from_be_bytes(*b"Arab"),
+        };
+        RoundHarfBuzzBufferPositions(&mut buffer);
+        first.x_offset = -65536;
+        first.y_offset = 0;
+        first.x_advance = 131072;
+        first.y_advance = -65536;
+        assert_eq!(buffer.glyphs, [first, second]);
     }
 
     #[test]

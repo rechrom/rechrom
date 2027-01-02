@@ -23,6 +23,7 @@ use std::{
 extern "C" {
     fn available() -> bool;
     fn register(id: u32, data: *const u8, len: usize) -> u32;
+    fn snaps_advances(id: u32, glyph: u32, advance: f64) -> bool;
     fn matches(name: *const u8, len: usize, scalar: u32) -> bool;
     fn alternate_spacing(
         css: *const u8,
@@ -252,6 +253,14 @@ fn create_from_data(bytes: &SharedFontBytes) -> Option<SharedFontBytes> {
     static NEXT: AtomicU32 = AtomicU32::new(1);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let kind = unsafe { register(id, bytes.as_ptr(), bytes.len()) };
+    let font = Arc::new(OpenTypeFont::new_shared(bytes.clone(), 0, 1., &[]));
+    let subpixel_positioning = if kind == 1 {
+        font.GlyphForCharacter(0x20)
+            .filter(|glyph| (1..=65534).contains(glyph))
+            .map(|glyph| !unsafe { snaps_advances(id, glyph, font.HorizontalAdvance(glyph)) })
+    } else {
+        None
+    };
     let family = format!("RechromData{id}");
     let face = Arc::new(Face {
         css: family.clone(),
@@ -265,11 +274,15 @@ fn create_from_data(bytes: &SharedFontBytes) -> Option<SharedFontBytes> {
         data: Some(DataFace {
             canvas_id: (kind != 0).then_some(id),
             color: kind == 2,
-            font: Arc::new(OpenTypeFont::new_shared(bytes.clone(), 0, 1., &[])),
+            font,
         }),
         map: Mutex::default(),
     });
-    Some(bytes.with_platform_typeface(0, strike::typeface(face)))
+    Some(bytes.with_platform_typeface_and_positioning(
+        0,
+        strike::typeface(face),
+        subpixel_positioning,
+    ))
 }
 
 struct Face {

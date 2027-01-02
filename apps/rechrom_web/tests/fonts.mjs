@@ -132,3 +132,46 @@ test('a family lookup does not require an emoji face to cover Latin text', t => 
   assert.equal(api.matches(0, 7, 65), false);
   assert.equal(api.matches(7, 7, 0), false);
 });
+
+test('downloaded strikes require a fractional control to infer pixel snapping', async t => {
+  const { readFile } = await import('node:fs/promises');
+  const font = await readFile(new URL('../../../assets/fonts/Roboto-Regular.ttf', import.meta.url));
+  const memory = new WebAssembly.Memory({ initial: Math.ceil(font.length / 65536) });
+  new Uint8Array(memory.buffer).set(font);
+  let normal = 1, precise = 0.5;
+  const context = {
+    font: '16px system-ui',
+    save() { this.saved = [this.font, this.textRendering]; },
+    restore() { [this.font, this.textRendering] = this.saved; },
+    getImageData: () => ({ data: new Uint8ClampedArray(4) }),
+    measureText(text) {
+      if (text === 'H') return { actualBoundingBoxAscent: 12 };
+      assert.equal(this.font, '2px RechromData1');
+      assert.equal(text, String.fromCodePoint(0xf0002));
+      return { width: this.textRendering === 'auto' ? normal : precise };
+    },
+  };
+  for (const [name, value] of Object.entries({
+    self: { fonts: new Set() },
+    FontFace: class { status = 'loaded'; },
+    OffscreenCanvas: class { getContext() { return context; } },
+  })) {
+    const saved = globalThis[name];
+    globalThis[name] = value;
+    t.after(() => {
+      if (saved === undefined) delete globalThis[name];
+      else globalThis[name] = saved;
+    });
+  }
+  const api = fontImports(memory, true);
+  assert.equal(api.register(1, 0, font.length), 1);
+  assert.equal(api.snaps_advances(1, 3, 0.25), false);
+  context.textRendering = 'optimizeSpeed';
+  assert.equal(api.snaps_advances(1, 3, 0.25), true);
+  assert.equal(context.font, '16px system-ui');
+  assert.equal(context.textRendering, 'optimizeSpeed');
+  normal = 0.5;
+  assert.equal(api.snaps_advances(1, 3, 0.25), false);
+  normal = precise = 1;
+  assert.equal(api.snaps_advances(1, 3, 0.25), false);
+});

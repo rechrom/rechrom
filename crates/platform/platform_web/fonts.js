@@ -129,6 +129,27 @@ export function fontImports(memory, enabled, send) {
     } catch { return false; }
   }
 
+  // Canvas has no SkFont::isSubpixel. Probe the actual registered strike
+  // once, using the space glyph at a design width of half a pixel. Require
+  // a fractional control measurement before inferring pixel snapping.
+  function snaps_advances(id, glyph, advance) {
+    const c = context();
+    if (!c || !faces.has(id) || !('textRendering' in c) ||
+        !Number.isFinite(advance) || !(advance > 0)) return false;
+    c.save();
+    try {
+      c.font = (0.5 / advance) + 'px RechromData' + (id >>> 0);
+      const text = String.fromCodePoint(0xeffff + glyph);
+      c.textRendering = 'auto';
+      const normal = c.measureText(text).width;
+      c.textRendering = 'geometricPrecision';
+      const linear = c.measureText(text).width;
+      return Number.isInteger(normal) && Number.isFinite(linear) && !Number.isInteger(linear);
+    } finally {
+      c.restore();
+    }
+  }
+
   // Strike::metrics and generateImage usually ask for a run of glyphs
   // with one font. Compare the short UTF-8 inputs before decoding CSS
   // again. Keep private copies only, since Wasm reuses addresses and its
@@ -397,5 +418,5 @@ export function fontImports(memory, enabled, send) {
       for (let col = 0; col < width; col++, src += 4) dst[row * stride + col] = pixels[src];
     }
   }
-  return { available: () => !!context(), register, matches, measure, alternate_spacing, used_font_height, mask };
+  return { available: () => !!context(), register, snaps_advances, matches, measure, alternate_spacing, used_font_height, mask };
 }

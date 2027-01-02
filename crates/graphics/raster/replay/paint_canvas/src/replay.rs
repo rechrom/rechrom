@@ -6543,6 +6543,15 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                     font.setSubpixel(true);
                 } else {
                     self.font_render_settings.ConfigureFont(&mut font, Some(item.font_smoothing));
+                    #[cfg(all(target_arch = "wasm32", target_os = "wasi"))]
+                    if let Some(subpixel) = resources
+                        .resources
+                        .as_ref()
+                        .and_then(|catalog| catalog.fonts.get(item.font_face_index as usize))
+                        .and_then(|face| face.shared_bytes()?.subpixel_positioning(face.face_index))
+                    {
+                        font.setSubpixel(subpixel);
+                    }
                 }
                 let glyphs = item
                     .glyphs

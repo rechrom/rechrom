@@ -59,6 +59,15 @@ pub trait FontBackend: Send + Sync {
     fn MetricPolicy(&self) -> FontMetricPolicy {
         FontMetricPolicy::default()
     }
+    /// Whether this strike supplies advances for the requested render style.
+    /// A file-backed face can instead use its unhinted OpenType advances.
+    fn UseStrikeAdvances(&self, _rendering: crate::description::TextRenderingMode) -> bool {
+        true
+    }
+    /// Mirrors the configured strike's SkFont::isSubpixel().
+    fn ShouldSubpixelPosition(&self, _size: f32, _bold: bool, _italic: bool) -> bool {
+        true
+    }
     fn Metrics(
         &self,
         size: f32,
@@ -127,8 +136,9 @@ pub trait FontBackend: Send + Sync {
 // Kept: embedder service. Creates the FontBackend for an admitted face;
 // the embedding passes it to FontEngine::new (Raster implements it).
 pub trait IFontRasterEngine: Send + Sync {
-    /// Embedders may supply a strike only for their own platform faces.
-    fn Supports(&self, _bytes: &crate::SharedFontBytes) -> bool {
+    /// A platform typeface belongs to one collection entry. The backing
+    /// bytes alone do not identify the strike selected for this face.
+    fn Supports(&self, _face: &crate::FontFace) -> bool {
         true
     }
 
