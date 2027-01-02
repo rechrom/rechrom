@@ -34,6 +34,7 @@ enum CharacterDataUpdateSource {
 }
 
 mod element_tracking;
+mod namespace;
 mod svg_animated_lengths;
 mod svg_document_extensions;
 mod svg_use_instances;

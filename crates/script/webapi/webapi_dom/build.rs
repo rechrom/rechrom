@@ -22,6 +22,7 @@ fn main() {
                 "parentElement", "hasChildNodes", "firstChild", "lastChild", "previousSibling",
                 "nextSibling", "getRootNode", "nodeValue", "textContent", "cloneNode",
                 "isEqualNode", "isSameNode", "compareDocumentPosition", "contains",
+                "lookupPrefix", "lookupNamespaceURI", "isDefaultNamespace",
                 "insertBefore", "appendChild", "replaceChild", "removeChild", "normalize",
                 // The cached ChildNodeList through `NodeBindingHost`.
                 "childNodes",

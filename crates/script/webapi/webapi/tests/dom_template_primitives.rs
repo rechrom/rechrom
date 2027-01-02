@@ -76,6 +76,20 @@ fn element_factories_validate_names_before_creating_nodes() {
         equal(document.createElementNS(xhtml, 'p:Abc').tagName, 'P:ABC', 'HTML tag name');
         const xml = document.implementation.createDocument(xhtml, 'p:Abc', null);
         equal(xml.documentElement.tagName, 'p:Abc', 'XML tag name');
+        equal(Node.prototype.lookupNamespaceURI.call(xml, 'p'), xhtml, 'document element');
+        equal(xml.lookupPrefix(xhtml), 'p', 'document prefix');
+        const child = document.createElementNS(null, 'child');
+        const declarations = 'http://www.w3.org/2000/xmlns/';
+        el.setAttributeNS(declarations, 'xmlns', 'urn:default');
+        el.appendChild(child);
+        equal(child.lookupNamespaceURI(''), 'urn:default', 'empty prefix');
+        equal(child.lookupNamespaceURI('p'), 'urn:test', 'parent prefix');
+        child.setAttributeNS(declarations, 'xmlns', '');
+        check(child.isDefaultNamespace(null), 'empty declaration stops lookup');
+        const attr = child.getAttributeNode('xmlns');
+        equal(attr.lookupPrefix('urn:test'), 'p', 'attached attribute');
+        child.removeAttributeNS(declarations, 'xmlns');
+        equal(attr.lookupPrefix('urn:test'), null, 'detached attribute');
     "#);
 }
 

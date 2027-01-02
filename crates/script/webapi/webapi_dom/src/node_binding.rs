@@ -289,6 +289,20 @@ fn Text(text: impl Into<String>) -> DOMString {
     DOMString::Text(text.into())
 }
 
+// Use the same code units as the qualified names and declarations in
+// the live Document, including a lone surrogate in an attribute value.
+pub(crate) fn NamespaceAtom(value: Option<DOMString>) -> foundation::AtomicString {
+    match value {
+        None => foundation::AtomicString::default(),
+        Some(DOMString::Text(text)) => foundation::AtomicString::from_str(&text),
+        Some(DOMString::Units(units)) => foundation::AtomicString::from_utf16(&units),
+    }
+}
+
+pub(crate) fn NamespaceString(value: &foundation::AtomicString) -> Option<DOMString> {
+    value.utf16_units().map(DOMString::FromUnits)
+}
+
 fn NotFound(message: &str) -> IDLException {
     IDLException::DOM("NotFoundError", message)
 }
@@ -832,6 +846,20 @@ impl NodeImpl for NodeBinding<'_> {
 
     fn getRootNode(&mut self, options: GetRootNodeOptions) -> IDLResult<HostObjectRef> {
         Ok(Object(self.document, self.RootNode(options.composed)))
+    }
+
+    // Node::lookupPrefix, lookupNamespaceURI and isDefaultNamespace
+    // (core/dom/node.cc:2238-2369). Attr has its own wrapper dispatch.
+    fn lookupPrefix(&mut self, uri: Option<DOMString>) -> IDLResult<Option<DOMString>> {
+        Ok(NamespaceString(&self.document.LookupPrefix(self.index, &NamespaceAtom(uri))))
+    }
+
+    fn lookupNamespaceURI(&mut self, prefix: Option<DOMString>) -> IDLResult<Option<DOMString>> {
+        Ok(NamespaceString(&self.document.LookupNamespaceURI(self.index, &NamespaceAtom(prefix))))
+    }
+
+    fn isDefaultNamespace(&mut self, uri: Option<DOMString>) -> IDLResult<bool> {
+        Ok(self.document.IsDefaultNamespace(self.index, &NamespaceAtom(uri)))
     }
 
     fn nodeValue(&self) -> IDLResult<Option<DOMString>> {

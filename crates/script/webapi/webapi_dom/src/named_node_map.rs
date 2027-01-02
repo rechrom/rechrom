@@ -471,6 +471,33 @@ pub fn AttrNodeMember(
             | "nextSibling",
         ) => value(HostValue::Null(JavaScriptNull)),
         (IDLOperation::Call, "hasChildNodes") => value(HostValue::Boolean(false)),
+        (IDLOperation::Call, "lookupNamespaceURI" | "lookupPrefix" | "isDefaultNamespace") => {
+            use crate::node_binding::{NamespaceAtom, NamespaceString};
+            use webapi_bindings::idl::IntoIDLValue;
+            // Attr is a Node outside the arena. Resolve ownerElement on
+            // each call so removal and reattachment take effect immediately.
+            let owner = attr.OwnerElement().and_then(|id| document.FindNodeById(id));
+            let argument = NamespaceAtom(match arguments.first()? {
+                HostValue::String(text) => Some(DOMString::Text(text.clone())),
+                HostValue::String16(units) => Some(DOMString::Units(units.clone())),
+                HostValue::Null(_) | HostValue::Undefined(_) => None,
+                _ => return None,
+            });
+            if member == "isDefaultNamespace" {
+                return value(HostValue::Boolean(owner.map_or_else(
+                    || argument.empty(),
+                    |index| document.IsDefaultNamespace(index, &argument),
+                )));
+            }
+            value(owner.and_then(|index| {
+                let name = if member == "lookupPrefix" {
+                    document.LookupPrefix(index, &argument)
+                } else {
+                    document.LookupNamespaceURI(index, &argument)
+                };
+                NamespaceString(&name)
+            }).IntoIDLValue())
+        }
         _ => None,
     }
 }
