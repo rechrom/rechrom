@@ -831,6 +831,7 @@ struct ScriptDescriptor {
     fetch_options: document_resources::ScriptFetchOptions,
     is_script: bool,
     is_html_script: bool,
+    has_source_attribute: bool,
     src: String,
     script_type: String,
     encoding: &'static str,
@@ -1047,7 +1048,7 @@ impl ScriptScheduler {
             let mut source = String::new();
             AppendText(tree, node, &mut source);
             let svg = element.IsElement("script", dom::persistent_document::DOMNamespace::kSVG);
-            let svg_href = || {
+            let src = if svg {
                 element
                     .FindAttribute("href")
                     .filter(|a| a.namespace_uri.is_empty())
@@ -1057,7 +1058,8 @@ impl ScriptScheduler {
                                 && a.namespace_uri == "http://www.w3.org/1999/xlink"
                         })
                     })
-                    .map_or_else(String::new, |a| a.value.clone())
+            } else {
+                element.FindAttribute("src")
             };
             Ok(ScriptDescriptor {
                 fetch_options: document_resources::ScriptFetchOptions::ForElement(
@@ -1065,7 +1067,8 @@ impl ScriptScheduler {
                 ),
                 is_script: element.IsHTMLElement("script") || svg,
                 is_html_script: element.IsHTMLElement("script"),
-                src: if svg { svg_href() } else { attribute("src") },
+                has_source_attribute: src.is_some(),
+                src: src.map_or_else(String::new, |a| a.value.clone()),
                 script_type: attribute("type"),
                 encoding: ClassicPendingScript::EncodingFor(tree, node),
                 asynchronous: element.FindAttribute("async").is_some(),
@@ -1717,9 +1720,16 @@ impl ScriptScheduler {
         loader.RunParserTask(arena.owner.GetDocumentMut(), &mut |parser| {
             // Reserve executable parser scripts before async JS can mutate the
             // waiting element. Unsupported script types remain unstarted.
-            if let Some(script)=progress.parser.script {
-                let descriptor=self.descriptor(Some(parser),script)?;
-                if Self::classic(&descriptor,runtime) || Self::module(&descriptor,runtime) {
+            let mut waiting_for_script = progress.parser.status == HTMLParserStatus::kWaitingForScript;
+            if let Some(script) = progress.parser.script {
+                let descriptor = self.descriptor(Some(parser), script)?;
+                // ScriptLoader::PrepareScript (script_loader.cc, steps 6 and 13).
+                // An empty element can still be prepared by a later src or text
+                // mutation. Finish its parser pause before async JS can do so.
+                if !descriptor.has_source_attribute && descriptor.source.is_empty() {
+                    parser.ResumeAfterScript();
+                    waiting_for_script = false;
+                } else if Self::classic(&descriptor, runtime) || Self::module(&descriptor, runtime) {
                     self.started_scripts.borrow_mut().insert(script.node_id);
                 }
             }
@@ -1729,7 +1739,7 @@ impl ScriptScheduler {
             // An async script is a separate ScriptRunner task. Leave the
             // resident parser paused if this turn already ran that task.
             if !self.synchronous_parser && !self.HasTaskBudget() { return Ok::<_, io::Error>(()); }
-            if progress.parser.status == HTMLParserStatus::kWaitingForScript {
+            if waiting_for_script {
                 if let Some(script) = progress.parser.script {
                     let descriptor = self.descriptor(Some(parser), script)?;
                     let module = Self::module(&descriptor, runtime);

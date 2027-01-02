@@ -43,6 +43,29 @@ ASYNC = """<!doctype html><title>Before</title>
 </script>"""
 
 
+# PrepareScript leaves empty parser elements unstarted. A later src
+# assignment can consume a preload, even after the window load event.
+LATE_SOURCE = """<!doctype html><title>Before</title>
+<link rel="preload" as="script" href="/assets/first.js" nonce="YWJj">
+<link rel="preload" as="script" href="/assets/dynamic.js" nonce="YWJj">
+<script nonce="YWJj" src="/assets/gate.js"></script>
+<script nonce="YWJj" id="first" defer></script>
+<script nonce="YWJj" id="next"></script>
+<script nonce="YWJj" id="space"> </script>
+<script nonce="YWJj" id="empty-src" src=""></script>
+<script nonce="YWJj">
+  window.addEventListener('load', () => {
+    document.getElementById('space').src = '/assets/space.js';
+    document.getElementById('empty-src').src = '/assets/restarted.js';
+    const first = document.getElementById('first');
+    first.addEventListener('load', () => {
+      document.getElementById('next').src = '/assets/dynamic.js';
+    });
+    first.src = '/assets/first.js';
+  });
+</script>"""
+
+
 # Default-mode classic scripts can be embedded from an allowed CDN.
 CDN = """<!doctype html><title>Before</title>
 <script src="/assets/gate.js"></script>
@@ -113,6 +136,7 @@ if __name__ == "__main__":
         check(browser, args.url, HTML, ["gate", "first", "dynamic", "unused"])
         check(browser, args.url, SCANNED, ["gate", "first", "dynamic"])
         check(browser, args.url, ASYNC, ["gate", "first"], expected_title="Before gate first")
+        check(browser, args.url, LATE_SOURCE, ["gate", "first", "dynamic"])
         check(browser, args.url, CDN, ["gate", "first", "dynamic"],
               "script-src 'self' https://cdn.fixture.test")
         browser.close()
