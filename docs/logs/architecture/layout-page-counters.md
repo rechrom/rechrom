@@ -12,9 +12,9 @@ Paths are relative to `crates/layout`. No new package is needed.
 | Responsibility | Owner | Interface and lifetime |
 | --- | --- | --- |
 | Page sequence | `paged/paged_layout/src/algorithm.rs` | The host installs `IPagedLayoutEngine` through `LayoutOptions.paged`. The root owns a fresh counter context for each pass. |
-| Counter scope | `paged/paged_layout/src/counters.rs` | Private to pagination. Uses resolved directives from the document element, accepted page and current margin. Returns values and reports a dependency on the final page count. |
+| Counter scope | `paged/page_container/src/counters.rs` | The scheduler owns the context for one pass. The container borrows it to resolve margins. Uses resolved directives from the document element, accepted page and current margin. Returns values and reports a dependency on the final page count. |
 | Flow | `paged/page_area/src/lib.rs` | The parent owns the selected block algorithm through `PagedLayoutEngine::new`. Both use `Measure` and `Layout`. The area returns the fragment, name and break token. |
-| Generated children | `paged/paged_layout/src/margins.rs` | Borrows the document's selected inline factory. The enclosing anonymous block owns the text children. |
+| Generated children | `paged/page_container/src/margins.rs` | Borrows the document's selected inline factory. The enclosing anonymous block owns the text children. |
 | Text creation | `inline/inline_layout/src/objects.rs` | The same inline engine creates ordinary text and counters and routes the resulting paragraph to the selected formatting and line engines. |
 | Object lifetime | `layout_base/src/layout_counter.rs` | A counter is a text object. It traces its content and view because page boxes have no parent chain to the view. Creation and destruction update the view's counter count. |
 | Named styles | `../style/style/src/engine/page.rs` | The document lends its active rules to `PrintPageStyles`. It looks up an author definition in the same document-scope map used by lists. |

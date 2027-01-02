@@ -420,9 +420,10 @@ frame can run `Layout()`. Writes by the paint lifecycle use
 - [Multicol](multicol/multicol_layout/src/lib.rs) sizes and balances columns
   and rechecks spanner eligibility. Its [column algorithm](multicol/column_content/src/lib.rs)
   measures anonymous content and produces each column fragment.
-- [Paged layout](paged/paged_layout/src/lib.rs) builds a sequence of fixed
-  pages. Its [page area](paged/page_area/src/lib.rs) resumes the document
-  flow at each break.
+- [Paged layout](paged/paged_layout/src/lib.rs) schedules a sequence of pages.
+  Its [page container](paged/page_container/src/lib.rs) measures the printable
+  window and builds the page with its margin boxes. Its
+  [page area](paged/page_area/src/lib.rs) resumes document flow at each break.
 - [Fragment repetition](fragment_repeater/src/lib.rs) copies repeated roots
   and finalizes their descendants and continuation tokens for Table and
   positioning. It can operate in a column without a paged root.
@@ -1185,7 +1186,10 @@ the invocation, as in Blink's per-node LayoutAlgorithm construction.
 
 Block and Inline both implement the same
 `ILayoutAlgorithmEngine<L, M>` contract. Each slot selects the borrowed
-inputs to `Layout` and `Measure` at compile time. A generic decorator
+inputs to `Layout` and `Measure` at compile time. Two optional result
+parameters select alternatives to the fragment result and intrinsic
+widths. Line layout writes its result in place. A page container
+returns the geometry of one sheet from `Measure`. A generic decorator
 can intercept these calls for either input pair. A specialized slot also
 requires the operations that belong to that algorithm, so replacing it
 cannot silently leave the previous algorithm's sizing or reuse code installed.
@@ -1205,7 +1209,8 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 | `algorithms.mathml`, `objects.mathml` | `IMathMLLayoutEngine` | MathML blocks, intrinsic widths, layout and math metrics |
 | `algorithms.grid_lanes`, `objects.grid_lanes` | `IGridLanesLayoutEngine` | Grid Lanes blocks, intrinsic widths, layout, track queries, overflow sides and anchor containing blocks |
 | `algorithms.repeater` | `IFragmentRepeaterEngine` | Repeated table sections and fixed-position roots |
-| `algorithms.paged` | `IPagedLayoutEngine` | Fixed page sequence and extra pages for positioning |
+| `algorithms.paged` | `IPagedLayoutEngine` | Page sequence, named retries and extra pages for positioning |
+| `PagedLayoutEngine::new(container, area)` | `Box<PageContainerAlgorithm>`, `Box<BlockAlgorithm>` | Page geometry and wrapping, document flow inside one area |
 | `objects.forms` | `IFormLayoutEngine` | Text control construction, editor operations and intrinsic control sizes |
 | `objects.list` | `IListLayoutEngine` | List objects, markers and ordinals |
 | `objects.svg` | `ISvgLayoutEngine` | Construct SVG objects, lay out SVG roots and text, lend geometry and resolve resources |
@@ -1809,10 +1814,30 @@ accepts its continuation and returns whether more content remains.
 Each nested context and each trial column line starts its own pass.
 
 The host selects an `IPagedLayoutEngine` through `LayoutOptions.paged`.
-The default `PagedLayoutEngine::new(Box::new(PageAreaEngine))` owns its
-page area algorithm. Both implement `Measure` and `Layout`. A printed
-frame already has fixed dimensions, so it can enter layout directly.
-For a normal page the child uses block flow with the previous break token.
+The default scheduler owns two algorithms. Hosts that supplied just a
+page area now pass the container first. Both come from `layout::registry`.
+
+```rust
+use layout::registry::{PageAreaEngine, PageContainerEngine, PagedLayoutEngine};
+use std::sync::Arc;
+
+let pages = PagedLayoutEngine::new(Box::new(PageContainerEngine), Box::new(PageAreaEngine));
+let options = layout::LayoutOptions {
+    paged: Some(Arc::new(pages)),
+    ..Default::default()
+};
+```
+
+A printed frame already has fixed dimensions, so the root can enter
+`Layout` directly. The root delegates intrinsic measurement to the area.
+For each attempt it calls the container's `Measure`, then gives the
+returned `PageGeometry.area` and the incoming break to the area algorithm.
+A change of page name repeats these two steps. Only the accepted attempt
+enters the counter context and calls the container's `Layout`. A final
+count pass measures the page again and supplies `PageContent::ExistingBorder`
+to preserve the original content and its positioned descendants.
+See [page scheduling](../../docs/logs/architecture/layout-paged-layout.md).
+
 For an extra page the positioning service calls the same root's `EmptyPage`
 and lends its simplified algorithm through `EmptyPageParams.layout_area`.
 Existing hosts that construct these parameters must supply this callback.
@@ -1820,7 +1845,7 @@ A bare registry or an explicit `paged: None` leaves screen layout and
 non-paginated print media available. For a smaller link, build the registry
 or the options explicitly. Using `paged: None, ..Default::default()`
 constructs the default pagination service before dropping it and can keep
-both pagination implementations in the binary.
+the scheduler and both children in the binary.
 
 Call `Page::SetPrintPageArea(Some(size))` with the default sheet size in CSS pixels
 before the next layout. This makes the entire sheet printable and keeps

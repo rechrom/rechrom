@@ -14,7 +14,7 @@ use std::collections::HashMap;
 // active here. Page resets and all margin directives hide earlier values
 // behind a scope boundary. Only page increments and sets cross a sheet.
 #[derive(Default)]
-pub(super) struct PageCounters {
+pub struct PageCounters {
     values: HashMap<AtomicString, i32>,
     total: Option<usize>,
     needs_total: bool,

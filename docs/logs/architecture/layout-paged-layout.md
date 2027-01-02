@@ -48,19 +48,50 @@ when that call returns.
 | Breaks and retries | layout_base/src/layout_engine/fragmentation.rs | FragmentainerPass borrows one child for a sequence and keeps each trial separate from its incoming break. Multicol uses the same mechanism. |
 | Algorithm retries | layout_base/src/internal/layout_algorithm.rs | RelayoutAlgorithm borrows the current algorithm and creates a fresh attempt at the same incoming token. |
 | Root dispatch | layout_base/src/internal/block_node/layout_algo_block_block_node.rs | Selects the registered root and attributes root tracing. An absent paged algorithm reports UnsupportedLayout on paginated layout. |
-| Parent package | paged/paged_layout/src/lib.rs and algorithm.rs | Owns one boxed page area algorithm. Coordinates the sequence, the two wrappers per page, continuation tokens and positioning. |
-| Child package | paged/page_area/src/lib.rs | Measures anonymous block content and uses block_flow to lay out one page area. |
+| Scheduler | paged/paged_layout/src/lib.rs and algorithm.rs | Owns both boxed algorithms. Coordinates style retries, continuation tokens, positioning and the total-count pass. |
+| Page container | paged/page_container/src/lib.rs and algorithm.rs | Measures a window on each attempt. Wraps accepted content with its border and margin boxes. |
+| Document flow | paged/page_area/src/lib.rs | Measures anonymous block content and uses block_flow to lay out one page area. |
 | Detached objects | layout_base/src/internal/layout_view | LayoutView traces anonymous page objects, destroys the previous sequence on full root layout and drains the remaining objects when detached. A cache hit retains the active sequence. |
 | Positioning | out_of_flow/src/positioning.rs | Lends its simplified algorithm for an empty page. Fixed descendants use the separately installed repeater. |
 
-The paged directory is a group. The parent depends on page_area,
-layout_base, layout_geometry, layout_style, foundation and browser_tracing. The child
-depends on block_flow, layout_base and browser_tracing. Neither page
-package imports positioning. The view owns the detached blocks and each
+The paged directory is a group. The scheduler depends on page_container,
+page_area, layout_base, layout_geometry, foundation and browser_tracing.
+The container uses layout_base, layout_geometry, foundation, browser_tracing,
+layout_style and style_values. The area uses block_flow, layout_base and
+browser_tracing. Neither child imports the other. All three use the
+positioning contract through Layout. The view owns the detached blocks and each
 block caches the result of its single page box. Content resumes from the
 area's own break token. Positions within a printed page start at the page
 container. Offsets of additional containers created by positioning are
 used for the stitched document.
+
+## One page at a time
+
+The embedding passes `Box<PageContainerAlgorithm>` and `Box<BlockAlgorithm>`
+to `PagedLayoutEngine::new(container, area)`. Use
+`Box::new(PageContainerEngine)` as the first argument to keep the standard
+paper rules with a custom area. The scheduler retains both instances
+across document replacements. Each call borrows the inputs for that
+attempt. The root still delegates intrinsic measurement to the area.
+
+The [container](../../../crates/layout/paged/page_container/src/lib.rs)
+selects `PageGeometry` as the fourth type argument of
+`ILayoutAlgorithmEngine`. The default measurement result for existing
+algorithms remains `MinMaxSizesResult`. Measuring a page resolves its
+physical margins, paper fit, decoration, border and usable area together.
+The area follows the document axes. The container and border follow the
+page axes. If the area would be smaller than one CSS pixel on either
+axis, the result requests the default sheet and discards the page style.
+
+The scheduler tries the resulting size with the current incoming token.
+A name change reuses the anonymous node and repeats measurement and flow.
+Only an accepted area advances counters. The container receives
+`PageContent::Area` from ordinary flow or the positioning callback.
+It builds the border and attaches the margin boxes. When the total
+becomes known the scheduler measures each container again, passing
+`PageContent::ExistingBorder` to its layout call. This preserves placed
+descendants without invoking block flow. Both children stay out of the
+clean update path.
 
 ## Fragmentation and positioning
 
@@ -94,8 +125,8 @@ decisions in Blink's `layout_algorithm.h` lines 199–291 and
 exercises both block and flex containers while toggling break avoidance.
 
 `PagedLayoutEngine` implements `Measure`, `Layout` and `EmptyPage`. The parent
-matches page styles and gives the child an anonymous page constraint space
-in the document's writing direction. The child lays out one page area.
+matches page styles and gives the area an anonymous page constraint space
+in the document's writing direction. The area lays out the next fragment.
 A changed page name permits one retry at the same break. Counters advance
 after that decision. An extra page takes its template and token from the
 preceding area and borrows positioning's simplified algorithm for the call.
@@ -119,9 +150,10 @@ follow the border box in the page container. Positioning can append
 pages to the builder. The [counter pass](layout-page-counters.md) uses
 that final sequence and retains the positioned page areas.
 [Paper fitting](layout-page-boxes.md#fitting-pages-to-paper) belongs to
-the page container. The print dialog and PDF writer remain open. Both engines implement
-Measure and Layout. A fixed viewport enters Layout directly, so the tests
-do not claim a separate intrinsic width measurement of the printed root.
+the page container. The print dialog and PDF writer remain open.
+The scheduler and both children implement `Measure` and `Layout`. A fixed
+viewport enters `Layout` directly. These tests exercise page geometry
+measurement but skip intrinsic measurement of the printed root.
 
 ## Chromium references
 
@@ -223,7 +255,54 @@ positioning and DOM rectangles. All 104 pairs of viewport images had
 identical RGB values. This screen comparison is separate from the eleven
 printed geometry references.
 
-## Linked bytes
+### Replacing the page container
+
+A [browser regression](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/paged.rs)
+installs a different page container while keeping the standard area.
+It reserves 5 px during measurement and moves the border by 5 px
+during layout. A 120 by 60 sheet with 10 px margins then lays out
+95 px of content at x = 15. The first page receives two measurements
+and one new border after the name changes to `Cover`. The next page
+receives one of each. Both receive a further measurement and reuse
+their borders for the final page numbers, 1/2 and 2/2.
+
+Resending the sheet causes no further calls. A replacement document
+uses the same instance for its initial page, two pages added by
+positioning and the final count pass. The positioned child starts at
+(5, 10) on page three. The test checks the remaining reference count
+after dropping the page and the externally held root.
+
+On Linux, 18 documents each ran at three heights and then returned
+to their first height. Four of the documents used explicitly enabled
+Grid Lanes. Across 72 print layouts the new code and `3c6fc9cb5`
+agreed with Chromium 156.0.8078.79 on 214 pages and 284 colored item
+rectangles. The native probe read whole CSS pixels from the Paint
+cursor. The reference probe converted filled paths in Chromium print
+output to CSS pixels, keeping three decimal places. This checks page
+counts and item geometry only. It does not compare printed pixels,
+printer media rounding or a Rechrom PDF writer.
+
+### Linux client sizes for the container split
+
+The same x86-64 test-profile dependencies and a standalone client
+compiled with opt-level 1 kept six `ILayoutEngine` methods in each
+configuration. The table gives bytes after stripping. All self-contained
+clients constructed and released the engine twice.
+
+| Registry | Before at `3c6fc9cb5` | With separate container | Change |
+|---|---:|---:|---:|
+| Supplied by caller | 10,349,032 | 10,349,400 | +368 |
+| Minimal | 15,911,080 | 15,911,480 | +400 |
+| Minimal with pagination | 16,038,008 | 16,048,344 | +10,336 |
+| Full with pagination omitted in assembly | 18,758,312 | 18,758,632 | +320 |
+| Full with pagination overridden to None | 18,882,040 | 18,892,360 | +10,320 |
+| Full | 18,881,624 | 18,891,944 | +10,320 |
+
+The first two clients and explicit omission linked none of the three
+pagination implementations. Overriding the default retained all three.
+These figures do not measure release size or runtime speed.
+
+## Earlier Wasm measurements
 
 The probes target wasm32-wasip1-threads. They keep the same toolchain,
 tail calls, release opt-level 1, 16 codegen units, LTO off, panic abort,

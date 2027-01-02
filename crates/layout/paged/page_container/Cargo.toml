@@ -1,0 +1,12 @@
+[package]
+name = "page_container"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+foundation = { path = "../../../base/foundation" }
+layout_base = { path = "../../layout_base", features = ["translation_in_progress"] }
+browser_tracing = { path = "../../../base/tracing" }
+layout_geometry = { path = "../../layout_geometry" }
+layout_style = { path = "../../layout_style" }
+style_values = { path = "../../../base/style_values" }

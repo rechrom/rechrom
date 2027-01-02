@@ -156,7 +156,10 @@ pub mod registry {
     pub use block_layout::{BlockFlowEngine, BlockLayoutEngine, Register as RegisterBlock};
     pub use fragment_repeater::FragmentRepeaterEngine;
     pub use multicol_layout::{ColumnContentEngine, MulticolLayoutEngine, Register as RegisterMulticol};
-    pub use paged_layout::{PageAreaEngine, PagedLayoutEngine};
+    pub use paged_layout::{
+        PageAreaEngine, PageContainerAlgorithm, PageContainerEngine, PageContainerLayoutParams,
+        PageContainerMeasureParams, PageContent, PageCounters, PageGeometry, PagedLayoutEngine,
+    };
     pub use flex_layout::{Register as RegisterFlex, FlexLayoutEngine};
     pub use grid_lanes_layout::GridLanesLayoutEngine;
     pub use grid_layout::{Register as RegisterGrid, GridLayoutEngine};

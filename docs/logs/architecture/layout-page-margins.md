@@ -14,7 +14,8 @@ page created for an absolutely positioned descendant.
 | `resolver` | Match the requested page, reuse the document's scoped rule collection and apply the selected cascade with the page property filter | One request |
 | `layout_style` | Define `IPageStyleResolver` in [page_style.rs](../../../crates/layout/layout_style/src/style/page_style.rs) | Shared contract |
 | `layout` and `layout_base` | Borrow the service in `Until::Paginated` and restore the previous document lease when the update returns or unwinds | One synchronous call |
-| `paged_layout` | Compute margins, choose the page area and decide whether to retry | Selected root |
+| `paged_layout` | Choose the next area and decide whether to retry | Selected root |
+| `page_container` | Measure page margins and area, then wrap accepted content | Child owned by the root |
 | `page_area` | Lay out block flow at the resulting size from the incoming break token | Child owned by the root |
 
 The host selects the style resolver with `StyleComponents.resolver` and

@@ -31,12 +31,13 @@ break token or reduce the area available to the next fragment.
    Root-relative lengths keep their root and viewport lengths use the
    default sheet.
 3. The [pagination parent](../../../crates/layout/paged/paged_layout/src/algorithm.rs)
-   finishes the [named-page retry](layout-named-pages.md) before requesting
-   margin styles. An unusable author geometry discards its margin content
+   finishes the [named-page retry](layout-named-pages.md) before the
+   [page container](../../../crates/layout/paged/page_container/src/algorithm.rs)
+   requests margin styles. An unusable author geometry discards its margin content
    along with the rest of the page style. Additional pages requested by
    positioning use the same placement code.
 4. The border box remains the first child of each page container.
-   [Margin boxes](../../../crates/layout/paged/paged_layout/src/margins.rs)
+   [Margin boxes](../../../crates/layout/paged/page_container/src/margins.rs)
    follow it clockwise starting at the top left. The slots use physical
    paper edges even in vertical or right-to-left documents. The sheet
    margins come from the snapped destination of the border box.
@@ -57,7 +58,7 @@ Embedders implementing `ResolvePageStyle` receive `None` for the page and
 The host selects `LayoutOptions.paged` and `LayoutOptions.inline`.
 `PagedLayoutEngine` owns the page area child. Its two private margin
 modules share the page builder, with no additional registry entries.
-The [sizing helper](../../../crates/layout/paged/paged_layout/src/margin_sizes.rs)
+The [sizing helper](../../../crates/layout/paged/page_container/src/margin_sizes.rs)
 gets min and max content contributions along the inline axis and uses a
 block layout to obtain a content-dependent block length. An auto center
 must fit against a mirrored pair of either side. Without a center, the
@@ -88,7 +89,7 @@ pages, each with its own anonymous box and the same decoded image.
 | [Print style resolver](../../../crates/style/style/src/engine/page.rs) | Resolve margin styles for the accepted page name and index. Collect the fetched URLs selected by the cascade once per print pass, including the pass that resolves total page counts. |
 | [Frame lifecycle](../../../crates/browser/browser/src/page/lifecycle/frame_step.rs) | After layout releases the document, transfer `TakePageImageSources()` to its document. Clean updates keep the existing set. Leaving print mode clears it. Hosts managing their own image discovery can keep the default empty result. |
 | [Document](../../../crates/dom/dom_node/src/persistent_document.rs) and [resource scheduling](../../../crates/browser/browser/src/page/frame_resources.rs) | Associate the margin sources with the document separately from element styles. Changes in the reference revision request a resource turn even if layout found the first URL after ordinary discovery. A matching completion invalidates print style so the next pass sees the decoded resource. |
-| [Margin builder](../../../crates/layout/paged/paged_layout/src/margins.rs) | Insert each image in content order. Text, quotes and counters still use the inline factory. The page box retains the children for the lifetime of that pagination result. |
+| [Margin builder](../../../crates/layout/paged/page_container/src/margins.rs) | Insert each image in content order. Text, quotes and counters still use the inline factory. The page box retains the children for the lifetime of that pagination result. |
 | [Image creation](../../../crates/layout/layout_base/src/internal/layout_replaced/objects.rs) | Ask the owner's `IReplacedLayoutEngine` to create the anonymous image. Apply the inherited pseudo style, use `SetStyleImage` for natural size and retain the resource ID or gradient shader for Paint. Gradients match the parent size. A fetched PNG keeps its natural dimensions. |
 
 The host selects `LayoutOptions.replaced` independently of

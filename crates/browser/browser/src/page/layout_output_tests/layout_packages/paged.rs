@@ -2,7 +2,8 @@ use layout::lifecycle::PaintInputScope as _;
 use super::*;
 use layout::registry::{
     BlockLayoutParams, BlockMeasureParams, EmptyPageParams, IPagedLayoutEngine,
-    LayoutAlgorithmParams, PageAreaEngine, PagedLayoutEngine,
+    LayoutAlgorithmParams, PageAreaEngine, PageContainerEngine, PageContainerLayoutParams,
+    PageContainerMeasureParams, PageContent, PageGeometry, PagedLayoutEngine,
 };
 use std::sync::atomic::Ordering::Relaxed;
 
@@ -193,6 +194,129 @@ impl IPagedLayoutEngine for PackageProbe<PagedLayoutEngine, PagedLayoutEngine> {
     }
 }
 
+// Exercise both sides of the page contract. Reserve five pixels before
+// content layout and move the finished border box into the resulting slot.
+struct InsetContainer(Arc<std::sync::Mutex<Vec<(usize, &'static str)>>>);
+
+impl<'a>
+    ILayoutAlgorithmEngine<
+        PageContainerLayoutParams<'a>,
+        PageContainerMeasureParams<'a>,
+        *const LayoutResult,
+        PageGeometry,
+    > for InsetContainer
+{
+    fn PerformanceOwner(&self) -> &'static str {
+        PageContainerEngine.PerformanceOwner()
+    }
+
+    fn Measure(&self, input: PageContainerMeasureParams<'a>) -> PageGeometry {
+        self.0.lock().unwrap().push((input.index, "measure"));
+        let mut geometry = PageContainerEngine.Measure(input);
+        let inset = LayoutUnit::from_signed(5);
+        geometry.area.inline_size -= inset;
+        geometry.border.border_box_size.inline_size -= inset;
+        geometry.margins.left += inset;
+        geometry
+    }
+
+    fn Layout(&self, mut input: PageContainerLayoutParams<'a>) -> *const LayoutResult {
+        let phase = match input.content {
+            PageContent::Area(_) => "area",
+            PageContent::ExistingBorder(_) => "reuse",
+        };
+        self.0.lock().unwrap().push((input.index, phase));
+        input.geometry.offset.inline_offset += LayoutUnit::from_signed(5);
+        PageContainerEngine.Layout(input)
+    }
+}
+
+#[test]
+fn the_selected_page_container_measures_retries_and_wraps_only_accepted_areas() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let root = PackageProbe::observe(PagedLayoutEngine::new(
+            Box::new(InsetContainer(calls.clone())),
+            Box::new(PageAreaEngine),
+        ));
+        let mut page = printed_page(&context, Some(root.clone()));
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}
+            @page Cover{margin:10px; font:8px/10px sans-serif;
+                        @top-center{content:counter(page) '/' counter(pages)}}
+            </style><div id=flow style="page:Cover;height:55px"></div>"#,
+        )
+        .unwrap();
+        let area = Some(Size {
+            width: 120.,
+            height: 60.,
+        });
+        page.SetPrintPageArea(area).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        foundation::CollectLayoutHeapForTesting();
+        assert_eq!(page_names(&page), ["Cover", "Cover"]);
+        assert_eq!(margin_texts(&page), ["1/2", "2/2"]);
+        assert_eq!(
+            printed_rects(&page, "flow"),
+            [vec![[15, 10, 95, 40]], vec![[15, 10, 95, 15]]]
+        );
+        let expected = [
+            (0, "measure"),
+            (0, "measure"),
+            (0, "area"),
+            (1, "measure"),
+            (1, "area"),
+            (0, "measure"),
+            (0, "reuse"),
+            (1, "measure"),
+            (1, "reuse"),
+        ];
+        let passes = root.counts()[2];
+        assert!(passes > 0);
+        assert_eq!(*calls.lock().unwrap(), expected.repeat(passes));
+        calls.lock().unwrap().clear();
+        page.SetPrintPageArea(area).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert!(calls.lock().unwrap().is_empty());
+
+        // A new document retains the same container. Positioning supplies
+        // page areas two and three. The count pass reuses all three borders.
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}</style>
+            <div id=flow style="position:absolute;top:130px;left:0;width:8px;height:10px"></div>"#,
+        )
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        foundation::CollectLayoutHeapForTesting();
+        assert_eq!(
+            printed_rects(&page, "flow"),
+            [vec![], vec![], vec![[5, 10, 8, 10]]]
+        );
+        let extra = [
+            (0, "measure"),
+            (0, "area"),
+            (1, "measure"),
+            (1, "area"),
+            (2, "measure"),
+            (2, "area"),
+            (0, "measure"),
+            (0, "reuse"),
+            (1, "measure"),
+            (1, "reuse"),
+            (2, "measure"),
+            (2, "reuse"),
+        ];
+        assert_eq!(
+            *calls.lock().unwrap(),
+            extra.repeat(root.counts()[2] - passes)
+        );
+        drop(page);
+        drop(root);
+        assert_eq!(Arc::strong_count(&calls), 1);
+    });
+}
+
 struct NarrowArea(Arc<AtomicUsize>);
 
 impl<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>> for NarrowArea {
@@ -229,7 +353,10 @@ fn the_supplied_root_owns_its_area_and_extra_pages_across_documents() {
         let context = crate::BrowserContext::with_script_provider(None);
         let calls = Arc::new(AtomicUsize::new(0));
         let root =
-            PackageProbe::observe(PagedLayoutEngine::new(Box::new(NarrowArea(calls.clone()))));
+            PackageProbe::observe(PagedLayoutEngine::new(
+                Box::new(PageContainerEngine),
+                Box::new(NarrowArea(calls.clone())),
+            ));
         let mut page = printed_page(&context, Some(root.clone()));
         page.ParseDocumentSource(FLOW).unwrap();
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
@@ -1076,7 +1203,10 @@ fn print_viewport_uses_the_area_returned_by_the_selected_child() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         let calls = Arc::new(AtomicUsize::new(0));
-        let root = Arc::new(PagedLayoutEngine::new(Box::new(NarrowArea(calls.clone()))));
+        let root = Arc::new(PagedLayoutEngine::new(
+            Box::new(PageContainerEngine),
+            Box::new(NarrowArea(calls.clone())),
+        ));
         let mut page = printed_page(&context, Some(root));
         page.ParseDocumentSource(
             r#"<!doctype html><style>body{margin:0}@page{margin:5px 10px}</style>
@@ -2425,7 +2555,10 @@ fn page_counters_only_rebuild_wrappers_during_the_total_pass() {
         let context = crate::BrowserContext::with_script_provider(None);
         let calls = Arc::new(AtomicUsize::new(0));
         let root =
-            PackageProbe::observe(PagedLayoutEngine::new(Box::new(NarrowArea(calls.clone()))));
+            PackageProbe::observe(PagedLayoutEngine::new(
+                Box::new(PageContainerEngine),
+                Box::new(NarrowArea(calls.clone())),
+            ));
         let mut page = printed_page(&context, Some(root.clone()));
         page.ParseDocumentSource(
             r#"<!doctype html><style>body{margin:0}

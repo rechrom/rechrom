@@ -7,7 +7,6 @@ edition = "2021"
 foundation = { path = "../../../base/foundation" }
 layout_base = { path = "../../layout_base", features = ["translation_in_progress"] }
 page_area = { path = "../page_area" }
+page_container = { path = "../page_container" }
 browser_tracing = { path = "../../../base/tracing" }
 layout_geometry = { path = "../../layout_geometry" }
-layout_style = { path = "../../layout_style" }
-style_values = { path = "../../../base/style_values" }

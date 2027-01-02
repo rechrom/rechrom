@@ -30,12 +30,14 @@ use super::table_node::TableNode;
 /// One package instance owns layout and intrinsic sizing. Most algorithms
 /// return a fragment result. Line layout writes the borrowed LineInfo in
 /// place and returns () so Inline can construct the fragment afterwards.
+/// A page container measures the complete sheet and content area in one
+/// pass. Other algorithms return intrinsic widths by default.
 /// Calls may recurse into the same engine. Per-node state lives in the call.
 // Kept: replaceable LayoutNG algorithm dispatch across package boundaries.
-pub trait ILayoutAlgorithmEngine<L, M, R = *const LayoutResult>: Send + Sync {
+pub trait ILayoutAlgorithmEngine<L, M, R = *const LayoutResult, S = MinMaxSizesResult>: Send + Sync {
     fn PerformanceOwner(&self) -> &'static str;
     fn Layout(&self, params: L) -> R;
-    fn Measure(&self, params: M) -> MinMaxSizesResult;
+    fn Measure(&self, params: M) -> S;
     fn RootTraceName(&self) -> Option<&'static str> {
         None
     }

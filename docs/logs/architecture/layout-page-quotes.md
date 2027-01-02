@@ -22,7 +22,7 @@ independently of the page and its document.
 | `style/style_sheets/src/parsed_style_sheet.rs` | The rule set retains each page and its nested margins. The flat element-selector projection skips the page without reporting it as unsupported. |
 | `style/resolve/resolver/src/style_resolver/presentation_attribute_style.rs` | A nonempty HTML `lang` becomes a string-valued locale hint. An empty attribute resets it. Author CSS and inheritance use the normal cascade. |
 | `text/text_break/src/layout_locale.rs` | The font description refers to a shared locale. Its first request for quotation marks resolves the two ICU pairs and caches four UTF-16 units. |
-| `layout/paged/paged_layout/src/margins.rs` | A local depth starts at zero in each margin. The block accepts the inline before consuming its next depth. A total-count pass creates new margins. |
+| `layout/paged/page_container/src/margins.rs` | A local depth starts at zero in each margin. The block accepts the inline before consuming its next depth. A total-count pass creates new margins. |
 | `layout/layout_base/src/layout_quote.rs` | LayoutQuote holds a LayoutInline, the quote kind and depth. Page quotes have no DOM pseudo owner or containment scope. Tracing and destruction follow the inline tree. |
 | `layout/inline/inline_layout/src/objects.rs` and `quote.rs` | The selected inline engine constructs the object and creates or updates its anonymous text fragment. The object calls back into the same factory after style and depth changes. |
 | `layout/inline/inline_formatting` and `line_layout` | Generated fragments participate in the existing paragraph preparation, shaping, measurement and line layout. |

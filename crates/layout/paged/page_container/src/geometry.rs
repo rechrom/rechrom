@@ -6,10 +6,10 @@
 // third_party/blink/renderer/core/layout/{pagination_utils,
 // paginated_root_layout_algorithm,page_container_layout_algorithm,
 // page_border_box_layout_algorithm}.cc.
-use foundation::{LayoutUnit, PhysicalSize};
+use foundation::{LayoutUnit, PhysicalSize, WritingMode};
 use layout_base::internal::{
     block_node::BlockNode,
-    constraint_space::{AutoSizeBehavior, ConstraintSpace, DecorationPercentageResolutionType},
+    constraint_space::{AutoSizeBehavior, DecorationPercentageResolutionType},
     constraint_space_builder::ConstraintSpaceBuilder,
     layout_input::{PrintParams, PrintScalingOption},
     length_utils::{
@@ -185,19 +185,26 @@ fn ResolvePageBoxGeometry(
     (border, margins)
 }
 
-pub(super) struct PageGeometry {
-    // The first two boxes use page axes. The area follows document axes.
+/// The sheet and border use page axes. The content area uses document axes.
+pub struct PageGeometry {
     pub container: FragmentGeometry,
     pub border: FragmentGeometry,
     pub margins: PhysicalBoxStrut,
     pub offset: LogicalOffset,
     pub area: LogicalSize,
     pub target_scale: f32,
+    pub safe_inset: LayoutUnit,
+    /// False if the author style left less than one CSS pixel for content.
+    pub use_page_style: bool,
 }
 
 impl PageGeometry {
-    pub fn DefaultSheet(parent: &ConstraintSpace, print: &PrintParams) -> Self {
-        let size = ToLogicalSize(PageBoxDefaultSize(print), parent.GetWritingMode());
+    pub(super) fn DefaultSheet(
+        document_mode: WritingMode,
+        print: &PrintParams,
+        safe_inset: LayoutUnit,
+    ) -> Self {
+        let size = ToLogicalSize(PageBoxDefaultSize(print), document_mode);
         let border = FragmentGeometry {
             border_box_size: size,
             ..Default::default()
@@ -209,14 +216,16 @@ impl PageGeometry {
             margins: PhysicalBoxStrut::default(),
             area: RoundUp(size),
             target_scale: 1.,
+            safe_inset,
+            use_page_style: false,
         }
     }
 
     // paginated_root_layout_algorithm.cc:228-269 and
     // page_container_layout_algorithm.cc:167-205. The outer sheet
     // includes its margins. Only the inner box uses the hardware inset.
-    pub fn Resolve(
-        parent: &ConstraintSpace,
+    pub(super) fn Resolve(
+        document_mode: WritingMode,
         node: &BlockNode,
         safe_inset: LayoutUnit,
         print: &PrintParams,
@@ -273,13 +282,12 @@ impl PageGeometry {
                 ..Default::default()
             },
             target_scale: container_fit.scale,
+            safe_inset,
+            use_page_style: true,
             border,
             margins: margins.ConvertToPhysical(style.GetWritingDirection()),
             offset,
-            area: ToLogicalSize(
-                converter.ToPhysicalSize(RoundUp(area)),
-                parent.GetWritingMode(),
-            ),
+            area: ToLogicalSize(converter.ToPhysicalSize(RoundUp(area)), document_mode),
         })
     }
 }

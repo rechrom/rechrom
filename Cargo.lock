@@ -5680,7 +5680,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "paged_layout"
+name = "page_container"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
@@ -5688,8 +5688,19 @@ dependencies = [
  "layout_base",
  "layout_geometry",
  "layout_style",
- "page_area",
  "style_values",
+]
+
+[[package]]
+name = "paged_layout"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "foundation",
+ "layout_base",
+ "layout_geometry",
+ "page_area",
+ "page_container",
 ]
 
 [[package]]

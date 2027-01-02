@@ -1119,7 +1119,12 @@ internal.
   positioning pass. The optional `LayoutOptions.paged` owns Measure,
   Layout and extra page creation through one `IPagedLayoutEngine`.
   The default registry assembled from `LayoutOptions::default()` installs
-  `PagedLayoutEngine` with a `PageAreaEngine`. A bare registry omits it.
+  `PagedLayoutEngine::new(container, area)`. A bare registry omits it.
+  `PageContainerEngine` measures one window and wraps the accepted area.
+  `PageAreaEngine` lays out document content in that window. The scheduler
+  holds both algorithms, retries the same page when its name changes and
+  lends the existing border box to the container on a total-count pass.
+  The two children have no dependency on one another.
   LayoutEngine's `FragmentainerPass` holds the input break for one page
   or column sequence. Only `Advance` accepts the candidate continuation.
   Paged layout chooses when to retry a page name. Multicol chooses when
@@ -1174,10 +1179,12 @@ internal.
   registry. The engine freezes it once and shares the same registry with
   the resident tree and successor documents. Borrow the installed engines
   for each dispatch. Per-node algorithm state belongs to each invocation.
-  `ILayoutAlgorithmEngine<L, M>` pairs layout with intrinsic measurement.
-  Block and Inline use the same trait, with the slot selecting each pair
-  of borrowed input types. Float positioning and out-of-flow processing
-  have their own contracts. Object construction uses `ILayoutObjectFactory`
+  `ILayoutAlgorithmEngine<L, M, R, S>` pairs Layout and Measure. The slot
+  selects the two borrowed inputs and the two result types. Block and
+  Inline use the default fragment result and intrinsic widths. A page
+  container returns `PageGeometry` from Measure. Float positioning and
+  out-of-flow processing have their own contracts.
+  Object construction uses `ILayoutObjectFactory`
   and `IAnonymousLayoutBlockFactory`.
   The object engine for a family pairs its constructors with the virtual
   methods that depend on the returned subtype. Existing objects dispatch

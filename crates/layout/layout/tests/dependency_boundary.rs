@@ -23,6 +23,7 @@ const INTERNAL: &[&str] = &[
     "multicol_layout",
     "column_content",
     "paged_layout",
+    "page_container",
     "page_area",
     "fragment_repeater",
     "flex_layout",

@@ -230,6 +230,7 @@ const ENGINES: &[Engine] = &[
             "multicol_layout",
             "column_content",
             "paged_layout",
+            "page_container",
             "page_area",
             "fragment_repeater",
             "float_placement",
@@ -3553,6 +3554,7 @@ const LAYOUT_PACKAGE_EDGES: &[(&str, &str, &str)] = &[
     // Anonymous column boxes also use BlockLayoutAlgorithm.
     ("multicol_layout", "column_content", "core/layout/column_layout_algorithm.cc:432-448,935-948,1628-1642"),
     ("column_content", "block_flow", "core/layout/column_layout_algorithm.cc:446,944,1638"),
+    ("paged_layout", "page_container", "core/layout/paginated_root_layout_algorithm.cc:200-292"),
     ("paged_layout", "page_area", "core/layout/page_border_box_layout_algorithm.cc:27-47"),
     ("page_area", "block_flow", "core/layout/page_border_box_layout_algorithm.cc:42-46"),
     ("table_layout", "table_section", "core/layout/table/table_layout_algorithm.cc:1251,1341"),
@@ -3665,7 +3667,7 @@ fn layout_three_doors() {
     );
     let layout_engine = engine_packages("Layout");
     let is_algo = |name: &str| name.starts_with("layout_algo_")
-        || matches!(name, "inline_layout" | "inline_formatting" | "line_layout" | "inline_runs" | "grid_tracks" | "block_layout" | "block_flow" | "multicol_layout" | "column_content" | "paged_layout" | "page_area" | "fieldset_layout" | "flex_layout" | "grid_layout" | "grid_lanes_layout" | "mathml_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section");
+        || matches!(name, "inline_layout" | "inline_formatting" | "line_layout" | "inline_runs" | "grid_tracks" | "block_layout" | "block_flow" | "multicol_layout" | "column_content" | "paged_layout" | "page_container" | "page_area" | "fieldset_layout" | "flex_layout" | "grid_layout" | "grid_lanes_layout" | "mathml_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section");
     let is_service = |name: &str| {
         LAYOUT_QUERIES.contains(&name) || LAYOUT_OBJECT_SERVICES.contains(&name)
             || LAYOUT_PAINT_SERVICES.contains(&name)
@@ -3699,7 +3701,7 @@ fn layout_three_doors() {
                     if name == "block_flow" {
                         violations.push(format!("layout -> {name}: use the block_layout branch exports"));
                     }
-                    if name == "page_area" {
+                    if matches!(name.as_str(), "page_container" | "page_area") {
                         violations.push(format!("layout -> {name}: use the paged_layout branch exports"));
                     }
                     if name == "column_content" {

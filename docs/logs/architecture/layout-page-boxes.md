@@ -15,9 +15,10 @@ screen scale changes.
 | `browser/browser/src/page/lifecycle/frame_environment.rs` | The host sets the default sheet and transitions between screen and print. |
 | `layout/layout_base/src/internal/boundary/input.rs` | The printed root takes its size in CSS pixels. Screen layout keeps its existing frame zoom. |
 | `style/resolve/resolver/src/style_resolver/match_rules/page.rs` | The document's selected resolver matches current rules. The existing style builder computes the size type and dimensions. |
-| `layout/paged/paged_layout/src/lib.rs` | The registry selects the root through `LayoutOptions.paged`. Its constructor takes the page area algorithm. Both implement `Measure` and `Layout`. A definite print root enters `Layout` directly. |
-| `layout/paged/paged_layout/src/geometry.rs` | Private geometry calculations for one page use the existing sizing functions from `layout_base`. The input is a computed style on a real anonymous block. |
-| `layout/paged/paged_layout/src/algorithm.rs` | The root feeds the content size to its child and commits the accepted page to the fragment tree. |
+| `layout/paged/paged_layout/src/lib.rs` | The registry selects the root through `LayoutOptions.paged`. Its constructor takes a page container and a page area. All three implement `Measure` and `Layout`. A definite print root enters `Layout` directly. |
+| `layout/paged/page_container/src/geometry.rs` | The container measures a sheet with the existing sizing functions from `layout_base`. The input is a computed style on a real anonymous block. |
+| `layout/paged/paged_layout/src/algorithm.rs` | The root feeds the measured content size to the area, accepts or retries its page name and commits the completed page to the fragment tree. |
+| `layout/paged/page_container/src/algorithm.rs` | The container wraps the accepted area or reuses its positioned border during the count pass. |
 | `layout/paged/page_area/src/lib.rs` | Block flow returns the area, propagated page name and next break token. For extra pages, positioning supplies the simplified layout callback. |
 | `browser/browser/src/page/lifecycle/frame_step.rs` | The first accepted area supplies the document's viewport units. Media queries and viewport units in page rules continue to use the default sheet. |
 
