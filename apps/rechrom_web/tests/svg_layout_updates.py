@@ -9,6 +9,10 @@ PAGE = """<!doctype html><meta charset="utf-8">
 <style>body { margin:0; background:white }</style>
 <svg id="root" width="200" height="160">
   <rect width="6" height="6" fill="#22c6ac"/>
+  <!-- Hidden groups still have SVG layout objects. Their masks must not
+       abort prepaint or leak red pixels into the visible geometry. -->
+  <defs><mask id="round"><circle cx="70" cy="70" r="30" fill="white"/></mask></defs>
+  <g display="none" mask="url(#round)"><circle cx="70" cy="70" r="25" fill="#ec184f"/></g>
   <g id="moving"><g><rect id="box" x="8" y="10" width="14" height="9" fill="#ec184f"/></g></g>
   <g style="transform:translateX(50%)"><rect x="0" y="50" width="18" height="8" fill="#634bed"/></g>
   <g><rect x="15" y="65" width="20%" height="10" fill="#eeb519"/></g>

@@ -1095,19 +1095,11 @@ pub fn ResolveReferenceClipPath(
     )
 }
 
+// css_mask_painter.cc:44-66. A display:none <g> still creates a
+// LayoutSVGHiddenContainer (svg_g_element.cc:32-48). It and SVG resources
+// use SVG bounds, while foreignObject uses its CSS box.
 pub(crate) fn IsSvgEffectChild(kind: NodeKind) -> bool {
-    matches!(
-        kind,
-        NodeKind::kSvgGroup
-            | NodeKind::kSvgResourceMarker
-            | NodeKind::kSvgViewportContainer
-            | NodeKind::kSvgText
-            | NodeKind::kSvgInline
-            | NodeKind::kSvgTSpan
-            | NodeKind::kSvgTextPath
-            | NodeKind::kSvgShape
-            | NodeKind::kSvgImage
-    )
+    IsSvgLayoutChild(kind) && kind != NodeKind::kSvgForeignObject
 }
 
 /// Resolve GeometryBoxUtils/SVGResources' reference-box choice where final
