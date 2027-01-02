@@ -2922,13 +2922,13 @@ merges the returned invalidation: `ApplyDOMMutationWithoutScript`,
 `FinishInputTask` (custom-element backup reactions, queued tasks,
 `UpdateFrameIfNeeded`).
 
-Ending the animation paint batch is `PageState::EndAnimationPaintBatch`, the
-only caller of `AnimationMutation::InvalidatePaintBatch`. It is Rechrom's
-targeted-paint proof, not a Blink step: every typed input entry except
-`TickAnimations`, the compositor scroll reflection and a local SVG resource
-change call it. As before, a DOM mutation run inside a script turn
-(`PageScripts::ApplyDOMMutation`, `TryApplyDOMMutationInTurn`) does not end
-the batch; only the merged invalidation revokes the retained paint there.
+`LocalFrame::EndAnimationPaintBatch` revokes the assumption that only
+animation samples changed in the current frame. Both scripted and host DOM
+changes do this in `DOMWindowFrame::ApplyDOMMutation`. This keeps ordinary
+paint invalidations in the same frame as deferred opacity and transform
+updates. Blink walks dirty objects before executing pending property
+updates (`pre_paint_tree_walk.cc:106-109`). Rechrom can skip that walk only
+while the animation batch accounts for all pending changes.
 
 Still open: `Page::ResizeViewport` writes `constraints.device_pixel_ratio` /
 `layout_zoom_factor` and the font engine's device scale itself (should be a

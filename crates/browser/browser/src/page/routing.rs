@@ -14,12 +14,10 @@ use interaction::embedder::frame::InteractionFrameId;
 /// calls on WebViewImpl::MainFrameImpl()).
 impl LocalFrame {
     /// Rechrom-only, no Blink counterpart: the animation engine's targeted
-    /// paint batch proves that only Element.animate() samples changed since
+    /// paint batch proves that only animation samples changed since
     /// the frame's last committed lifecycle (one BeginFrame can deliver
-    /// several). Any other external input revokes that proof, so each input
-    /// below except `ApplyAnimationTick` ends the batch first, as do the
-    /// compositor scroll reflection and a local SVG resource change during
-    /// style resolution.
+    /// several). DOM changes revoke that proof at the shared
+    /// DOMWindowFrame::ApplyDOMMutation entry, with or without script.
     pub(super) fn EndAnimationPaintBatch(&self) {
         self.ApplyAnimationMutation(animation::AnimationMutation::InvalidatePaintBatch);
     }
@@ -28,7 +26,6 @@ impl LocalFrame {
     /// JavaScript DOM mutations use the Window's runtime scope
     /// (`LocalDOMWindow::ApplyDOMMutation`).
     pub(super) fn ApplyDOMMutationWithoutScript(&self, m: &dom::dom_mutation::DOMMutation) {
-        self.EndAnimationPaintBatch();
         script_runner::local_dom_window::DOMWindowFrame::ApplyDOMMutation(self, m, None)
             .unwrap_or_else(|error| std::panic::panic_any(error));
     }

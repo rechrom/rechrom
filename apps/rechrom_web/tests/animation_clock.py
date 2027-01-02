@@ -1,4 +1,4 @@
-"""Compare document clock and CSS effect reads against Chromium (--full-web-api)."""
+"""Compare animation timing with Chromium and verify painting during animation (--full-web-api)."""
 
 import os
 import sys
@@ -113,6 +113,41 @@ setTimeout(() => {
 </script>"""
 
 
+# Check the painted text, since a computed style read alone can already
+# have the new color while a deferred transform keeps the old drawing.
+MIXED_PAINT = """<!doctype html><style>
+body { margin:0; font:48px/64px monospace; color:blue }
+@keyframes slide { to { transform:translateX(200px) } }
+div { width:20px; height:20px; background:black; will-change:transform;
+      animation:slide .5s linear infinite alternate }
+</style>
+<span id=label style="color:red">MMM</span><div></div>
+<script>
+requestAnimationFrame(() => setTimeout(() => {
+  document.getElementById('label').style.color = '';
+}, 1000));
+</script>"""
+
+
+def check_paint_during_animation(browser, host):
+    page = browser.new_page(viewport={"width": 800, "height": 460})
+    page.route("**/welcome.html", lambda r: r.fulfill(content_type="text/html", body=MIXED_PAINT))
+    try:
+        page.goto(host, wait_until="commit")
+        for channel in (0, 2):
+            page.wait_for_function("""channel => {
+              const ctx = document.querySelector('canvas')?.getContext('2d');
+              if (!ctx) return false;
+              const {data} = ctx.getImageData(0, 85, 150, 64);
+              let ink = 0;
+              for (let i = 0; i < data.length; i += 4)
+                if (data[i + channel] - data[i + 2 - channel] > 128) ++ink;
+              return ink > 100;
+            }""", arg=channel, timeout=60000 if channel == 0 else 5000)
+    finally:
+        page.close()
+
+
 def check_transitions(rows):
     points, events = rows
     assert len(points) == 4, rows
@@ -150,4 +185,6 @@ if __name__ == "__main__":
         assert expected[0] == 250 and len(set(expected[2:])) == 5, expected
         assert actual == expected, (actual, expected)
         print("Animation timing and timeline change match Chromium", browser.version)
+        check_paint_during_animation(browser, host)
+        print("Text repainted during a transform animation")
         browser.close()

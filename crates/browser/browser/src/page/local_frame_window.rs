@@ -376,6 +376,11 @@ impl DOMWindowFrame for LocalFrame {
         let Some(doc) = self.CurrentDocument() else {
             return Ok(());
         };
+        // PrePaintTreeWalk::WalkTree (pre_paint_tree_walk.cc:106-109) walks
+        // dirty objects before executing pending opacity/transform updates.
+        // The direct path skips that walk. A DOM change, including one from
+        // script during an animation, can require ordinary paint in this frame.
+        self.EndAnimationPaintBatch();
         // A Document without Window bindings runs its popover / dialog
         // attribute steps here, outside script.
         if self.ApplyPopupMutationWithoutScript(mutation)? {
