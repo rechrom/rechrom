@@ -793,6 +793,7 @@ impl Controller {
         } else if let Some(end) = self.wheel_input.focus_lost() {
             self.input(end, Instant::now())?;
         }
+        let activation_changed = self.active != active;
         self.active = active;
         if !active {
             if let Some(root) = &mut self.toolbar {
@@ -805,7 +806,12 @@ impl Controller {
             self.scene();
         }
         self.set_active_pages();
-        if let Some(root) = &self.toolbar {
+        // WebViewImpl::SetIsActive (web_view_impl.cc:3953-3957) forwards
+        // activation, but FocusController::SetActive (focus_controller.cc:
+        // 2447-2454) only invalidates appearance on a transition. The host
+        // canvas can receive focus in an already active window. Refresh the
+        // input owner above without committing a duplicate toolbar revision.
+        if let Some(root) = self.toolbar.as_ref().filter(|_| activation_changed) {
             root.update_focus(&self.tabs, false);
         }
         self.scene();
