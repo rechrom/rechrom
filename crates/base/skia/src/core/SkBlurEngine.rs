@@ -721,6 +721,70 @@ impl Pass for ThreeBoxApproxPass<'_> {
         self.buffer.fill([0; 4]);
         self.cursors = self.starts;
     }
+    // SkBlurEngine.cpp:635-705. The skvx::Vec<4, uint32_t> lanes are
+    // channels of one pixel, so even vertical passes read only one pixel.
+    #[cfg(all(target_arch = "wasm32", not(skvx_disable_simd)))]
+    #[target_feature(enable = "simd128")]
+    unsafe fn blurSegment(
+        &mut self,
+        n: i32,
+        mut src32: *const u32,
+        src_stride: i32,
+        mut dst32: *mut u32,
+        dst_stride: i32,
+    ) {
+        use core::arch::wasm32::*;
+
+        let mut cursor = self.cursors;
+        let mut sum0 = unsafe { v128_load(self.fSum0.as_ptr().cast()) };
+        let mut sum1 = unsafe { v128_load(self.fSum1.as_ptr().cast()) };
+        let mut sum2 = unsafe { v128_load(self.fSum2.as_ptr().cast()) };
+        let factor = u32x4_splat(self.fDivider.divisorFactor());
+        let mut advance = |ring: usize, next: v128| {
+            let i = cursor[ring];
+            let slot = self.buffer[i].as_mut_ptr().cast::<v128>();
+            let old = unsafe { v128_load(slot) };
+            unsafe { v128_store(slot, next) };
+            cursor[ring] = if i + 1 < self.ends[ring] {
+                i + 1
+            } else {
+                self.starts[ring]
+            };
+            old
+        };
+        for _ in 0..n {
+            let leading = if src32.is_null() {
+                u32x4_splat(0)
+            } else {
+                let pixel = unsafe { v128_load32_zero(src32) };
+                src32 = src32.wrapping_offset(src_stride as isize);
+                u32x4_extend_low_u16x8(u16x8_extend_low_u8x16(pixel))
+            };
+            sum0 = u32x4_add(sum0, leading);
+            sum1 = u32x4_add(sum1, sum0);
+            sum2 = u32x4_add(sum2, sum1);
+            if !dst32.is_null() {
+                // ScaledDividerU32::divide: high 32 bits of each unsigned
+                // product, then skvx::cast<uint8_t> (no saturation).
+                let lo = u64x2_extmul_low_u32x4(sum2, factor);
+                let hi = u64x2_extmul_high_u32x4(sum2, factor);
+                let rgba = i8x16_shuffle::<4, 12, 20, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>(lo, hi);
+                unsafe { v128_store32_lane::<0>(rgba, dst32) };
+                dst32 = dst32.wrapping_offset(dst_stride as isize);
+            }
+            sum2 = u32x4_sub(sum2, advance(2, sum1));
+            sum1 = u32x4_sub(sum1, advance(1, sum0));
+            sum0 = u32x4_sub(sum0, advance(0, leading));
+        }
+        unsafe {
+            v128_store(self.fSum0.as_mut_ptr().cast(), sum0);
+            v128_store(self.fSum1.as_mut_ptr().cast(), sum1);
+            v128_store(self.fSum2.as_mut_ptr().cast(), sum2);
+        }
+        self.cursors = cursor;
+    }
+
+    #[cfg(not(all(target_arch = "wasm32", not(skvx_disable_simd))))]
     unsafe fn blurSegment(
         &mut self,
         mut n: i32,
