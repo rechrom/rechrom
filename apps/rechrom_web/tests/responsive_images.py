@@ -43,6 +43,8 @@ DENSITY = """<!doctype html><style>img { display:block }</style>
 <img src="zero.svg">
 <div style="position:fixed;left:0;top:0;width:90px;height:60px;
             background:url(zero.svg) 0 0 / 45px 35px no-repeat"></div>
+<div style="position:fixed;left:100px;top:0;width:64px;height:48px;
+            background:url(fixed.svg) 0 0 / 64px 48px no-repeat"></div>
 <picture><source id="first" srcset="shared.svg" width="84" height="29">
 <img src="shared.svg" width="25" height="25"></picture>
 <picture><source id="second" srcset="shared.svg" width="88" height="31">
@@ -90,12 +92,15 @@ def sample(browser, host, native, html=PAGE):
                 "width-only.svg": 'width="90"',
                 "absolute.svg": 'width="5in" height="5in" viewBox="0 0 360 360"',
                 "zero.svg": 'width="0" height="25"',
+                "fixed.svg": 'width="80" height="40" preserveAspectRatio="xMidYMid meet"',
             }.get(name, 'width="101" height="41"')
         else:
             width = {"small.svg": 50, "medium.svg": 100, "large.svg": 150}[name]
             size = f'width="{width}" height="{width}"'
         requests.append(name)
         fill = '<rect width="100%" height="100%" fill="#3080ce"/>' if name == "zero.svg" else ""
+        if name == "fixed.svg":
+            fill = '<rect width="80" height="40" fill="#3080ce"/>'
         route.fulfill(content_type="image/svg+xml",
                       headers={"Content-DPR": "2"} if name == "header.svg" else {},
                       body=f'<svg xmlns="http://www.w3.org/2000/svg" {size}>{fill}</svg>')
@@ -109,6 +114,8 @@ def sample(browser, host, native, html=PAGE):
         if html == DENSITY and not native:
             # The SVG has zero natural width. Its explicit CSS background
             # container must still paint the entire 45 x 35 rectangle.
+            # Without a viewBox, the fixed-size image also fills its whole
+            # container even when its authored alignment requests meet.
             page.wait_for_function("""() => {
               const ctx = document.querySelector('canvas').getContext('2d');
               const {data} = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -116,7 +123,7 @@ def sample(browser, host, native, html=PAGE):
               for (let i = 0; i < data.length; i += 4) {
                 if (data[i] === 48 && data[i+1] === 128 && data[i+2] === 206) count++;
               }
-              return count === 45 * 35;
+              return count === 45 * 35 + 64 * 48;
             }""", timeout=15000)
         return sorted(requests), json.loads(unquote(urlsplit(report.value.url).query))
     finally:

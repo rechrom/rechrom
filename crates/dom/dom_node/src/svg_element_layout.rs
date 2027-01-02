@@ -213,7 +213,8 @@ pub(crate) fn SVGViewBoxAndNaturalSizing(
     }
     // SVGImageViewInfo is document-owned and overrides the root's authored
     // values only for the active recording.
-    if let Some(view) = document.SVGImageViewSpecFor(index) {
+    if document.IsSVGImageRoot(index) {
+        let view = document.SVGImageViewSpecFor(index).unwrap_or_default();
         if let Some([x, y, width, height]) = view.view_box {
             let has_intrinsic_dimensions = sizing.width.is_some() && sizing.height.is_some();
             let inherited = view_box_data;
@@ -238,7 +239,11 @@ pub(crate) fn SVGViewBoxAndNaturalSizing(
                 sizing.aspect_ratio = (height > 0.0).then_some(width / height);
             }
         }
-        if view_box_data.is_none() && view.transform.is_some() {
+        // SVGSVGElement::CurrentViewBoxRect and CurrentPreserveAspectRatio
+        // (svg_svg_element.cc:619-662). Embedding an SVG without a viewBox
+        // synthesizes both the box and align=none. A view specification
+        // can still override the alignment below.
+        if view_box_data.is_none() {
             if let (Some(width), Some(height)) = (sizing.width, sizing.height) {
                 if width > 0.0 && height > 0.0 {
                     view_box_data = Some(SvgViewBoxData {
@@ -268,28 +273,6 @@ pub(crate) fn SVGViewBoxAndNaturalSizing(
             matrix.values[12] = e;
             matrix.values[13] = f;
             view_box.view_transform = Some(matrix);
-        }
-    }
-    // core/svg/svg_svg_element.cc:619-645 ShouldSynthesizeViewBox /
-    // CurrentViewBoxRect: the document element of an SVGImage with no
-    // viewBox synthesizes one from its width/height, so an <img> drawing
-    // the image into a container of another size scales its content.
-    // Relative width/height resolve against the viewport, which makes the
-    // synthesized viewBox the viewport itself (an identity mapping), so only
-    // absolute dimensions need a synthesized box here.
-    if view_box_data.is_none() && document.IsSVGImageRoot(index) {
-        if let (Some(width), Some(height)) = (sizing.width, sizing.height) {
-            if width > 0.0 && height > 0.0 {
-                let mut synthesized = SvgViewBoxData {
-                    width,
-                    height,
-                    ..SvgViewBoxData::default()
-                };
-                if let Some(aspect_ratio) = attribute(node, "preserveAspectRatio") {
-                    ParsePreserveAspectRatio(aspect_ratio, &mut synthesized);
-                }
-                view_box_data = Some(synthesized);
-            }
         }
     }
     // An inner SVG is a viewport container, not a replaced element with
