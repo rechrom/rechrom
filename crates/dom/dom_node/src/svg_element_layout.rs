@@ -175,14 +175,12 @@ pub(crate) fn SVGViewBoxAndNaturalSizing(
     // intrinsic width/height independently from the viewBox: a viewBox
     // supplies only an aspect ratio, absolute width/height attributes supply
     // the natural size.
-    let intrinsic_length = |name| {
-        let value = attribute(node, name)?.trim();
-        let (number, consumed) = parse_c_double_prefix(value)?;
-        let unit = value[consumed..].trim();
-        (number.is_finite()
-            && number >= 0.0
-            && (unit.is_empty() || unit.eq_ignore_ascii_case("px")))
-        .then_some(number)
+    // SVGSVGElement::IntrinsicWidth/Height (svg_svg_element.cc:665-691).
+    // Resolve absolute SVG lengths through the same parser as a viewport.
+    // A percentage contributes no intrinsic dimension. Zero is explicit.
+    let intrinsic_length = |name| match SVGViewportLength(attribute(node, name)?) {
+        SVGViewportLengthValue::kUserUnits(length) => Some(length.max(0.0)),
+        SVGViewportLengthValue::kPercentage(_) | SVGViewportLengthValue::kUnsupported => None,
     };
     sizing.width = intrinsic_length("width");
     sizing.height = intrinsic_length("height");
@@ -280,8 +278,7 @@ pub(crate) fn SVGViewBoxAndNaturalSizing(
     // synthesized viewBox the viewport itself (an identity mapping), so only
     // absolute dimensions need a synthesized box here.
     if view_box_data.is_none() && document.IsSVGImageRoot(index) {
-        if let (Some(width), Some(height)) = (intrinsic_length("width"), intrinsic_length("height"))
-        {
+        if let (Some(width), Some(height)) = (sizing.width, sizing.height) {
             if width > 0.0 && height > 0.0 {
                 let mut synthesized = SvgViewBoxData {
                     width,

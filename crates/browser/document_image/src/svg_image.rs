@@ -7,7 +7,6 @@ use layout::lifecycle::PaintInputScope as _;
 mod timeline;
 
 use std::collections::HashMap;
-use std::ffi::c_char;
 use std::io;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -15,7 +14,7 @@ use std::time::Duration;
 
 use crate::svg_view_spec::{ParsePreserveAspectRatio, ParseViewSpec};
 use dom::DOMLayoutMutations as _;
-use dom::persistent_document::{DOMNamespace, DOMNode, PersistentDocument, SVGImageViewSpec, DOM};
+use dom::persistent_document::{DOMNamespace, PersistentDocument, SVGImageViewSpec, DOM};
 use html_parser::xml_document_parser::ParseSVGDocumentBytes;
 use image_resource::{
     ContainerKey, CreatedDocumentImage, DocumentImage, DocumentImageEffect, DocumentImageFrame,
@@ -25,10 +24,6 @@ use layout::LayoutRegistry;
 use style::embedder::StyleComponents;
 use style::media_queries::MediaValuesCachedData;
 use style::PreferredColorScheme;
-
-unsafe extern "C" {
-    fn strtod(input: *const c_char, end: *mut *mut c_char) -> f64;
-}
 
 fn PreferredScheme(value: u8) -> PreferredColorScheme {
     // ContainerKey uses the renderer-neutral image encoding: 0 is light and
@@ -330,8 +325,8 @@ fn EffectiveIntrinsicSize(
     let (width, height) = (size.width(), size.height());
     if !width.is_finite()
         || !height.is_finite()
-        || width <= 0.0
-        || height <= 0.0
+        || width < 0.0
+        || height < 0.0
         || width > 8192.0
         || height > 8192.0
     {
@@ -349,17 +344,9 @@ fn EffectiveIntrinsicSize(
 fn NaturalSizingInfo(
     sizing: SVGIntrinsicSizing,
 ) -> layout_style::style::natural_sizing_info::NaturalSizingInfo {
-    layout_style::style::natural_sizing_info::NaturalSizingInfo {
-        size: gfx::SizeF::new(
-            sizing.width.unwrap_or(0.0) as f32,
-            sizing.height.unwrap_or(0.0) as f32,
-        ),
-        aspect_ratio: sizing.aspect_ratio.map_or_else(Default::default, |(w, h)| {
-            gfx::SizeF::new(w as f32, h as f32)
-        }),
-        has_width: sizing.width.is_some(),
-        has_height: sizing.height.is_some(),
-    }
+    layout_style::style::natural_sizing_info::NaturalSizingInfo::FromImageNaturalSizing(
+        ImageNaturalSizingOf(sizing),
+    )
 }
 
 /// The same SVGImage::GetNaturalDimensions result as the renderer-neutral
@@ -465,22 +452,28 @@ impl SVGImageDecoder {
             FindSVG(document.GetDocument(), document.GetDocument().Root()).ok_or_else(|| {
                 io::Error::new(io::ErrorKind::Other, "SVG image has no root svg element")
             })?;
-        let svg = document.GetDocument().Node(svg);
-        let width = NumberAttribute(svg, "width");
-        let height = NumberAttribute(svg, "height");
-        // LayoutSVGRoot derives a ratio from explicit dimensions only when
-        // both are present.  With a missing dimension, viewBox is the ratio
-        // owner but is not itself an intrinsic width or height.
+        // Use the same SVGSVGElement dimensions as LayoutSVGRoot::
+        // UnscaledNaturalSizingInfo (layout_svg_root.cc:68-94). Keep the
+        // viewBox axes for SVGImage rather than rounding a scalar ratio.
+        let svg = document.GetDocument().LiveNodeAt(svg);
+        let sizing = svg.SVGNaturalSizing()
+            .ok_or_else(|| io::Error::other("SVG image root has no sizing information"))?;
+        let (width, height) = (sizing.width, sizing.height);
         let aspect_ratio = width
             .zip(height)
-            .or_else(|| ViewBoxSize(svg).filter(|(width, height)| *width > 0.0 && *height > 0.0));
+            .filter(|&(w, h)| w > 0.0 && h > 0.0)
+            .or_else(|| {
+                svg.SVGViewBox()
+                    .filter(|view| view.width > 0.0 && view.height > 0.0)
+                    .map(|view| (view.width, view.height))
+            });
         let intrinsic_sizing = SVGIntrinsicSizing {
             width,
             height,
             aspect_ratio,
             preserve_aspect_ratio_none: svg
-                .FindAttribute("preserveAspectRatio")
-                .and_then(|attribute| ParsePreserveAspectRatio(&attribute.value))
+                .FastGetAttribute("preserveAspectRatio")
+                .and_then(ParsePreserveAspectRatio)
                 .is_some_and(|preserve| preserve.preserve_none),
         };
         // SVGStyleElement::FinishParsingChildren (svg_style_element.cc:110-134)
@@ -1213,61 +1206,4 @@ fn FindSVG(document: &PersistentDocument, _node: usize) -> Option<usize> {
     document
         .DocumentElement()
         .filter(|&root| document.Node(root).IsElement("svg", DOMNamespace::kSVG))
-}
-
-// cpp: image_decoder/svg_image_decoder.cc:38-51
-fn NumberAttribute(node: &DOMNode, name: &str) -> Option<f64> {
-    let attribute = node.FindAttribute(name)?;
-    if attribute.value.is_empty() || attribute.value.contains('%') {
-        return None;
-    }
-    let mut bytes = attribute.value.as_bytes().to_vec();
-    bytes.push(0);
-    let mut end: *mut c_char = std::ptr::null_mut();
-    let start = bytes.as_ptr().cast::<c_char>();
-    let value = unsafe { strtod(start, &mut end) };
-    if end == start.cast_mut() || !value.is_finite() || value <= 0.0 {
-        return None;
-    }
-    while unsafe { *end } != 0 && (unsafe { *end } as u8).is_ascii_whitespace() {
-        end = unsafe { end.add(1) };
-    }
-    if unsafe { *end } != 0 {
-        let suffix = unsafe { std::ffi::CStr::from_ptr(end) };
-        if suffix.to_bytes() != b"px" {
-            return None;
-        }
-    }
-    Some(value)
-}
-
-// cpp: image_decoder/svg_image_decoder.cc:53-64
-fn ViewBoxSize(node: &DOMNode) -> Option<(f64, f64)> {
-    let attribute = node.FindAttribute("viewBox")?;
-    let value = attribute.value.replace(',', " ");
-    // istringstream's formatted extraction consumes a numeric prefix and
-    // leaves the rest for the next extraction; split + parse would reject it.
-    let mut bytes = value.into_bytes();
-    bytes.push(0);
-    let mut cursor = bytes.as_ptr().cast::<c_char>();
-    let mut next_number = || {
-        while unsafe { *cursor } != 0 && (unsafe { *cursor } as u8).is_ascii_whitespace() {
-            cursor = unsafe { cursor.add(1) };
-        }
-        let mut end = std::ptr::null_mut();
-        let number = unsafe { strtod(cursor, &mut end) };
-        if end == cursor.cast_mut() {
-            return None;
-        }
-        cursor = end;
-        Some(number)
-    };
-    let _x = next_number()?;
-    let _y = next_number()?;
-    let width = next_number()?;
-    let height = next_number()?;
-    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
-        return None;
-    }
-    Some((width, height))
 }

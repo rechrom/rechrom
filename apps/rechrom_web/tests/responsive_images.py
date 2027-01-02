@@ -39,6 +39,7 @@ DENSITY = """<!doctype html><style>img { display:block }</style>
 <img id="resized" srcset="shared.svg 101w" sizes="101px">
 <img srcset="header.svg 1.5x">
 <img srcset="width-only.svg 2x">
+<img srcset="absolute.svg 2x">
 <script>
 const resized = document.getElementById('resized');
 const measure = () => Array.from(document.images, img => {
@@ -67,7 +68,10 @@ def sample(browser, host, native, html=PAGE):
     def image(route):
         name = urlsplit(route.request.url).path.rsplit("/", 1)[-1]
         if html == DENSITY:
-            size = 'width="90"' if name == "width-only.svg" else 'width="101" height="41"'
+            size = {
+                "width-only.svg": 'width="90"',
+                "absolute.svg": 'width="5in" height="5in" viewBox="0 0 360 360"',
+            }.get(name, 'width="101" height="41"')
         else:
             width = {"small.svg": 50, "medium.svg": 100, "large.svg": 150}[name]
             size = f'width="{width}" height="{width}"'
