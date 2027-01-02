@@ -41,6 +41,8 @@ DENSITY = """<!doctype html><style>img { display:block }</style>
 <img srcset="width-only.svg 2x">
 <img srcset="absolute.svg 2x">
 <img src="zero.svg">
+<div style="position:fixed;left:0;top:0;width:90px;height:60px;
+            background:url(zero.svg) 0 0 / 45px 35px no-repeat"></div>
 <picture><source id="first" srcset="shared.svg" width="84" height="29">
 <img src="shared.svg" width="25" height="25"></picture>
 <picture><source id="second" srcset="shared.svg" width="88" height="31">
@@ -87,9 +89,10 @@ def sample(browser, host, native, html=PAGE):
             width = {"small.svg": 50, "medium.svg": 100, "large.svg": 150}[name]
             size = f'width="{width}" height="{width}"'
         requests.append(name)
+        fill = '<rect width="100%" height="100%" fill="#3080ce"/>' if name == "zero.svg" else ""
         route.fulfill(content_type="image/svg+xml",
                       headers={"Content-DPR": "2"} if name == "header.svg" else {},
-                      body=f'<svg xmlns="http://www.w3.org/2000/svg" {size}/>')
+                      body=f'<svg xmlns="http://www.w3.org/2000/svg" {size}>{fill}</svg>')
 
     page.route("**/welcome.html", lambda r: r.fulfill(content_type="text/html", body=html))
     page.route("**/*.svg", image)
@@ -97,6 +100,18 @@ def sample(browser, host, native, html=PAGE):
     try:
         with page.expect_request("**/samples?*", timeout=60000) as report:
             page.goto(host + ("welcome.html" if native else ""), wait_until="commit")
+        if html == DENSITY and not native:
+            # The SVG has zero natural width. Its explicit CSS background
+            # container must still paint the entire 45 x 35 rectangle.
+            page.wait_for_function("""() => {
+              const ctx = document.querySelector('canvas').getContext('2d');
+              const {data} = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
+              let count = 0;
+              for (let i = 0; i < data.length; i += 4) {
+                if (data[i] === 48 && data[i+1] === 128 && data[i+2] === 206) count++;
+              }
+              return count === 45 * 35;
+            }""", timeout=15000)
         return sorted(requests), json.loads(unquote(urlsplit(report.value.url).query))
     finally:
         page.close()

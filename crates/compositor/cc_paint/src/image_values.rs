@@ -193,12 +193,12 @@ impl CpuPaintImage {
                 .ok_or(CpuPaintImageInputError::DocumentColorSpaceNotPublished(
                     resource,
                 ))?;
+                // Use the source rect retained by Paint, including a
+                // viewport-sized draw of an intrinsically empty SVG.
+                let (w, h) = image.SourceSizeForContainer(Some(key));
                 Some(CpuPaintRecordImage {
                     record: record.record.clone(),
-                    intrinsic_size: crate::geometry::SizeF::new(
-                        record.intrinsic_size.width as f32,
-                        record.intrinsic_size.height as f32,
-                    ),
+                    intrinsic_size: crate::geometry::SizeF::new(w as f32, h as f32),
                     record_size: crate::geometry::SizeF::new(
                         record.record_size.width as f32,
                         record.record_size.height as f32,

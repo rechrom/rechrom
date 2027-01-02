@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
 
+use foundation::{AspectRatioFit, PhysicalSize};
 use paint_input_types::layout_input::{Offset, PaintImage, Size};
 use paint_input_types::paint_input::{
     BackgroundImageLayer, BackgroundRepeat, BackgroundRepeatRule, BackgroundSizeMode,
@@ -254,8 +255,8 @@ pub fn ResolveBackgroundTileSize(
         panic!("background image effective zoom must be finite and positive");
     }
     if let Some(image) = image {
-        if image.width == 0
-            || image.height == 0
+        let svg = image.DocumentNaturalSizing();
+        if (svg.is_none() && (image.width == 0 || image.height == 0))
             || !layer.image_resolution_scale.is_finite()
             || layer.image_resolution_scale <= 0.0
         {
@@ -274,71 +275,64 @@ pub fn ResolveBackgroundTileSize(
         // ImageSize(zoom, positioning area) for auto / auto, which is
         // ConcreteObjectSize against the positioning area
         // (style_fetched_image.cc:141-161).
-        let svg = image.DocumentNaturalSizing();
-        let (intrinsic_width, intrinsic_height) = match svg {
-            Some(svg) => svg.ConcreteObjectSize(
-                effective_zoom / layer.image_resolution_scale,
-                (positioning_area.width, positioning_area.height),
+        // BackgroundImageGeometry::CalculateFillTileSize
+        // (background_image_geometry.cc:418-516). A zero SVG dimension
+        // does not discard a viewBox ratio. Only auto/auto uses the
+        // concrete object size. Fit and single-auto use the natural ratio.
+        let (concrete, axes) = match svg {
+            Some(svg) => (
+                svg.ConcreteObjectSize(
+                    effective_zoom / layer.image_resolution_scale,
+                    (positioning_area.width, positioning_area.height),
+                ),
+                svg.aspect_ratio,
             ),
             None => {
-                let (oriented_width, oriented_height) = image_orientation
+                let (w, h) = image_orientation
                     .oriented_size(f64::from(image.width), f64::from(image.height));
-                (
-                    oriented_width / layer.image_resolution_scale * effective_zoom,
-                    oriented_height / layer.image_resolution_scale * effective_zoom,
-                )
+                let scale = effective_zoom / layer.image_resolution_scale;
+                ((w * scale, h * scale), Some((w, h)))
             }
         };
-        // An SVG without a natural aspect ratio: contain / cover take the
-        // snapped positioning area, and an auto dimension its natural size
-        // or else the positioning area (background_image_geometry.cc:454-499).
-        let svg_without_ratio = svg.filter(|svg| svg.aspect_ratio.is_none());
-        width = intrinsic_width;
-        height = intrinsic_height;
+        let ratio = axes.map_or_else(PhysicalSize::default, |(w, h)| {
+            PhysicalSize::FromSizeFFloor(&gfx::SizeF::new(w as f32, h as f32))
+        });
+        (width, height) = concrete;
         if matches!(
             layer.size_mode,
             BackgroundSizeMode::kContain | BackgroundSizeMode::kCover
-        ) && svg_without_ratio.is_some()
-        {
-            width = snapped_positioning_size.width;
-            height = snapped_positioning_size.height;
-        } else if matches!(
-            layer.size_mode,
-            BackgroundSizeMode::kContain | BackgroundSizeMode::kCover
         ) {
-            if positioning_area.width == 0.0 || positioning_area.height == 0.0 {
-                width = 0.0;
-                height = 0.0;
-            } else {
-                // Chromium deliberately sizes contain/cover against the
-                // pixel-snapped positioning area so the selected dimension
-                // reaches the actual painted edge.
-                let x_scale = snapped_positioning_size.width / intrinsic_width;
-                let y_scale = snapped_positioning_size.height / intrinsic_height;
-                let scale = if layer.size_mode == BackgroundSizeMode::kContain {
-                    x_scale.min(y_scale)
-                } else {
-                    x_scale.max(y_scale)
-                };
-                width *= scale;
-                height *= scale;
-                if layer.size_mode == BackgroundSizeMode::kContain {
-                    if width != snapped_positioning_size.width {
-                        width = width.round().max(1.0);
-                    }
-                    if height != snapped_positioning_size.height {
-                        height = height.round().max(1.0);
-                    }
-                } else {
-                    if width != snapped_positioning_size.width {
-                        width = width.max(1.0);
-                    }
-                    if height != snapped_positioning_size.height {
-                        height = height.max(1.0);
-                    }
-                }
+            let area = PhysicalSize::FromSizeFFloor(&gfx::SizeF::new(
+                snapped_positioning_size.width as f32,
+                snapped_positioning_size.height as f32,
+            ));
+            if ratio.IsEmpty() {
+                return Size { width: area.width.ToDouble(), height: area.height.ToDouble() };
             }
+            let contain = layer.size_mode == BackgroundSizeMode::kContain;
+            let fit = if contain {
+                AspectRatioFit::kAspectRatioFitShrink
+            } else {
+                AspectRatioFit::kAspectRatioFitGrow
+            };
+            let tile = area.FitToAspectRatio(&ratio, fit);
+            let snap = |dimension: foundation::LayoutUnit, original: foundation::LayoutUnit| {
+                if dimension == original {
+                    dimension.ToDouble()
+                } else if contain {
+                    f64::from(dimension.Round().max(1))
+                } else {
+                    dimension.ToDouble().max(1.0)
+                }
+            };
+            width = snap(tile.width, area.width);
+            height = snap(tile.height, area.height);
         } else if layer.size_mode == BackgroundSizeMode::kExplicit {
+            let svg_without_ratio = svg.filter(|_| ratio.IsEmpty());
+            let natural_ratio = Size {
+                width: ratio.width.ToDouble(),
+                height: ratio.height.ToDouble(),
+            };
             if let (Some(specified_width), Some(specified_height)) =
                 (specified_width, specified_height)
             {
@@ -350,13 +344,7 @@ pub fn ResolveBackgroundTileSize(
                     Some(svg) => svg.height.map_or(positioning_area.height, |natural| {
                         natural * effective_zoom / layer.image_resolution_scale
                     }),
-                    None => ResolveClampedHeightForRatio(
-                        width,
-                        Size {
-                            width: intrinsic_width,
-                            height: intrinsic_height,
-                        },
-                    ),
+                    None => ResolveClampedHeightForRatio(width, natural_ratio),
                 };
             } else if let Some(specified_height) = specified_height {
                 height = specified_height;
@@ -364,13 +352,7 @@ pub fn ResolveBackgroundTileSize(
                     Some(svg) => svg.width.map_or(positioning_area.width, |natural| {
                         natural * effective_zoom / layer.image_resolution_scale
                     }),
-                    None => ResolveClampedWidthForRatio(
-                        height,
-                        Size {
-                            width: intrinsic_width,
-                            height: intrinsic_height,
-                        },
-                    ),
+                    None => ResolveClampedWidthForRatio(height, natural_ratio),
                 };
             }
         }

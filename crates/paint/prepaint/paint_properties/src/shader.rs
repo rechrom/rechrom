@@ -93,15 +93,14 @@ fn PatternViewBoxTransform(
 fn ResolvePatternImage(
     image: &mut paint_input_types::paint_input::SvgPatternImage,
     resources: Option<&PaintResources>,
-) {
+) -> bool {
     let resources = resources.expect("pattern image has no PaintResources");
     let resource = resources
         .images
         .iter()
         .find(|resource| resource.id == image.resource_id)
         .expect("pattern image resource is missing");
-    if resource.width == 0
-        || resource.height == 0
+    if (!resource.IsDocumentImage() && (resource.width == 0 || resource.height == 0))
         || !resource.resolution_scale.is_finite()
         || resource.resolution_scale <= 0.0
         || resource.BitmapPixels().is_some_and(|pixels| {
@@ -110,13 +109,30 @@ fn ResolvePatternImage(
     {
         panic!("pattern image resource is invalid");
     }
-    let intrinsic_width = f64::from(resource.width);
-    let intrinsic_height = f64::from(resource.height);
     // LayoutSVGImage configures an SVG document image from the authored
     // image viewport. preserveAspectRatio may inset the sampled pixels inside
     // that viewport, but it does not change the nested document's viewport.
     let container_width = image.destination_width;
     let container_height = image.destination_height;
+    // SVGImagePainter::ComputeImageViewportSize (svg_image_painter.cc:
+    // 143-172). For preserveAspectRatio=none an empty concrete size
+    // produces no draw. Otherwise the viewport is the source container.
+    if image.preserve_none && (resource.width == 0 || resource.height == 0) {
+        return false;
+    }
+    let zoom = resources.layout_zoom_factor.max(f64::MIN_POSITIVE);
+    image.document_container_key = paint_artifact::ResolveDocumentImageContainerKey(
+        resource,
+        Size {
+            width: container_width * zoom,
+            height: container_height * zoom,
+        },
+        zoom,
+        Some(resources),
+        (!image.color_scheme_flags_is_normal).then_some(u8::from(image.used_dark_color_scheme)),
+    );
+    let (intrinsic_width, intrinsic_height) =
+        resource.SourceSizeForContainer(image.document_container_key.as_ref());
     image.source_offset = Offset::default();
     image.source_width = intrinsic_width;
     image.source_height = intrinsic_height;
@@ -157,17 +173,7 @@ fn ResolvePatternImage(
             image.destination_height = fitted_height;
         }
     }
-    let zoom = resources.layout_zoom_factor.max(f64::MIN_POSITIVE);
-    image.document_container_key = paint_artifact::ResolveDocumentImageContainerKey(
-        resource,
-        Size {
-            width: container_width * zoom,
-            height: container_height * zoom,
-        },
-        zoom,
-        Some(resources),
-        (!image.color_scheme_flags_is_normal).then_some(u8::from(image.used_dark_color_scheme)),
-    );
+    true
 }
 
 fn PatternOutlineBounds(
@@ -305,8 +311,9 @@ fn ResolvePatternCommands(
                 ResolvePatternPrimitive(primitive, resources),
             )),
             SvgPatternCommand::DrawImage(mut image) => {
-                ResolvePatternImage(&mut image, Some(resources));
-                output.push(SvgPatternCommand::DrawImage(image));
+                if ResolvePatternImage(&mut image, Some(resources)) {
+                    output.push(SvgPatternCommand::DrawImage(image));
+                }
             }
             SvgPatternCommand::SaveLayerMask(mask) => {
                 let mut mask = mask.as_ref().clone();

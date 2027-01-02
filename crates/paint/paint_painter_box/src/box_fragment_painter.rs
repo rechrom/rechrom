@@ -4038,16 +4038,6 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         if image_destination.width <= 0.0 || image_destination.height <= 0.0 {
             return;
         }
-        let bitmap_tile_scale = if let Some(image) = image {
-            let (width, height) =
-                image_orientation.oriented_size(f64::from(image.width), f64::from(image.height));
-            Offset {
-                x: tile.width / width,
-                y: tile.height / height,
-            }
-        } else {
-            resolved.tile_scale
-        };
         let document_image_container_key = image.and_then(|image| {
             ResolveDocumentImageContainerKey(
                 image,
@@ -4064,6 +4054,18 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                     ))),
             )
         });
+        let source_size = image.map(|image| {
+            let (w, h) = image.SourceSizeForContainer(document_image_container_key.as_ref());
+            image_orientation.oriented_size(w, h)
+        });
+        let bitmap_tile_scale = if let Some((width, height)) = source_size {
+            Offset {
+                x: tile.width / width,
+                y: tile.height / height,
+            }
+        } else {
+            resolved.tile_scale
+        };
         if browser_tracing::enabled() {
             if let (Some(image), Some(container)) = (image, &document_image_container_key) {
                 browser_tracing::instant(
@@ -4230,8 +4232,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             self.context.borrow_mut().Append(item, self.node);
         } else if repeat_x || repeat_y {
             let image = image.expect("bitmap background requires image");
-            let (source_width, source_height) =
-                image_orientation.oriented_size(f64::from(image.width), f64::from(image.height));
+            let (source_width, source_height) = source_size.expect("image source size");
             let source_rect = PaintRect {
                 x: 0.0,
                 y: 0.0,
@@ -4281,8 +4282,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             );
         } else {
             let image = image.expect("bitmap background requires image");
-            let (source_width, source_height) =
-                image_orientation.oriented_size(f64::from(image.width), f64::from(image.height));
+            let (source_width, source_height) = source_size.expect("image source size");
             let (full_destination, image_destination) = no_repeat_bitmap_destination
                 .expect("no-repeat bitmap destination must be resolved before recording");
             let full_source_rect = PaintRect {
@@ -5115,15 +5115,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         } else {
             image_resource::ImageOrientation::kDefault
         };
-        let (source_width, source_height) =
-            image_orientation.oriented_size(f64::from(image.width), f64::from(image.height));
         let mut destination = paint_rect;
-        let mut source = PaintRect {
-            x: 0.0,
-            y: 0.0,
-            width: source_width,
-            height: source_height,
-        };
         if destination.width <= 0.0 || destination.height <= 0.0 {
             return;
         }
@@ -5140,6 +5132,14 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 layout_style::style::color_scheme::mojom::blink::ColorScheme::kDark
             ))),
         );
+        let (w, h) = image.SourceSizeForContainer(document_image_container_key.as_ref());
+        let (source_width, source_height) = image_orientation.oriented_size(w, h);
+        let mut source = PaintRect {
+            x: 0.0,
+            y: 0.0,
+            width: source_width,
+            height: source_height,
+        };
         let mut visual_rect = base_visual_rect;
         visual_rect = SvgSpriteVisualRect(
             image,
@@ -7167,8 +7167,9 @@ fn IsPaintImageAvailable(image: &PaintImage) -> bool {
             .and_then(|pixels| pixels.checked_mul(4))
             == Some(pixels.len())
     });
-    image.width != 0
-        && image.height != 0
+    // StyleFetchedImage::CanRender (style_fetched_image.cc:107-109).
+    // A loaded SVG may acquire its entire size from the destination.
+    (image.IsDocumentImage() || (image.width != 0 && image.height != 0))
         && image.resolution_scale.is_finite()
         && image.resolution_scale > 0.0
         && bitmap_storage_is_valid

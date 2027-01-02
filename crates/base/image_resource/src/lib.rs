@@ -969,6 +969,21 @@ impl PaintImage {
         matches!(self.content, PaintImageContent::Document(_))
     }
 
+    /// Source coordinates shared by Paint and the recorded image draw.
+    /// Keep the full resource rect for image-space crops. If an SVG has
+    /// an empty intrinsic rect, its concrete viewport is the source space
+    /// (SVGImageForContainer::SizeWithConfigAsFloat, cc:83-85). This does
+    /// not change the resource dimensions exposed to DOM or Layout.
+    pub fn SourceSizeForContainer(&self, container: Option<&ContainerKey>) -> (f64, f64) {
+        if (self.width == 0 || self.height == 0) && self.IsDocumentImage() {
+            if let Some(key) = container {
+                let (w, h) = key.unrounded_size();
+                return (w * key.zoom(), h * key.zoom());
+            }
+        }
+        (f64::from(self.width), f64::from(self.height))
+    }
+
     /// SVGImage::GetNaturalDimensions of a document image (`None` for a
     /// bitmap, whose width / height are its fixed natural size).
     pub fn DocumentNaturalSizing(&self) -> Option<ImageNaturalSizing> {
