@@ -54,9 +54,8 @@ impl DOMJavaScriptBindings {
         // animation callback. Revalidate after argument conversions, which
         // may have run script or navigated the frame. The ordinary local
         // global is already handled by WindowGlobalScope::Invoke.
-        if matches!(call.arguments.first(), Some(HostValue::JavaScriptValue(_)))
-            && call.binding.is_some_and(|member| member.kind == HostBindingKind::Operation)
-            && BindingMemberRef::Of(call).is_some_and(|binding| binding.interface.name == "Window")
+        if let Some(interface @ ("Window" | "EventTarget")) =
+            webapi_window::window_calls::WindowProxyOperationInterface(call)
         {
             let resolve = self.services.host.window_operation_receiver.clone()?;
             let binding = call.binding;
@@ -76,7 +75,20 @@ impl DOMJavaScriptBindings {
                 };
                 let mut result = None;
                 if let Err(error) = runtime.WithRealm(&realm, &mut |target| {
-                    result = window.borrow_mut().scope.Invoke(&local, Some(target));
+                    if interface == "EventTarget" {
+                        // event_target.cc:575-600,760-772,841-869. Use the
+                        // receiver's own listener store and normal dispatch.
+                        // Release the host borrow before entering listeners.
+                        let namespace = window.borrow().ArgumentNamespace(&local);
+                        let _entered = namespace.as_ref().map(|ns| target.EnterHostObjectNamespace(ns));
+                        let continuation = window.borrow_mut().PrepareInvocation(&local);
+                        result = Some(match continuation {
+                            Some(run) => run(target),
+                            None => window.borrow_mut().InvokeWithRuntime(&local, target),
+                        });
+                    } else {
+                        result = window.borrow_mut().scope.Invoke(&local, Some(target));
+                    }
                 }) {
                     return HostResult { exception: Some(error), ..Default::default() };
                 }

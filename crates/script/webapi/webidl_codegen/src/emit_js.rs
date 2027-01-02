@@ -701,7 +701,10 @@ impl Emitter<'_> {
             // on its Web IDL receiver, even when borrowed from another realm.
             let window_operation = is_global && !is_static && name == "Window"
                 && matches!(self.MemberBound(name, op_name), Some(Bound::Native));
-            let callee = if window_operation {
+            // Window inherits EventTarget. Its methods accept a WindowProxy
+            // as well as ordinary native EventTarget wrappers.
+            let event_target_operation = !is_static && name == "EventTarget";
+            let callee = if window_operation || event_target_operation {
                 "M(receiver"
             } else if is_static || is_global {
                 "M(globalThis"
@@ -725,7 +728,7 @@ impl Emitter<'_> {
             // shared installer. Reuse ConvertJS, including its exception
             // context and extended attributes, for each argument.
             let op = installed[0];
-            if !is_global && !is_static && installed.len() == 1 && max <= 2
+            if !is_global && !is_static && !event_target_operation && installed.len() == 1 && max <= 2
                 && view.is_none() && !Has(&op.ext, "LegacyUnforgeable")
                 && !matches!(op.ret, IdlType::Promise(_))
             {
@@ -746,6 +749,8 @@ impl Emitter<'_> {
             let mut body = String::new();
             if window_operation {
                 body.push_str("    const receiver = idlWindowOperationReceiver(this);\n");
+            } else if event_target_operation {
+                body.push_str("    const receiver = idlEventTargetReceiver(this);\n");
             } else if !is_static {
                 body.push_str("  ");
                 receiver_check(&mut body);

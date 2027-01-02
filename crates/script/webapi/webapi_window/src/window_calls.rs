@@ -12,7 +12,7 @@
 //! binding_member`, read by `webapi_bindings::wrapper_store::GeneratedCall`).
 
 use javascript::javascript_runtime::{
-    HostCall, HostObjectId, HostObjectRef, HostOperation, HostSymbol, HostValue,
+    HostBindingKind, HostCall, HostObjectId, HostObjectRef, HostOperation, HostSymbol, HostValue,
     WeakJavaScriptHostObjectNamespace,
 };
 use webapi_bindings::binding_member::BindingMemberRef;
@@ -67,6 +67,18 @@ fn IsWindowSupplementMember(member: &str) -> bool {
     ) || member.starts_with("on")
         || member.starts_with("__navigation")
         || member.starts_with("__abort")
+}
+
+/// The declaring interface of a generated operation whose receiver
+/// still needs to be resolved by the Window Agent. Ordinary wrappers
+/// already carry their owner and object id.
+pub fn WindowProxyOperationInterface(call: &HostCall<'_>) -> Option<&'static str> {
+    if !matches!(call.arguments.first(), Some(HostValue::JavaScriptValue(_)))
+        || call.binding?.kind != HostBindingKind::Operation
+    {
+        return None;
+    }
+    Some(BindingMemberRef::Of(call)?.interface.name)
 }
 
 // The Screen singleton's inherited operations take listeners and

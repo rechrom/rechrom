@@ -980,6 +980,9 @@ pub fn AnswersInGlobalNamespace(call: &HostCall<'_>) -> bool {
         || call.member == WEB_CRYPTO_NATIVE
         || crate::chrome_object::IsChromeObjectMethod(call.member)
         || window_calls::WindowObjectReceiver(call).is_some()
+        // Keep native Event and AbortSignal arguments with their original
+        // owners until the WindowProxy's target is known.
+        || window_calls::WindowProxyOperationInterface(call) == Some("EventTarget")
         // getComputedStyle returns a CSSComputedStyleDeclaration for
         // the element, allocated in the Document bindings, not a Window
         // singleton (local_dom_window.cc:1926-1934). ImageBitmap factories

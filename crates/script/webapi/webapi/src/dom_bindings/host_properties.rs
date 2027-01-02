@@ -142,13 +142,9 @@ impl DOMJavaScriptBindings {
                 member,
                 "addEventListener" | "removeEventListener" | "dispatchEvent"
             ) {
-                if let Some(wrapper) = self.method_wrappers.get(&format!("__window_{member}")) {
-                    return Self::value(HostValue::JavaScriptFunction(wrapper.clone()));
-                }
-                return Self::value(HostValue::Method(HostMethodRef {
-                    receiver: 0,
-                    name: member.into(),
-                }));
+                // Window inherits the original EventTarget operation.
+                // The generated binding selects its actual receiver.
+                return self.method(0, member);
             }
             // The realm's host functions of the generated bootstrap's
             // runtime (`HOST_FUNCTIONS`).

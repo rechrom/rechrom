@@ -435,6 +435,13 @@ function idlWindowOperationReceiver(receiver) {
     throw new TypeError('Illegal invocation');
   return receiver;
 }
+// Web IDL 3.7.7, LocalWindowProxy::SetupWindowPrototypeChain
+// (local_window_proxy.cc:409-433). Keep the usual native brand check for
+// wrappers. A WindowProxy can change targets, so never cache its brand.
+function idlEventTargetReceiver(receiver) {
+  if (receiver === undefined || receiver === null) receiver = globalThis;
+  return hasInterface(receiver, 'EventTarget') ? receiver : idlWindowOperationReceiver(receiver);
+}
 // Web IDL 3.7.9 iterable declarations (Blink bind_gen make_iterable and
 // bindings/core/v8/iterable.h): entries / keys / values / forEach /
 // @@iterator on the interface prototype and a "<Name> Iterator" prototype
@@ -644,10 +651,6 @@ function idlCompleteBootstrap() {
   wrap('addEventListener', target.addEventListener);
   wrap('removeEventListener', target.removeEventListener);
   wrap('dispatchEvent', target.dispatchEvent);
-  for (const name of ['addEventListener', 'removeEventListener', 'dispatchEvent']) {
-    const method = target[name];
-    wrap('__window_' + name, (...args) => Reflect.apply(method, globalThis, args));
-  }
   // fetch() invokes the initial value of Request as constructor with its
   // input and init (global_fetch.cc:79-85); the facade starts the load of
   // that Request (`__fetchStart`) and returns its promise.

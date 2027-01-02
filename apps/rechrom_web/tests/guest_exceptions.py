@@ -230,6 +230,20 @@ function test() {
   // that provided its function. Keep the callbacks on the parent even
   // when the source frame is removed before the bound method runs.
   const other = frame.contentWindow;
+  const {addEventListener: add, removeEventListener: remove, dispatchEvent: fire} = EventTarget.prototype;
+  observe('windowListeners', () => {
+    const received = [];
+    function record(e) { received.push(e.type); }
+    add.call(other, 'submit', record);
+    other.dispatchEvent(new other.Event('submit'));
+    fire.call(other, new Event('submit'));
+    remove.call(other, 'submit', record);
+    other.dispatchEvent(new other.Event('submit'));
+    add.call(null, 'local', record, {once: true});
+    fire.call(undefined, new Event('local'));
+    return [add === window.addEventListener, received];
+  });
+  observe('invalidTarget', () => add.call(Object.create(Window.prototype), 'submit', () => {}));
   const timer = other.setTimeout.bind(window);
   const raf = other.requestAnimationFrame.bind(window);
   observe('invalidWindow', () => other.setTimeout.call({}, () => {}, 0));
@@ -290,6 +304,7 @@ def check(browser, url):
             "selection": ["B", "A", 0, -1, False],
             "replace": ["/one", 1], "push": ["/two", 2, None],
             "invalid": "TypeError", "crossOrigin": "SecurityError",
+            "windowListeners": [True, ["submit", "submit", "local"]], "invalidTarget": "TypeError",
             "invalidWindow": "TypeError", "cancelled": True, "timer": 42, "raf": True,
             "walk": 1600, "overflow": "RangeError", "getter": "RangeError",
             "native": "RangeError", "after": ["/two", 2, 1600],
