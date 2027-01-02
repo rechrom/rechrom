@@ -34,10 +34,51 @@ pub(crate) enum WebFontSearch<'a> {
     Through(Option<&'a foundation::AtomicString>),
 }
 
+// FontFaceCache::CapabilitiesSet::AddFontFace (font_face_cache.cc:83-96).
+// Every unicode-range shard with the same selection capabilities belongs
+// to one CSSSegmentedFontFace. Preserve the first declaration of each group
+// for equal ranks, and declaration order inside the group for reverse lookup.
+#[derive(Default)]
+struct CSSSegmentedFontFace {
+    width: FontSelectionRange,
+    weight: FontSelectionRange,
+    italic: bool,
+    faces: Vec<usize>,
+}
+
+impl CSSSegmentedFontFace {
+    fn Group(faces: &[WebFontFace], family: Vec<usize>) -> Vec<Self> {
+        let mut groups = Vec::new();
+        let mut positions = std::collections::HashMap::new();
+        for index in family {
+            let face = &faces[index];
+            // FontSelectionRange equality compares the two endpoints only.
+            let key = (
+                face.width.minimum.RawValue(),
+                face.width.maximum.RawValue(),
+                face.weight.minimum.RawValue(),
+                face.weight.maximum.RawValue(),
+                face.italic,
+            );
+            let position = *positions.entry(key).or_insert_with(|| {
+                groups.push(Self {
+                    width: face.width,
+                    weight: face.weight,
+                    italic: face.italic,
+                    faces: Vec::new(),
+                });
+                groups.len() - 1
+            });
+            groups[position].faces.push(index);
+        }
+        groups
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct WebFontRegistry {
     faces: Vec<WebFontFace>,
-    segmented_faces: SegmentedFacesByFamily,
+    segmented_faces: SegmentedFacesByFamily<CSSSegmentedFontFace>,
     pub requests: Vec<u64>,
 }
 impl WebFontRegistry {
@@ -50,7 +91,8 @@ impl WebFontRegistry {
             return false;
         }
         self.segmented_faces =
-            SegmentedFacesByFamily::new(faces.iter().map(|face| face.family.as_str()));
+            SegmentedFacesByFamily::new(faces.iter().map(|face| face.family.as_str()))
+                .Grouped(|family| CSSSegmentedFontFace::Group(&faces, family));
         self.faces = faces;
         true
     }
@@ -70,14 +112,9 @@ impl WebFontRegistry {
         while !family.is_null() {
             let entry = unsafe { &*family };
             let name = entry.FamilyName().Utf8();
-            let candidates = self
-                .segmented_faces
-                .Find(&name)
-                .iter()
-                .map(|&i| &self.faces[i]);
-            // FontSelectionAlgorithm picks a width/style/weight group before
-            // CSSSegmentedFontFace matches the text's unicode ranges.
-            let best = candidates.clone().min_by(|a, b| {
+            // FontSelectionQueryResult::GetOrCreate (font_face_cache.cc:
+            // 227-260) compares capabilities before matching unicode ranges.
+            let best = self.segmented_faces.Find(&name).iter().min_by(|a, b| {
                 selection
                     .RankRange(a.width, a.weight, a.italic)
                     .partial_cmp(&selection.RankRange(b.width, b.weight, b.italic))
@@ -90,14 +127,10 @@ impl WebFontRegistry {
                     if !loading.is_empty() && loading.contains(&character) {
                         continue;
                     }
-                    // Later declarations override overlapping unicode ranges.
-                    let face = candidates.clone().rev().find(|face| {
-                        face.width == best.width
-                            && face.weight == best.weight
-                            && face.italic == best.italic
-                            && !face.failed
-                            && face.Covers(character)
-                    });
+                    // CSSSegmentedFontFace and FontFaceList::ForEachReverseUntilTrue
+                    // (css_segmented_font_face.cc:146-171,293-305).
+                    let face = best.faces.iter().rev().map(|&i| &self.faces[i])
+                        .find(|face| !face.failed && face.Covers(character));
                     if let Some(face) = face.filter(|f| !f.loaded) {
                         if !self.requests.contains(&face.rule_id) {
                             self.requests.push(face.rule_id);

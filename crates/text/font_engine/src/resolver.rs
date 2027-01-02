@@ -96,7 +96,7 @@ pub(crate) const STANDARD_FONT_FAMILY: &str = "-webkit-standard";
 /// whole list on registration. Keep indices in declaration order within
 /// each family so selection and unicode-range precedence stay with the owner.
 #[derive(Default)]
-pub(crate) struct SegmentedFacesByFamily(HashMap<String, Vec<usize>>);
+pub(crate) struct SegmentedFacesByFamily<T = usize>(HashMap<String, Vec<T>>);
 
 impl SegmentedFacesByFamily {
     fn Key(family: &str) -> String {
@@ -115,8 +115,16 @@ impl SegmentedFacesByFamily {
         result
     }
 
-    pub(crate) fn Find(&self, family: &str) -> &[usize] {
-        self.0.get(&Self::Key(family)).map_or(&[], Vec::as_slice)
+    pub(crate) fn Grouped<T>(self, group: impl Fn(Vec<usize>) -> Vec<T>) -> SegmentedFacesByFamily<T> {
+        SegmentedFacesByFamily(
+            self.0.into_iter().map(|(family, faces)| (family, group(faces))).collect(),
+        )
+    }
+}
+
+impl<T> SegmentedFacesByFamily<T> {
+    pub(crate) fn Find(&self, family: &str) -> &[T] {
+        self.0.get(&SegmentedFacesByFamily::Key(family)).map_or(&[], Vec::as_slice)
     }
 }
 
