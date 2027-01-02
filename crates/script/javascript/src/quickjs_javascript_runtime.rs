@@ -30,6 +30,7 @@ pub use crate::script_regexp;
 
 mod bridge_profile;
 mod host_graph;
+mod native_properties;
 mod host_namespaces;
 use host_graph::{HostGraph, SynchronizeHostGraph};
 enum WrapperSlot {
@@ -112,6 +113,7 @@ struct State {
     host: Rc<RefCell<dyn JavaScriptHostBindings>>,
     realms: std::rc::Weak<RefCell<Vec<JavaScriptRealm>>>,
     agent_identity: usize,
+    native_properties: Option<native_properties::NativeProperties>,
     document_object: Option<HostObjectId>,
     /// The object host's native Document owner
     /// (`JavaScriptHostBindings::NativeDocumentOwner`), recorded when the
@@ -821,6 +823,8 @@ enum Action {
     Get(HostObjectId),
     Set(HostObjectId),
     Has(HostObjectId),
+    NativeGetter(HostObjectId, &'static str, String),
+    EmptySetter,
     GlobalGet(String),
     GlobalSet(String),
     Method(HostMethodRef),
@@ -1277,6 +1281,10 @@ impl HostCallable for HostFunction {
                 );
                 host_result(ctx, state, with_exception_context(answer, member.context))
             }
+            Action::NativeGetter(id, getter, key) => {
+                native_properties::get(ctx, state, *id, getter, key)
+            }
+            Action::EmptySetter => Ok(Value::Undefined),
             Action::GlobalGet(name) => {
                 let cached = state.borrow().same_object_attributes.get(name).cloned();
                 if let Some(cached) = cached {
@@ -1788,6 +1796,9 @@ fn install_prototype(
                 if let Some(w) = state.borrow_mut().wrappers.get_mut(&id) {
                     w.prototype_installed = true;
                 }
+                if state.borrow().document_object == Some(id) {
+                    native_properties::install(ctx, state, id, &*host.borrow())?;
+                }
             }
         }
     }
@@ -2219,6 +2230,7 @@ fn create_realm(
         host: host.clone(),
         realms: Rc::downgrade(realms),
         agent_identity: context.AgentIdentity(),
+        native_properties: None,
         document_object: host.borrow().DocumentHostObjectId(),
         document_owner: None,
         object_host: None,

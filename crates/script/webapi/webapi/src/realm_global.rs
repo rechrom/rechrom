@@ -560,6 +560,13 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
     fn DocumentHostObjectId(&self) -> Option<HostObjectId> {
         Some(self.scope.document_id)
     }
+    fn ObserveDocumentProperties(
+        &self,
+        id: HostObjectId,
+        observer: &Rc<dyn Fn(&str, bool)>,
+    ) -> Option<&'static str> {
+        self.dom.borrow().ObserveDocumentProperties(id, observer)
+    }
     fn IsWindowHost(&self) -> bool {
         true
     }

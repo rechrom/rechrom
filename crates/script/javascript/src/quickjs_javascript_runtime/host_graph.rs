@@ -537,6 +537,9 @@ fn NamespaceHasChanges(state: &RefCell<State>) -> bool {
     let Ok(state) = state.try_borrow() else {
         return true;
     };
+    if state.native_properties.as_ref().is_some_and(native_properties::NativeProperties::pending) {
+        return true;
+    }
     let graph = &state.host_graph;
     let Some(source) = graph.source.as_ref() else {
         return false;
@@ -611,6 +614,7 @@ fn SynchronizeNamespaceGraph(
     ctx: &mut Context,
     state: &Rc<RefCell<State>>,
 ) -> JsResult<Vec<JsObject>> {
+    native_properties::apply(ctx, state)?;
     let _boundary = bridge_profile::enter(bridge_profile::Phase::Graph);
     let source = state.borrow().host_graph.source.clone();
     let Some(source) = source else {

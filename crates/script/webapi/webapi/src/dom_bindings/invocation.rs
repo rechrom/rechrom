@@ -247,6 +247,11 @@ impl DOMJavaScriptBindings {
                 HostResult::default()
             }));
         }
+        if call.member == document_properties::GET_NAMED_PROPERTY
+            && call.operation == HostOperation::kCall && call.binding.is_none()
+        {
+            return Some(self.PrepareDocumentNamedProperty(call.receiver, call.arguments));
+        }
         // WindowProperties (`window_properties`): the realm's named
         // properties object and its named getter / query on the global.
         if let Some(continuation) = self.PrepareWindowProperties(call) {
@@ -1382,7 +1387,7 @@ impl DOMJavaScriptBindings {
     /// HTMLFrameOwnerElement::contentWindow / contentDocument (host members
     /// of the generated HTMLIFrameElement), read through the host's Frame
     /// tree once the bindings and DOM borrows are released.
-    fn PrepareFrameOwnerContentGetter(&self, id: HostObjectId, member: &str) -> HostContinuation {
+    pub(super) fn PrepareFrameOwnerContentGetter(&self, id: HostObjectId, member: &str) -> HostContinuation {
         let valid = self.node(id).is_some_and(|index| {
             self.document
                 .borrow()

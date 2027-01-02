@@ -118,6 +118,7 @@ pub fn CollectionMembers<'a>(
             | "getElementsByTagNameNS"
             | "getElementsByClassName"
             | "options"
+            | "documentNamedItems"
             | "tableBodies"
             | "tableRows"
             | "sectionRows"
@@ -161,6 +162,7 @@ pub fn CollectionMembers<'a>(
             let matched = match collection.kind.as_str() {
                 "childNodes" => true,
                 "children" | "all" => element,
+                "documentNamedItems" => document.DocumentNameMatches(child, &collection.query),
                 // DocumentAllNameCollection::ElementMatches
                 // (document_all_name_collection.cc:18-43).
                 "documentAllNamedItems" => {

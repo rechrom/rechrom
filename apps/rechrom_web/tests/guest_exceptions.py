@@ -6,7 +6,9 @@ import os
 from playwright.sync_api import sync_playwright
 
 
-HTML = """<!doctype html><body><script>
+HTML = """<!doctype html><body>
+<form name="reviewForm"><input name="date"><select name="time"></select></form>
+<script>
 const frame = document.body.appendChild(document.createElement('iframe'));
 const results = {};
 function observe(name, run) {
@@ -32,6 +34,36 @@ function test() {
       all === document.all, all !== frame.contentDocument.all, entry.hidden,
       all[0] === document.documentElement, all(0) === all.item('0'),
       single, count, both.length, all.length - before, all instanceof HTMLAllCollection];
+  });
+  // LocalWindowProxy::NamedItemAdded/Removed. Document wraps a single
+  // form, a live DocumentNameCollection, or the iframe's content window.
+  observe('documentNames', () => {
+    const d = document, form = d.reviewForm, img = d.createElement('img');
+    const out = [form === d.forms[0], form.date === form.firstChild, form.time === form.lastChild];
+    img.id = 'imageOnly';
+    d.body.appendChild(img);
+    out.push('imageOnly' in d);
+    img.name = 'reviewForm';
+    const both = d.reviewForm;
+    out.push(d.imageOnly === img, both instanceof HTMLCollection, d.reviewForm === both,
+      both.length, both[0] === form, both[1] === img);
+    img.name = 'otherName';
+    out.push(both.length, d.reviewForm === form, d.otherName === img);
+    img.removeAttribute('name');
+    out.push('imageOnly' in d, 'otherName' in d);
+    img.remove();
+    form.name = 'getElementsByName';
+    const prop = Object.getOwnPropertyDescriptor(d, form.name);
+    d.getElementsByName = 1;
+    out.push(prop.value === form, prop.enumerable, prop.configurable, prop.writable,
+      d.getElementsByName === form, 'reviewForm' in d);
+    form.remove();
+    out.push(typeof d.getElementsByName, both.length);
+    frame.setAttribute('name', 'reviewFrame');
+    out.push(d.reviewFrame === frame.contentWindow);
+    frame.removeAttribute('name');
+    out.push('reviewFrame' in d);
+    return out;
   });
   // A detached form owns its radios. Move a nested checked input
   // between two detached owners and then remove it from both.
@@ -245,6 +277,9 @@ def check(browser, url):
         assert result == {
             "all": ["undefined", False, True, False, True, True, False,
                     True, True, True, 2, 1, 1, True],
+            "documentNames": [True, True, True, False, True, True, True, 2, True, True, 1,
+                              True, True, False, False, True, True, True, True, True, False,
+                              "function", 0, True, False],
             "formRadios": [[True, True, True], [False, True, True], [False, False, True],
                            [True, False, True], [True, True, True], [False, True, True]],
             "table": [True, True, 3, True, 1, 0, True, 1, 2, 0, True, 1, -1, 1, -1, 2],

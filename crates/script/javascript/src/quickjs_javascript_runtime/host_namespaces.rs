@@ -228,6 +228,7 @@ pub(super) fn Create(
         host: host.clone(),
         realms: root.realms.clone(),
         agent_identity: root.agent_identity,
+        native_properties: None,
         document_object: host.borrow().DocumentHostObjectId(),
         document_owner: host
             .borrow()

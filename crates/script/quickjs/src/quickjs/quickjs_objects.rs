@@ -114,6 +114,8 @@ impl JSObject {
     // Embedder-only: the exception-metadata sidecar holds a creation entry
     // for this object (js_host_error_creation), so free_object must drop it.
     object_flag!(has_host_creation, set_has_host_creation, 1, 1);
+    // Embedder-only native getter, exposed as a data property descriptor.
+    object_flag!(is_native_data_getter, set_is_native_data_getter, 1, 2);
 }
 #[repr(C)]
 pub(crate) struct JSMapRecord {

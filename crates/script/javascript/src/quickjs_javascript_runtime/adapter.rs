@@ -1943,6 +1943,54 @@ impl Context {
             self.accept(result)
         }
     }
+    pub fn get_inherited(&mut self, holder: &JsObject, name: &str) -> JsResult<Value> {
+        let key = PropKey::from_string(&self.intern(name));
+        let atom = self.key_atom(&key)?;
+        unsafe {
+            let ctx = self.owner.ctx;
+            let proto = JS_GetPrototype(ctx, holder.0.raw);
+            let value = if JS_IsNull(proto) != 0 {
+                JS_UNDEFINED
+            } else {
+                JS_GetPropertyInternal(ctx, proto, atom, holder.0.raw, 0)
+            };
+            JS_FreeValue(ctx, proto);
+            JS_FreeAtom(ctx, atom);
+            self.accept(value)
+        }
+    }
+    pub fn delete_own(&mut self, holder: &JsObject, key: PropKey) -> JsResult<()> {
+        let atom = self.key_atom(&key)?;
+        unsafe {
+            let ctx = self.owner.ctx;
+            let status = JS_DeleteProperty(ctx, holder.0.raw, atom, 0);
+            JS_FreeAtom(ctx, atom);
+            if status < 0 {
+                return Err(self.take_exception());
+            }
+        }
+        Ok(())
+    }
+    pub fn define_native_data_property(
+        &mut self, holder: &JsObject, key: PropKey, getter: Value, setter: Value,
+    ) -> JsResult<()> {
+        let atom = self.key_atom(&key)?;
+        unsafe {
+            let ctx = self.owner.ctx;
+            JS_SetNativeDataGetter(ctx, getter.raw());
+            // A non-configurable own member (such as location) wins.
+            let status = JS_DefinePropertyGetSet(
+                ctx, holder.0.raw, atom,
+                JS_DupValue(ctx, getter.raw()), JS_DupValue(ctx, setter.raw()),
+                JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE,
+            );
+            JS_FreeAtom(ctx, atom);
+            if status < 0 {
+                return Err(self.take_exception());
+            }
+        }
+        Ok(())
+    }
     pub fn has_property(&mut self, obj: &JsObject, key: &PropKey) -> JsResult<bool> {
         self.validate_value(&Value::Object(obj.clone()))?;
         let atom = self.key_atom(key)?;

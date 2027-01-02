@@ -54,6 +54,7 @@ mod window_post_message;
 // Window's platform objects (structured serialization).
 mod script_value_serializer;
 mod async_clipboard;
+mod document_properties;
 mod window_properties;
 use webapi_window::window_members;
 mod event_listeners;
@@ -472,6 +473,16 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
     fn DocumentHostObjectId(&self) -> Option<HostObjectId> {
         let owner = self.document.borrow();
         Some(owner.GetDocument().Node(owner.GetDocument().Root()).Id())
+    }
+    fn ObserveDocumentProperties(
+        &self,
+        id: HostObjectId,
+        observer: &Rc<dyn Fn(&str, bool)>,
+    ) -> Option<&'static str> {
+        let owner = self.document.borrow();
+        let doc = owner.GetDocument();
+        (id == doc.Node(doc.Root()).Id() && doc.ObserveNamedItems(observer))
+            .then_some(document_properties::GET_NAMED_PROPERTY)
     }
     fn BindTaskAttributionTracker(
         &mut self,

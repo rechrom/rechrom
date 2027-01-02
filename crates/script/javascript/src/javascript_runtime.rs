@@ -916,6 +916,16 @@ pub trait JavaScriptHostBindings {
     fn DocumentHostObjectId(&self) -> Option<HostObjectId> {
         None
     }
+    /// Subscribe a Document wrapper to native data property additions and
+    /// removals. Return the host getter called with the registered name.
+    /// Hosts retain only a weak observer and never enter script from it.
+    fn ObserveDocumentProperties(
+        &self,
+        _id: HostObjectId,
+        _observer: &Rc<dyn Fn(&str, bool)>,
+    ) -> Option<&'static str> {
+        None
+    }
     fn IsWindowHost(&self) -> bool {
         false
     }

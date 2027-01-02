@@ -37,6 +37,7 @@ pub(crate) unsafe fn JS_NewObjectFromShape(
         (*p).set_tmp_mark(0);
         (*p).set_is_HTMLDDA(0);
         (*p).set_has_host_creation(0);
+        (*p).set_is_native_data_getter(0);
         (*p).weakref_count = 0;
         (*p).u.opaque = ptr::null_mut();
         (*p).shape = sh;

@@ -81,6 +81,7 @@ pub use media_element_state::{
 mod canvas_element_state;
 mod canvas_subtree;
 pub use canvas_element_state::DOMCanvasDrawElementGeometry;
+mod document_name_collection;
 mod radio_button_group_scope;
 pub use radio_button_group_scope::DOMRadioGroupScope;
 mod view_transition_participation;
@@ -946,11 +947,7 @@ pub struct PersistentDocument {
     // set here; the uncommon ordered query walks only to order those matches,
     // as Blink's TreeOrderedMap does lazily.
     tree_scope_elements_by_id: TrustedIdMap<usize, HashMap<String, HashSet<usize>>>,
-    // cpp: HTMLDocument::named_item_counts_ (html_document.h; AddNamedItem /
-    // RemoveNamedItem from Element::UpdateNamedItemRegistration). The
-    // non-empty name attributes of the document tree's named-item elements
-    // (Element::GetNamedItemType() != kNone), counted per name.
-    named_item_counts: HashMap<String, usize>,
+    named_items: document_name_collection::NamedItems,
     // SlotAssignment's native named-slot membership; the same owner answers
     // AssignedSlot and drives canvas flat-tree lifecycle, not a second tree.
     slots_by_name: TrustedIdMap<usize, HashMap<SharedUTF16, HashSet<usize>>>,
@@ -1304,7 +1301,7 @@ impl PersistentDocument {
             released_layout_text: Vec::new_in(allocator.clone()),
             displaced_nodes: HashMap::with_hasher_in(Default::default(), allocator.clone()),
             tree_scope_elements_by_id: Default::default(),
-            named_item_counts: HashMap::new(),
+            named_items: Default::default(),
             slots_by_name: Default::default(),
             image_map_state: RefCell::new(Default::default()),
             element_attributes: Default::default(),
@@ -5221,15 +5218,13 @@ impl PersistentDocument {
         let is_document_scope = scope == self.root;
         let slots = self.slots_by_name.entry(scope).or_default();
         let arena = &self.arena;
-        let named_items = &mut self.named_item_counts;
+        let named_items = &mut self.named_items;
         let scopes = &mut self.tree_scope_elements_by_id;
         let ids = scopes.entry(scope).or_default();
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
             if is_document_scope {
-                if let Some(name) = Self::NamedItemName(&arena[node]) {
-                    Self::UpdateNamedItemCount(named_items, name, add);
-                }
+                named_items.register(&arena[node], add);
             }
             if is_shadow_scope && arena[node].IsHTMLElement("slot") {
                 let name = arena[node]
@@ -5253,7 +5248,7 @@ impl PersistentDocument {
                     elements.remove(&node);
                 }
             }
-            pending.extend_from_slice(&arena[node].children);
+            pending.extend(arena[node].children.iter().rev().copied());
         }
         if !add {
             slots.retain(|_, nodes| !nodes.is_empty());
@@ -5262,63 +5257,6 @@ impl PersistentDocument {
                 scopes.remove(&scope);
             }
         }
-    }
-
-    /// Element::GetNamedItemType() != NamedItemType::kNone (element.h;
-    /// overridden by HTMLEmbedElement, HTMLFormElement, HTMLIFrameElement,
-    /// HTMLImageElement and HTMLObjectElement): the element's non-empty
-    /// name attribute when it registers as a named item.
-    fn NamedItemName(node: &DOMNode) -> Option<&str> {
-        if node.node_type != DOMNodeType::kElement
-            || node.namespace != DOMNamespace::kHTML
-            || !matches!(node.Name(), "embed" | "form" | "iframe" | "img" | "object")
-        {
-            return None;
-        }
-        node.FindAttribute("name")
-            .map(|attribute| attribute.value.as_str())
-            .filter(|name| !name.is_empty())
-    }
-
-    /// HTMLDocument::AddNamedItem / RemoveNamedItem (html_document.cc).
-    fn UpdateNamedItemCount(counts: &mut HashMap<String, usize>, name: &str, add: bool) {
-        if add {
-            *counts.entry(name.to_owned()).or_default() += 1;
-        } else if let Some(count) = counts.get_mut(name) {
-            *count -= 1;
-            if *count == 0 {
-                counts.remove(name);
-            }
-        }
-    }
-
-    /// Element::UpdateName (element.cc): a named-item element in the
-    /// document tree moves its registration from `old_name` to `new_name`.
-    fn UpdateElementNamedItem(&mut self, element: usize, old_name: Option<&str>, new_name: Option<&str>) {
-        if self.RegisteredTreeScope(element) != Some(self.root) {
-            return;
-        }
-        if old_name == new_name {
-            return;
-        }
-        let node = &self.arena[element];
-        if node.node_type != DOMNodeType::kElement
-            || node.namespace != DOMNamespace::kHTML
-            || !matches!(node.Name(), "embed" | "form" | "iframe" | "img" | "object")
-        {
-            return;
-        }
-        if let Some(name) = old_name.filter(|name| !name.is_empty()) {
-            Self::UpdateNamedItemCount(&mut self.named_item_counts, name, false);
-        }
-        if let Some(name) = new_name.filter(|name| !name.is_empty()) {
-            Self::UpdateNamedItemCount(&mut self.named_item_counts, name, true);
-        }
-    }
-
-    /// HTMLDocument::HasNamedItem (html_document.h).
-    pub fn HasNamedItem(&self, name: &str) -> bool {
-        self.named_item_counts.contains_key(name)
     }
 
     /// TreeScope::HasElementWithId of the document tree (tree_scope.cc).
@@ -5374,6 +5312,9 @@ impl PersistentDocument {
         let Some(scope) = self.RegisteredTreeScope(element) else {
             return;
         };
+        if scope == self.root {
+            self.UpdateIdNamedItemRegistration(element, old_id, new_id);
+        }
         if let Some(id) = old_id {
             self.RemoveElementById(scope, id, element);
         }

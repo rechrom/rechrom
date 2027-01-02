@@ -138,6 +138,13 @@ pub unsafe fn JS_GetPropertyInternal(
 pub unsafe fn JS_GetProperty(ctx: *mut JSContext, obj: JSValueConst, prop: JSAtom) -> JSValue {
     JS_GetPropertyInternal(ctx, obj, prop, obj, 0)
 }
+/// Opt in a private embedder getter to V8 SetNativeDataProperty semantics.
+/// Only mark a fresh host function that never serves as a JS accessor.
+pub unsafe fn JS_SetNativeDataGetter(ctx: *mut JSContext, getter: JSValueConst) {
+    if JS_IsFunction(ctx, getter) != 0 {
+        (*JS_VALUE_GET_PTR(getter).cast::<JSObject>()).set_is_native_data_getter(1);
+    }
+}
 pub(crate) unsafe fn JS_GetOwnPropertyInternal(
     ctx: *mut JSContext,
     desc: *mut JSPropertyDescriptor,
@@ -156,6 +163,16 @@ pub(crate) unsafe fn JS_GetOwnPropertyInternal(
                 (*desc).value = JS_UNDEFINED;
                 match typ {
                     JS_PROP_GETSET => {
+                        let getter = (*pr).u.getset.getter;
+                        if !getter.is_null() && (*getter).is_native_data_getter() != 0 {
+                            // Like an ordinary read, hold the function across
+                            // reentry and never touch pr or prs afterwards.
+                            let func = JS_DupValue(ctx, JS_MKPTR(JS_TAG_OBJECT, getter.cast()));
+                            let holder = JS_MKPTR(JS_TAG_OBJECT, p.cast());
+                            (*desc).flags |= JS_PROP_WRITABLE;
+                            (*desc).value = JS_CallFree(ctx, func, holder, 0, ptr::null_mut());
+                            return if JS_IsException((*desc).value) != 0 { -1 } else { 1 };
+                        }
                         (*desc).flags |= JS_PROP_GETSET;
                         if !(*pr).u.getset.getter.is_null() {
                             (*desc).getter = JS_DupValue(
