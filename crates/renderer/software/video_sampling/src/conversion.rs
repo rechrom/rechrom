@@ -7,6 +7,9 @@ use gfx::{
 use raster::Nv12ReadView;
 use std::io;
 
+#[cfg(target_arch = "wasm32")]
+mod wasm;
+
 #[derive(Clone, Copy)]
 struct BilinearAxis {
     lower: usize,
@@ -190,13 +193,49 @@ pub(crate) fn sample(video: Nv12ReadView<'_>, output: Size) -> io::Result<Vec<u8
         .iter()
         .map(|x| bilinear_axis(*x * 0.5 - 0.25, chroma_width))
         .collect();
+    // Only vectorize exact 1:1 texel centers with the sRGB transfer.
+    // Use the computed taps to check that no rounding shifted the centers.
+    #[cfg(target_arch = "wasm32")]
+    let interior = if (width, height) == (output_width, output_height)
+        && video.color_space.transfer == ColorTransferId::Bt709
+    {
+        wasm::interior(&luma_x, &chroma_x)
+    } else {
+        0
+    };
     let fill_rows = |start_y: usize, rows: &mut [u8]| {
         for (local_y, row) in rows.chunks_exact_mut(output_width * 4).enumerate() {
             let y = start_y + local_y;
             let source_y = (y as f32 + 0.5) * height as f32 / output_height as f32 - 0.5;
             let luma_y = bilinear_axis(source_y, height);
             let chroma_y = bilinear_axis(source_y * 0.5 - 0.25, chroma_height);
-            for x in 0..output_width {
+            #[cfg(target_arch = "wasm32")]
+            let remaining = if interior > 0 && luma_y.fraction == 0.0 {
+                let y_start = luma_y.lower * video.y_stride + 2;
+                let uv_row = |index: usize| {
+                    let start = index * video.uv_stride;
+                    &video.uv_plane[start..start + interior + 4]
+                };
+                // SAFETY: Rechrom Web requires SIMD128. The original
+                // sampler handles clamped edges and the partial block.
+                unsafe {
+                    wasm::convert(
+                        &mut row[8..(2 + interior) * 4],
+                        &video.y_plane[y_start..y_start + interior],
+                        uv_row(chroma_y.lower),
+                        uv_row(chroma_y.upper),
+                        chroma_y.fraction,
+                        matrix,
+                        translate,
+                    );
+                }
+                (0..2).chain(2 + interior..output_width)
+            } else {
+                (0..0).chain(0..output_width)
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            let remaining = 0..output_width;
+            for x in remaining {
                 let yuv = [
                     bilinear_plane_sample_precomputed(
                         video.y_plane,
