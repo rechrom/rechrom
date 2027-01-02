@@ -21,8 +21,8 @@
 
 // Rechrom: copied from Chromium third_party/blink/renderer/
 // core/html/forms/html_options_collection.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
-// length (with its setter), add and remove are bound as host members
-// (webapi_html build.rs); selectedIndex is not exposed yet.
+// length, add, remove and selectedIndex are bound as host members
+// (webapi_html build.rs) over the collection's owner select.
 // webidl_codegen adaptation: the unnamed indexed setter and the unnamed
 // getters (the inherited item / namedItem) are not copied (the generator has
 // no unnamed special operations).

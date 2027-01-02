@@ -110,6 +110,15 @@ impl DOMJavaScriptBindings {
             _ if *lenient => return HostResult::default(),
             _ => return Self::type_error("Illegal invocation"),
         };
+        // HTMLOptionsCollection::selectedIndex (html_options_collection.cc:83-85).
+        // Brand check the collection first, then ask the owner select. The
+        // generated getter plan resolves the declaring interface on that node.
+        if interface == "HTMLOptionsCollection" && member == "selectedIndex" {
+            let Some(select) = self.OptionsCollectionOwner(receiver) else {
+                return Self::type_error("Illegal invocation");
+            };
+            return self.GeneratedAttributeGetter(select, member, &plan);
+        }
         if interface == "RadioNodeList" && member == "value" {
             return self.RadioListValue(receiver, None);
         }
@@ -767,6 +776,14 @@ impl DOMJavaScriptBindings {
             self.ElementScrollAttribute(receiver, interface, member, Some(rest))
         {
             return result;
+        }
+        // HTMLOptionsCollection::setSelectedIndex (html_options_collection.cc:87-89).
+        // The generated setter already converted its argument to a WebIDL long.
+        if interface == "HTMLOptionsCollection" && member == "selectedIndex" {
+            let Some(select) = self.OptionsCollectionOwner(receiver) else {
+                return Self::type_error("Illegal invocation");
+            };
+            return self.set(select, member, rest);
         }
         if interface == "RadioNodeList" && member == "value" {
             return self.RadioListValue(receiver, Some(rest));

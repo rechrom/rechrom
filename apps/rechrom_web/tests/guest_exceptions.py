@@ -1,4 +1,4 @@
-"""Check document.all, cross-realm History and Window calls and catchable recursion in the WASM guest."""
+"""Check live collections, cross-realm calls and catchable recursion in the WASM guest."""
 
 import argparse
 import os
@@ -32,6 +32,20 @@ function test() {
       all === document.all, all !== frame.contentDocument.all, entry.hidden,
       all[0] === document.documentElement, all(0) === all.item('0'),
       single, count, both.length, all.length - before, all instanceof HTMLAllCollection];
+  });
+  // Video caption controls read the selected option through the collection.
+  observe('selection', () => {
+    const select = document.createElement('select');
+    select.innerHTML = '<option>A</option><optgroup label="g"><option selected>B</option></optgroup>';
+    const options = select.options;
+    const value = options[options.selectedIndex].value;
+    options.selectedIndex = '0.9';
+    const selected = select.value;
+    select.selectedIndex = 1;
+    select.remove(0);
+    const moved = options.selectedIndex;
+    options.selectedIndex = -1;
+    return [value, selected, moved, select.selectedIndex, Object.hasOwn(options, 'selectedIndex')];
   });
   const child = frame.contentWindow.history;
   const replace = child.replaceState.bind(history);
@@ -109,6 +123,7 @@ def check(browser, url):
         assert result == {
             "all": ["undefined", False, True, False, True, True, False,
                     True, True, True, 2, 1, 1, True],
+            "selection": ["B", "A", 0, -1, False],
             "replace": ["/one", 1], "push": ["/two", 2, None],
             "invalid": "TypeError", "crossOrigin": "SecurityError",
             "invalidWindow": "TypeError", "cancelled": True, "timer": 42, "raf": True,

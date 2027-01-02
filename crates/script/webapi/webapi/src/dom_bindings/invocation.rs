@@ -1315,21 +1315,24 @@ impl DOMJavaScriptBindings {
         Rc::ptr_eq(&self.native_store, &self.window_store)
     }
 
+    /// HTMLOptionsCollection::ownerNode() is the select that created
+    /// this live collection. Release the table borrow before dispatch.
+    pub(super) fn OptionsCollectionOwner(&self, id: HostObjectId) -> Option<HostObjectId> {
+        self.collections
+            .borrow()
+            .get(&id)
+            .filter(|collection| collection.kind == "options")
+            .map(|collection| collection.root)
+    }
+
     /// HTMLElement.innerText's setter and HTMLOptionsCollection's mutators
     /// (`webapi_html::html_element_text`, `options_collection`): several
     /// DOM mutations, each applied before the next is computed.
     fn PrepareTextAndOptions(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
-        let options_root = |id: HostObjectId| {
-            self.collections
-                .borrow()
-                .get(&id)
-                .filter(|collection| collection.kind == "options")
-                .map(|collection| collection.root)
-        };
         let realm = webapi_html::text_and_options_members::TextAndOptionsRealm {
             document: &self.document,
             emit: &self.emit_mutation,
-            options_root: &options_root,
+            options_root: &|id| self.OptionsCollectionOwner(id),
             local: &|value| self.LocalHostObject(value),
             is_html_element: &|id| self.ImplementsDOMInterface(id, "HTMLElement"),
             dom_exception: &|name, message| {

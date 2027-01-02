@@ -165,7 +165,9 @@ fn main() {
         Binding {
             interface: "HTMLOptionsCollection",
             native: &[],
-            host: &["length", "add", "remove"],
+            // html_options_collection.cc:83-89. Both accessors call the
+            // owner select's generated selectedIndex implementation.
+            host: &["length", "add", "remove", "selectedIndex"],
         },
         Binding {
             interface: "HTMLTextAreaElement",
