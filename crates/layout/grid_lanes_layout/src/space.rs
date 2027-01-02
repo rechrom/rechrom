@@ -12,10 +12,21 @@ use layout_base::internal::{
     constraint_space::{ConstraintSpace, LayoutResultCacheSlot},
     constraint_space_builder::ConstraintSpaceBuilder,
     fragmentation_utils::SetupSpaceBuilderForFragmentationFromBuilder,
+    layout_object_factory_set::{GridSubgridLayoutRequest, IGridLayoutEngine},
+    layout_pass_scope::LayoutPassScope,
     length_utils::ComputeMinAndMaxContentContributionForSelf,
 };
 use layout_geometry::geometry::logical_size::LogicalSize;
 use layout_style::style::grid_enums::GridTrackSizingDirection::{kForColumns, kForRows};
+
+pub(super) fn WithGrid<R>(call: impl FnOnce(&dyn IGridLayoutEngine) -> R) -> R {
+    LayoutPassScope::WithAlgorithms(|installed| {
+        let Some(grid) = installed.grid.as_deref() else {
+            crate::Unsupported("Grid Lanes subgrid requires the Grid package");
+        };
+        call(grid)
+    })
+}
 
 // The stacking axis keeps its original percentage basis.
 fn GridArea(
@@ -136,6 +147,15 @@ impl ChildSpace<'_> {
             Self::Tracks(tracks) if item.IsSubgrid() => {
                 let data = MakeGarbageCollected(GridLanesSubgrid::new(tracks, item, base.Style()));
                 unsafe { builder.SetAlgorithmConstraint(data) };
+                // The sizing visitor needs the parent axis. The layout
+                // cache compares the child's finalized tracks on both axes.
+                if slot == LayoutResultCacheSlot::kLayout {
+                    let mut space = builder.ToConstraintSpace();
+                    WithGrid(|grid| {
+                        grid.FinalizeSubgridConstraints(GridSubgridLayoutRequest::new(&mut space));
+                    });
+                    return space;
+                }
             }
             Self::Fragment(offset) if base.GetConstraintSpace().HasBlockFragmentation() => {
                 SetupSpaceBuilderForFragmentationFromBuilder(

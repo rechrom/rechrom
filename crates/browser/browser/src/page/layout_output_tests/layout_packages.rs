@@ -27,7 +27,8 @@ use layout::object::LayoutReplaced;
 use layout::registry::{
     ComputedStyle, FlexLayoutEngine, GridLayoutEngine, GridTrackMetrics, GridTrackSizingDirection,
     IAnonymousLayoutBlockFactory,
-    IFlexLayoutEngine, IGridLayoutEngine, GridSubgridItemsRequest, ILayoutAlgorithmEngine, ILayoutObjectFactory,
+    GridSubgridItemsRequest, GridSubgridLayoutRequest, IFlexLayoutEngine, IGridLayoutEngine,
+    ILayoutAlgorithmEngine, ILayoutObjectFactory,
     IReplacedLayoutEngine, IReplacedLayoutObjectFactory, LayoutInputNode, PhysicalNaturalSizingInfo,
     ReplacedImageResourceFacts, ReplacedLayoutEngine,
     LayoutAlgorithmData, LayoutBox, LayoutObject, LayoutObjectCreation, LayoutResult, LayoutUnit,
@@ -212,6 +213,10 @@ impl IGridLayoutEngine for PackageProbe<GridLayoutEngine, GridLayoutEngine> {
     fn VisitSubgridItems(&self, request: GridSubgridItemsRequest<'_>) {
         self.reads.fetch_add(1, Ordering::Relaxed);
         self.factory.VisitSubgridItems(request);
+    }
+    fn FinalizeSubgridConstraints(&self, request: GridSubgridLayoutRequest<'_>) {
+        self.updates.fetch_add(1, Ordering::Relaxed);
+        self.algorithm.FinalizeSubgridConstraints(request);
     }
     fn TrackMetricsForComputedStyle(
         &self,

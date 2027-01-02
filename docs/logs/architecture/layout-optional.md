@@ -65,6 +65,10 @@ Grid owns recursive placement and sizing in `grid_layout/src/builder.rs`.
 For a child inheriting a Grid Lanes axis, the selected Grid engine visits
 descendants through `IGridLayoutEngine::VisitSubgridItems`. The visitor
 receives the node, parent style, projected span and edge adjustments.
+After placement resolves the span, the same instance receives
+`grid.FinalizeSubgridConstraints(request)`. The Grid implementation can
+supply its private layout subtree for the upcoming cache comparison.
+The caller then uses the usual block layout entry.
 
 ## MathML algorithms
 
@@ -622,6 +626,44 @@ and explicit tracks on both axes, and verify that the child follows
 the parent area. The column case also checks clean reuse, layout heap
 collection and release of both injected engines.
 
+#### Finalizing a subgrid before looking up a layout result
+
+At the pin, `grid_lanes_layout_algorithm.cc:1318-1378` finalizes a
+subtree after resolving the child's span. `grid_layout_algorithm.cc:386-414`
+uses that subtree for placement. Grid Lanes and ordinary Grid remain
+independently selectable. A document that uses Grid children installs
+both. The host registers the Grid instance once, and
+`grid_lanes_layout/src/space.rs` borrows it for both descendant queries
+and whole-child layout inputs.
+
+| Caller | Data passed to the selected Grid | Result |
+|---|---|---|
+| Track contribution or baseline collection | Inherited axis, initial span and visitor | Leaf spans and edge adjustments |
+| Whole-child layout, including stretch and initial placement before fragmentation | Resolved span, inherited tracks and group baselines | A constraint holding the finalized Grid subtree |
+| Fragment placement or continuation | Resolved area and the child offset in this fragment | A layout result from the ordinary child layout entry |
+
+`GridSubgridLayoutRequest` exposes the sizing input for one call. Consuming
+the request publishes one traced subtree. The base copies the shared
+rare data before replacing the constraint so earlier measurements keep
+their original inputs. An embedding whose Grid consumes the single axis
+directly can keep it. A decorator around the built-in Grid should forward
+the request together with `VisitSubgridItems`.
+
+`grid_layout/src/algorithm.rs` sizes both axes with `SizeGridTracks`.
+The builder borrows the initial fragment geometry throughout this call.
+A cache lookup compares all resolved track and baseline data in the
+subtree. On a miss Grid collects the children, including out-of-flow
+descendants, using the line resolver selected during sizing. The
+fragment pass still omits the child subtree as in Chromium 156
+(`grid_lanes_layout_algorithm.cc:951-954`).
+
+The Page test `subgrid_reuses_equal_track_geometry_after_a_lane_line_rename`
+swaps line names on two rows while both track collections and the shared
+baselines stay equal. Chromium reuses the first placement at 14px. A
+subsequent edit to the first child uses the updated resolver and places
+it at 55px. The test installs the experimental display during style
+resolution so the same layout objects participate in all three updates.
+
 #### Projecting descendant spans into the parent grid
 
 At the pin, `grid/grid_item.cc:189-265` separates inheritance from
@@ -718,11 +760,12 @@ the alignment edge (`grid_layout_utils.cc:144-181`).
 
 The finalized track collection and baseline table travel together in
 the whole-container constraint space. Grid borrows this single axis
-directly. An ordinary Grid parent supplies both axes through its sizing
-tree. Both paths map the inherited table to the child's span, accounting
-for direction, gutters and outer edges (`grid_layout_utils.cc:1077-1140`). A
-change in a peer's baseline invalidates the child's cached constraint
-even if the track offsets and sizes stay the same.
+during sizing. An ordinary Grid parent supplies both axes through its
+sizing tree. Both paths map the inherited table to the child's span,
+accounting for direction, gutters and outer edges
+(`grid_layout_utils.cc:1077-1140`). A change in a peer's baseline
+invalidates the child's cached constraint even if track offsets and
+sizes stay the same.
 
 For an auto-placed child, `grid_lanes_node.cc:283-309` starts baseline
 collection at the beginning of the explicit grid. When placement moves

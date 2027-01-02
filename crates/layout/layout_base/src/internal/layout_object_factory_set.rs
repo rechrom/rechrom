@@ -331,6 +331,26 @@ pub struct GridSubgridItemsRequest<'a> {
     pub visit: &'a mut dyn FnMut(&BlockNode, &ComputedStyle, GridSpan, GridSubgridItemMargins),
 }
 
+/// Grid Lanes lends the resolved parent axis for one child. Grid may
+/// publish its finalized subtree once, preserving the other constraints.
+pub struct GridSubgridLayoutRequest<'a> {
+    space: &'a mut ConstraintSpace,
+}
+
+impl<'a> GridSubgridLayoutRequest<'a> {
+    pub fn new(space: &'a mut ConstraintSpace) -> Self {
+        Self { space }
+    }
+
+    pub fn Space(&self) -> &ConstraintSpace {
+        self.space
+    }
+
+    pub fn SetSubtree<T: super::constraint_space::ILayoutConstraintData>(self, subtree: T) {
+        self.space.SetResolvedAlgorithmConstraint(subtree);
+    }
+}
+
 /// Used values for one axis. The selected engine supplies sizes in layout
 /// units and the placement facts needed to index the style's line names.
 #[derive(Default)]
@@ -377,6 +397,10 @@ pub trait IGridLayoutEngine:
     fn VisitSubgridItems(&self, _request: GridSubgridItemsRequest<'_>) {
         std::panic::panic_any(foundation::UnsupportedLayout::new("Grid subgrid item placement"))
     }
+    /// Resolve a whole Grid Lanes child before the block layout cache lookup.
+    /// A Grid implementation that consumes the inherited axis directly can
+    /// keep the original constraint. The result belongs to the same document.
+    fn FinalizeSubgridConstraints(&self, _request: GridSubgridLayoutRequest<'_>) {}
     fn TrackMetricsForComputedStyle(
         &self,
         result: &crate::layout_result::LayoutResult,

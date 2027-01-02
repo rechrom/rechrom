@@ -987,6 +987,16 @@ mod layout_algo_fragmentation_constraint_space_fragmentation;
 mod layout_algo_inline_constraint_space_block_in_inline;
 
 impl ConstraintSpace {
+    /// Publish resolved algorithm data without changing any space already
+    /// used to measure the child. Cloned spaces can share their rare data.
+    pub(super) fn SetResolvedAlgorithmConstraint<T: ILayoutConstraintData>(&mut self, data: T) {
+        let mut rare = unsafe { self.rare_data_.Get().as_ref() }
+            .cloned()
+            .unwrap_or_default();
+        rare.SetAlgorithmConstraint(foundation::MakeGarbageCollected(data));
+        self.rare_data_ = Member::from_ptr(foundation::MakeGarbageCollected(rare));
+    }
+
     pub fn AlgorithmConstraint<T: ILayoutConstraintData>(&self) -> *const T {
         let Some(rare) = (unsafe { self.rare_data_.Get().as_ref() }) else {
             return std::ptr::null();

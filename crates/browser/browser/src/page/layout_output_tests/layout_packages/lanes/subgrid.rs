@@ -27,7 +27,7 @@ fn subgrid_page(
     page
 }
 
-fn restyle(page: &mut Page, name: &str, style: &str) {
+fn set_style(page: &mut Page, name: &str, style: &str) {
     page.ApplyDOMMutation(DOMMutation {
         mutation_type: DOMMutationType::kSetAttribute,
         target_node_id: id(&page.state, name),
@@ -36,6 +36,10 @@ fn restyle(page: &mut Page, name: &str, style: &str) {
         ..Default::default()
     })
     .unwrap();
+}
+
+fn restyle(page: &mut Page, name: &str, style: &str) {
+    set_style(page, name, style);
     enable_grid_lanes(page, |_| {});
     page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
 }
@@ -564,5 +568,90 @@ fn nested_subgrid_keeps_its_standalone_size_across_column_resizes() {
         // A content change invalidates the standalone size.
         restyle(&mut page, "first", "grid-column:1;height:23px");
         assert_eq!(rect(&page, "next")[1], 33.);
+    });
+}
+
+// Keep the experimental display throughout style resolution. Overriding
+// display after an update can reattach the grid and discard its cache.
+#[derive(Default)]
+struct LanesStyle(crate::StyleAdjusterEngine);
+
+impl crate::IStyleAdjusterEngine for LanesStyle {
+    fn AdjustComputedStyle(
+        &self,
+        context: &mut crate::StyleAdjustmentContext<'_>,
+    ) -> Result<(), &'static str> {
+        if let Some(element) = context.GetElement() {
+            let node = context.document.Node(element.Index(context.document).unwrap());
+            if node.FindAttribute("id").is_some_and(|id| id.value == "lanes") {
+                context.builder.SetDisplay(style_values::EDisplay::kGridLanes);
+            }
+        }
+        self.0.AdjustComputedStyle(context)
+    }
+
+    fn RunUncacheableStyleAdjustment(
+        &self,
+        context: &mut crate::UncacheableStyleContext<'_>,
+    ) -> Result<(), &'static str> {
+        self.0.RunUncacheableStyleAdjustment(context)
+    }
+
+    fn DidDetach(&self, document: dom::Node) {
+        self.0.DidDetach(document);
+    }
+}
+
+#[test]
+fn subgrid_reuses_equal_track_geometry_after_a_lane_line_rename() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let grid = PackageProbe::observe(GridLayoutEngine);
+        let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+            grid: Some(grid.clone()),
+            grid_lanes: Some(Arc::new(GridLanesLayoutEngine)),
+            ..Default::default()
+        });
+        let mut rendering = navigation_engines();
+        let components = crate::StyleComponents {
+            resolver: std::rc::Rc::new(crate::StyleResolverEngine::new(
+                Box::new(crate::StyleCascadeEngine::default()),
+                Box::new(LanesStyle::default()),
+            )),
+            ..Default::default()
+        };
+        let styles = crate::style_instances(&rendering.initial.document.borrow(), components);
+        rendering.initial.SetTestStyle(styles);
+        rendering.initial.SetTestLayout(crate::layout_instances(registry, Default::default()));
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}
+            #lanes{width:180px;gap:4px;grid-template-rows:[red] 31px [blue] 47px;align-items:baseline}
+            </style><div id="lanes">
+            <div style="display:grid;grid-template-rows:subgrid;grid-row:1/3;align-items:baseline">
+              <div id="a" style="grid-row:red;width:11px;height:17px"></div>
+              <div id="b" style="grid-row:blue;width:15px;height:29px"></div>
+            </div>
+            <div style="grid-row:1;width:13px;height:31px"></div>
+            <div style="grid-row:2;width:15px;height:38px"></div></div>"#,
+        )
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let calls = grid.updates.load(Ordering::Relaxed);
+        assert!(calls > 0);
+        assert_eq!(rect(&page, "a")[1], 14.);
+        set_style(
+            &mut page,
+            "lanes",
+            "grid-template-rows:[blue] 31px [red] 47px;align-items:baseline",
+        );
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert!(grid.updates.load(Ordering::Relaxed) > calls);
+        assert_eq!(rect(&page, "a")[1], 14.);
+        // Reuse leaves the new line resolver available to a dirty child.
+        set_style(&mut page, "a", "grid-row:red;width:11px;height:18px");
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(rect(&page, "a")[1], 55.);
+        assert_eq!(rect(&page, "b")[1], 2.);
     });
 }

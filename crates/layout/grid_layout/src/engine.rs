@@ -6,7 +6,8 @@ use layout_base::{
         algorithm_entry::{MeasureAlgorithm, RunAlgorithm},
         layout_algorithm_set::{BlockLayoutParams, BlockMeasureParams, ILayoutAlgorithmEngine},
         layout_object_factory_set::{
-            GridSubgridItemsRequest, GridTrackMetrics, IAnonymousLayoutBlockFactory,
+            GridSubgridItemsRequest, GridSubgridLayoutRequest, GridTrackMetrics,
+            IAnonymousLayoutBlockFactory,
             IGridLayoutEngine, ILayoutObjectFactory,
         },
         min_max_sizes::MinMaxSizesResult,
@@ -106,6 +107,9 @@ impl IGridLayoutEngine for GridLayoutEngine {
     }
     fn VisitSubgridItems(&self, request: GridSubgridItemsRequest<'_>) {
         crate::lanes::VisitSubgridItems(request);
+    }
+    fn FinalizeSubgridConstraints(&self, request: GridSubgridLayoutRequest<'_>) {
+        crate::lanes::FinalizeSubgridConstraints(request);
     }
     fn TrackMetricsForComputedStyle(
         &self,

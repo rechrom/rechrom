@@ -299,12 +299,12 @@ impl GridLayoutAlgorithm {
         debug_assert!(items.is_null());
         debug_assert_ne!(self.grid_available_size_.inline_size, kIndefiniteSize);
         let node = self.Node().clone();
-        let space = self.GetConstraintSpace() as *const ConstraintSpace;
-        let bsp = *self.BorderScrollbarPadding();
-        let layout_subtree = unsafe { &*space }.AlgorithmConstraint::<GridLayoutSubtree>();
+        let layout_subtree = self.GetConstraintSpace().AlgorithmConstraint::<GridLayoutSubtree>();
         if !layout_subtree.is_null() {
             let data = unsafe { &*(*layout_subtree).LayoutData() };
-            if !node.ChildLayoutBlockedByDisplayLock() {
+            if node.ChildLayoutBlockedByDisplayLock() {
+                *items = MakeGarbageCollected(GridItems::default());
+            } else {
                 let mut invalidate = false;
                 *items = node.ConstructGridItems(
                     node.CachedLineResolver(),
@@ -326,6 +326,20 @@ impl GridLayoutAlgorithm {
             *intrinsic = self.CalculateIntrinsicBlockSize(unsafe { &**items }, data);
             return layout_subtree;
         }
+        let (tree, block_size) = self.SizeGridTracks(Some(oof));
+        *items = tree.GetGridItems(0);
+        *intrinsic = block_size;
+        MakeGarbageCollected(GridLayoutSubtree::new(tree.FinalizeTree(), 0))
+    }
+
+    // Grid and its Grid Lanes parent both finalize the two axes through
+    // this pass. Only the eventual layout needs out-of-flow descendants.
+    pub(super) fn SizeGridTracks(
+        &mut self,
+        oof: Option<&mut HeapVector<Member<LayoutBox>>>,
+    ) -> (GridSizingTree, LayoutUnit) {
+        let node = self.Node().clone();
+        let bsp = *self.BorderScrollbarPadding();
         let resolver = {
             let _trace = browser_tracing::span("layout", "grid_layout.BuildLineResolver");
             self.RootLineResolver()
@@ -335,7 +349,7 @@ impl GridLayoutAlgorithm {
             if node.ChildLayoutBlockedByDisplayLock() {
                 BuildGridSizingTreeIgnoringChildren(self, &resolver)
             } else {
-                BuildGridSizingTree(self, &resolver, Some(oof))
+                BuildGridSizingTree(self, &resolver, oof)
             }
         };
         {
@@ -362,7 +376,7 @@ impl GridLayoutAlgorithm {
             );
         }
         let data = tree.LayoutData(0);
-        *intrinsic =
+        let intrinsic =
             self.CalculateIntrinsicBlockSize(unsafe { &*tree.GetGridItems(0) }, unsafe { &*data });
         let style = self.Style();
         let automatic_min = !style.AspectRatio().IsAuto()
@@ -372,10 +386,10 @@ impl GridLayoutAlgorithm {
             && (self.grid_available_size_.block_size == kIndefiniteSize || automatic_min)
         {
             let size = ComputeBlockSizeForFragment(
-                unsafe { &*space },
+                self.GetConstraintSpace(),
                 &node,
                 self.BorderPadding(),
-                *intrinsic,
+                intrinsic,
                 self.container_builder_.InlineSize(),
                 kIndefiniteSize,
             );
@@ -387,7 +401,7 @@ impl GridLayoutAlgorithm {
             let tracks = unsafe { &mut *(*data).SizingCollection(kForRows) };
             additional |= NeedsAdditionalLayoutPass(
                 self.Style(),
-                unsafe { &*space },
+                self.GetConstraintSpace(),
                 &node,
                 self.BorderPadding(),
                 tracks,
@@ -439,8 +453,7 @@ impl GridLayoutAlgorithm {
         if tree.HasBaselines() || self.HasParentBaselines() {
             self.CompleteFinalBaselineAlignment(&mut tree);
         }
-        *items = tree.GetGridItems(0);
-        MakeGarbageCollected(GridLayoutSubtree::new(tree.FinalizeTree(), 0))
+        (tree, intrinsic)
     }
     // cpp: layoutng_grid/grid_layout_algorithm.cc:369-388
     fn CalculateIntrinsicBlockSize(&self, items: &GridItems, data: &GridLayoutData) -> LayoutUnit {

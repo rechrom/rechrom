@@ -5,8 +5,7 @@
 use crate::{
     algorithm::Base,
     contributions::{Contributions, Measurement},
-    space::ChildSpace,
-    Unsupported,
+    space::{ChildSpace, WithGrid},
 };
 use foundation::{kIndefiniteSize, HashInts, LayoutUnit};
 use grid_tracks::{
@@ -277,7 +276,7 @@ impl<'a> Groups<'a> {
     ) {
         use layout_base::internal::{
             constraint_space::LayoutResultCacheSlot,
-            layout_object_factory_set::GridSubgridItemsRequest, layout_pass_scope::LayoutPassScope,
+            layout_object_factory_set::GridSubgridItemsRequest,
         };
         if self.subgrids.is_empty() {
             return;
@@ -304,10 +303,7 @@ impl<'a> Groups<'a> {
                 LayoutResultCacheSlot::kMeasure,
                 LogicalSize::new(kIndefiniteSize, kIndefiniteSize),
             );
-            LayoutPassScope::WithAlgorithms(|installed| {
-                let Some(grid) = installed.grid.as_deref() else {
-                    Unsupported("Grid Lanes subgrid requires the Grid package");
-                };
+            WithGrid(|grid| {
                 grid.VisitSubgridItems(GridSubgridItemsRequest {
                     space: &space,
                     visit: &mut |node, parent, span, extra| {
