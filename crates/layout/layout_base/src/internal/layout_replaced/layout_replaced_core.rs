@@ -611,6 +611,13 @@ pub fn DispatchLayoutReplacedGetNaturalDimensions(
             &*(this as *const LayoutReplaced).cast::<LayoutVideo>()
         });
     }
+    // core/layout/layout_iframe.cc:71-111, layout_embedded_content.cc:107-110.
+    // Without natural dimensions from a responsive child, LayoutIFrame
+    // inherits LayoutEmbeddedContent's absent size. The image cache's 0x0
+    // would count as two definite dimensions in ComputeNormalizedNaturalSize.
+    if this.IsLayoutIFrame() {
+        return PhysicalNaturalSizingInfo::None();
+    }
     LayoutInputReplacedGetNaturalDimensions(unsafe {
         &*(this as *const LayoutReplaced as *const LayoutInputReplaced)
     })
