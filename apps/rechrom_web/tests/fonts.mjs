@@ -133,10 +133,17 @@ test('a family lookup does not require an emoji face to cover Latin text', t => 
   assert.equal(api.matches(7, 7, 0), false);
 });
 
+// The provider lends packed OpenType SequentialMapGroups for one import.
+function cmapGroups(memory, ptr, ...words) {
+  const view = new DataView(memory.buffer, ptr);
+  words.forEach((word, i) => view.setUint32(i * 4, word));
+  return [ptr, words.length / 3];
+}
+
 test('downloaded strikes require a fractional control to infer pixel snapping', async t => {
   const { readFile } = await import('node:fs/promises');
   const font = await readFile(new URL('../../../assets/fonts/Roboto-Regular.ttf', import.meta.url));
-  const memory = new WebAssembly.Memory({ initial: Math.ceil(font.length / 65536) });
+  const memory = new WebAssembly.Memory({ initial: Math.ceil((font.length + 12) / 65536) });
   new Uint8Array(memory.buffer).set(font);
   let normal = 1, precise = 0.5;
   const context = {
@@ -164,7 +171,8 @@ test('downloaded strikes require a fractional control to infer pixel snapping', 
     });
   }
   const api = fontImports(memory, true);
-  assert.equal(api.register(1, 0, font.length), 1);
+  const groups = cmapGroups(memory, font.length, 0xf0000, 0xf0002, 1);
+  assert.equal(api.register(1, 0, font.length, 0, 0, ...groups), 1);
   assert.equal(api.snaps_advances(1, 3, 0.25), false);
   context.textRendering = 'optimizeSpeed';
   assert.equal(api.snaps_advances(1, 3, 0.25), true);
@@ -197,11 +205,16 @@ test('variable typefaces register the selected axes in each worker', t => {
   view.setUint32(200, 0x736c6e74, true); // slnt
   view.setFloat32(204, -11, true);
   const loaded = [];
+  const maps = [];
   class MockFace {
     constructor(name, data, descriptors) {
       this.status = 'loaded';
       this.settings = descriptors?.variationSettings;
       loaded.push([name, this.settings]);
+      const sfnt = new DataView(data.buffer, data.byteOffset, data.byteLength);
+      const offset = sfnt.getUint32(12 + 2 * 16 + 8);
+      const count = sfnt.getUint32(offset + 24);
+      maps.push(Array.from({ length: count * 3 }, (_, i) => sfnt.getUint32(offset + 28 + i * 4)));
     }
     get variationSettings() { return this.settings ?? 'normal'; }
   }
@@ -223,8 +236,10 @@ test('variable typefaces register the selected axes in each worker', t => {
   }
   const layout = fontImports(memory, true);
   const raster = fontImports(memory, true);
-  const args = [2, 0, 144, 192, 2];
-  assert.equal(layout.register(1, 0, 144), 5);
+  const mappings = [65, 90, 5, 0xf0000, 0xf007e, 1, 0x100000, 0x100000, 3];
+  const groups = cmapGroups(memory, 224, ...mappings);
+  const args = [2, 0, 144, 192, 2, ...groups];
+  assert.equal(layout.register(1, 0, 144, 0, 0, ...groups), 5);
   assert.equal(layout.register(...args), 5);
   assert.equal(layout.register(...args), 5);
   assert.equal(raster.register(...args), 5);
@@ -234,9 +249,10 @@ test('variable typefaces register the selected axes in each worker', t => {
     ['RechromData2', '"wght" 625.5, "slnt" -11'],
   ]);
   // The same immutable request can recreate a worker-local face after eviction.
-  for (let id = 3; id <= 34; id++) layout.register(id, 0, 144);
+  for (let id = 3; id <= 34; id++) layout.register(id, 0, 144, 0, 0, ...groups);
   assert.equal(layout.register(...args), 5);
   assert.deepEqual(loaded.at(-1), loaded[1]);
+  for (const map of maps) assert.deepEqual(map, mappings);
   delete MockFace.prototype.variationSettings;
   assert.equal(fontImports(memory, true).register(...args), false);
 });

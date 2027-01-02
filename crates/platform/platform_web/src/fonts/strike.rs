@@ -118,7 +118,11 @@ impl SkTypefaceVirtuals for Typeface {
         // FontCustomPlatformData::GetFontPlatformData
         // (font_custom_platform_data.cc:231-236). The selected typeface
         // owns its coordinates across worker registration and eviction.
-        let selected = DataFace::new(data.font.WithSizeAndVariations(1., &variations), axes);
+        let selected = DataFace::new(
+            data.font.WithSizeAndVariations(1., &variations),
+            axes,
+            data.cmap.clone(),
+        );
         let mut selection = self.0.selection.clone();
         selection.family = selected.family();
         Some(typeface(Arc::new(Face {

@@ -1,8 +1,8 @@
-// Canvas accepts text, not glyph IDs. Give its private SFNT copy a format 12
-// cmap with one sequential group: U+F0000..U+FFFFD -> glyphs 1..65534.
+// The private SFNT copy retains ordinary Unicode mappings for host hinting.
+// A format 12 group also maps U+F0000..U+FFFFD directly to glyphs 1..65534.
 // HarfRust reads the unmodified face. Omit layout tables here so the host
 // cannot substitute or reposition a glyph that has already been shaped.
-function canvasFont(bytes) {
+function canvasFont(bytes, groups) {
   const src = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
   if (![0x00010000, 0x4f54544f].includes(src.getUint32(0))) return null;
   const tables = new Map();
@@ -19,19 +19,17 @@ function canvasFont(bytes) {
   }
   if (!tables.has('cmap') || !tables.has('maxp') || !tables.has('head')) return null;
   const count = src.getUint16(tables.get('maxp').offset + 4);
-  if (count < 2) return null;
-  const cmap = new Uint8Array(40);
+  if (count < 2 || !groups.length) return null;
+  const cmap = new Uint8Array(28 + groups.length);
   const map = new DataView(cmap.buffer);
   map.setUint16(2, 1); // one Windows Unicode full repertoire encoding record
   map.setUint16(4, 3);
   map.setUint16(6, 10);
   map.setUint32(8, 12);
   map.setUint16(12, 12);
-  map.setUint32(16, 28);
-  map.setUint32(24, 1);
-  map.setUint32(28, 0xf0000);
-  map.setUint32(32, 0xeffff + count - 1);
-  map.setUint32(36, 1);
+  map.setUint32(16, cmap.length - 12);
+  map.setUint32(24, groups.length / 12);
+  cmap.set(groups, 28);
 
   // Repack the table directory, preserving four-byte alignment and SFNT
   // checksums. The loader already validated the immutable source tables.
@@ -99,7 +97,7 @@ export function fontImports(memory, enabled, send) {
   // identity, never by a CSS name or a reusable linear-memory address.
   const faces = new Map();
   let retained = 0;
-  function register(id, p, n, axes = 0, count = 0) {
+  function register(id, p, n, axes, count, groups, groupCount) {
     const cached = faces.get(id);
     if (cached) {
       faces.delete(id);
@@ -108,7 +106,8 @@ export function fontImports(memory, enabled, send) {
     }
     if (!context() || typeof FontFace !== 'function' || !self.fonts) return false;
     try {
-      const data = canvasFont(new Uint8Array(memory.buffer, p, n));
+      const data = canvasFont(new Uint8Array(memory.buffer, p, n),
+        new Uint8Array(memory.buffer, groups, groupCount * 12));
       if (!data) return false;
       // SkFontArguments::VariationPosition::Coordinate is a big-endian
       // OpenType tag and an f32 value, stored as two little-endian words

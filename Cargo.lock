@@ -6441,6 +6441,7 @@ dependencies = [
  "network_transport",
  "platform",
  "raster",
+ "read-fonts 0.47.0",
  "skia",
  "symphonia",
  "webaudio",

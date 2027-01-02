@@ -20,5 +20,7 @@ foundation = { path = "../../base/foundation" }
 fileapi = { path = "../../script/webapi/fileapi" }
 javascript = { path = "../../script/javascript" }
 font_engine = { path = "../../text/font_engine" }
+# Same table reader as HarfRust and font_engine, for the Canvas face copy.
+read-fonts = { version = "0.47.0", default-features = false, features = ["std"] }
 raster = { path = "../../graphics/raster/raster" }
 skia = { path = "../../base/skia" }

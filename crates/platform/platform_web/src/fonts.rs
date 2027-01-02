@@ -1,6 +1,7 @@
 //! Web implementation of FontCache's platform queries (font_cache.cc:229-253).
 //! The browser decides which CSS families to try. We only probe that family,
 //! then open its worker-independent typeface when the engine requests it.
+mod canvas_cmap;
 mod outlines;
 mod strike;
 
@@ -23,7 +24,10 @@ use std::{
 #[link(wasm_import_module = "fonts")]
 extern "C" {
     fn available() -> bool;
-    fn register(id: u32, data: *const u8, len: usize, axes: *const Coordinate, count: usize) -> u32;
+    fn register(
+        id: u32, data: *const u8, len: usize, axes: *const Coordinate, count: usize,
+        groups: *const u8, group_count: usize,
+    ) -> u32;
     fn snaps_advances(id: u32, glyph: u32, advance: f64) -> bool;
     fn matches(name: *const u8, len: usize, scalar: u32) -> bool;
     fn alternate_spacing(
@@ -247,17 +251,19 @@ struct DataFace {
     id: u32,
     kind: u32,
     coordinates: Box<[Coordinate]>,
+    cmap: canvas_cmap::Groups,
     font: Arc<OpenTypeFont>,
 }
 
 impl DataFace {
-    fn new(font: Arc<OpenTypeFont>, coordinates: &[Coordinate]) -> Self {
+    fn new(font: Arc<OpenTypeFont>, coordinates: &[Coordinate], cmap: canvas_cmap::Groups) -> Self {
         use std::sync::atomic::{AtomicU32, Ordering};
         static NEXT: AtomicU32 = AtomicU32::new(1);
         let mut face = Self {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             kind: 0,
             coordinates: coordinates.into(),
+            cmap,
             font,
         };
         face.kind = face.register();
@@ -267,8 +273,14 @@ impl DataFace {
     fn register(&self) -> u32 {
         let bytes = self.font.SourceBytes();
         let axes = &self.coordinates;
-        // Both slices are borrowed only for this synchronous worker import.
-        unsafe { register(self.id, bytes.as_ptr(), bytes.len(), axes.as_ptr(), axes.len()) }
+        // SequentialMapGroup is the packed, big-endian OpenType record. All
+        // three slices are borrowed only for this synchronous worker import.
+        unsafe {
+            register(
+                self.id, bytes.as_ptr(), bytes.len(), axes.as_ptr(), axes.len(),
+                self.cmap.as_ptr().cast(), self.cmap.len(),
+            )
+        }
     }
 
     fn uses_canvas(&self) -> bool {
@@ -290,7 +302,8 @@ impl DataFace {
 
 fn create_from_data(bytes: &SharedFontBytes) -> Option<SharedFontBytes> {
     let font = Arc::new(OpenTypeFont::new_shared(bytes.clone(), 0, 1., &[]));
-    let data = DataFace::new(font, &[]);
+    let cmap = canvas_cmap::groups(&font);
+    let data = DataFace::new(font, &[], cmap);
     let subpixel_positioning = if data.uses_canvas() && !data.color() {
         data.font.GlyphForCharacter(0x20)
             .filter(|glyph| (1..=65534).contains(glyph))
@@ -334,7 +347,7 @@ impl Face {
 
     fn glyph_text(&self, id: u16) -> (u32, Option<Arc<[u16]>>, bool) {
         if self.data.is_some() {
-            return (0xeffff + u32::from(id), None, false);
+            return (canvas_cmap::GLYPH_BASE + u32::from(id), None, false);
         }
         let map = self.map.lock().unwrap();
         let scalar = map
