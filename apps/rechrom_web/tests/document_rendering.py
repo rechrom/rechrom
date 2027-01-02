@@ -268,6 +268,11 @@ div { position:absolute; top:24px; box-sizing:border-box; width:160px; height:10
 .b #stripes { background-position:0 calc(16px / 4) }
 .b #cutouts { mask-position:calc(8px * tan(45deg)) 0 }
 .b #wide { background-position:min(25%, 75%) 0 }
+/* The transparent half must leave the backdrop itself unchanged, even
+   when the masked pseudo-element has no foreground of its own. */
+#backdrop { left:208px; top:248px; background:red }
+#backdrop::after { content:""; position:absolute; inset:0; backdrop-filter:invert(1);
+  mask:linear-gradient(90deg, transparent 50%, black 50%) }
 #scroll { left:400px; overflow-y:scroll }
 #scroll::-webkit-scrollbar { width:20px }
 #scroll::-webkit-scrollbar-thumb { background:blue }
@@ -279,7 +284,7 @@ div { position:absolute; top:24px; box-sizing:border-box; width:160px; height:10
 .b #mask { -webkit-mask-box-image:linear-gradient(90deg, transparent 50%, black 50%) 0 fill }
 </style>
 <body class=a><div id=box></div><div id=mask></div>
-<div id=stripes></div><div id=cutouts></div><div id=wide></div>
+<div id=stripes></div><div id=cutouts></div><div id=wide></div><div id=backdrop></div>
 <div id=scroll><section style="height:300px"></section></div>
 <script>
 let frame = 0;

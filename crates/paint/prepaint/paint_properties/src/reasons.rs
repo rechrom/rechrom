@@ -377,6 +377,20 @@ impl CompositingReasonFinder {
             .Intersection(CompositingReasonCombos::kDirectReasonsForEffectProperty)
     }
 
+    /// PaintPropertyTreeBuilder::UpdateEffect (paint_property_tree_builder.cc:
+    /// 2286-2302). A backdrop mask needs its own picture layer so the render
+    /// pass can sample its alpha when applying the backdrop filter.
+    pub fn MaskReasons(fragment: &FragmentPaintData) -> CompositingReasons {
+        if Self::DirectReasonsForPaintProperties(fragment)
+            .Intersection(CompositingReasonCombos::kDirectReasonsForBackdropFilter)
+            .IsEmpty()
+        {
+            CompositingReasons::new()
+        } else {
+            CompositingReasons::FromReason(CompositingReason::kBackdropFilterMask)
+        }
+    }
+
     pub fn FilterReasons(fragment: &FragmentPaintData) -> CompositingReasons {
         Self::DirectReasonsForPaintProperties(fragment)
             .Intersection(CompositingReasonCombos::kDirectReasonsForFilterProperty)

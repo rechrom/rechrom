@@ -918,12 +918,13 @@ impl PropertyWriter<'_> {
                 node.is_stacking_context = true;
             }
             let mask_id = self.RegisterProperty(fragment, PaintPropertyRole::Mask);
+            let mask_reasons = CompositingReasonFinder::MaskReasons(fragment);
             let mask_effect = self.UpdateEffectProperty(
                 EffectPaintPropertyNode::new(Default::default(), mask_id, paint_artifact::paint_property_tree::EffectPaintPropertyNodeState {
                     compositor: EffectCompositorState(
                         fragment,
                         PaintPropertyRole::Mask,
-                        false,
+                        !mask_reasons.IsEmpty(),
                         false,
                         paint_artifact::property_cell::with_access(|a| {
                             node.properties.nodes.effect.IsInTaintedSubtree(a)
@@ -948,7 +949,7 @@ impl PropertyWriter<'_> {
                     isolates_blending: false,
                     has_mask: false,
                     is_mask: true,
-                    direct_compositing_reasons: Default::default(),
+                    direct_compositing_reasons: mask_reasons,
                 })
                 .with_filter_presence()
                 .with_inherited_view_transition(),
