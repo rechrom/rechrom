@@ -120,13 +120,14 @@ impl<'a> BaseStyleInputs<'a> {
         let document = self.matching.document;
         let element = self.matching.element_index;
         let collaborators = &self.collaborators;
-        if element >= document.NodeCount() || document.Query(element).node.Type() != DOMNodeType::kElement
-        {
+        let Some(view) = (element < document.NodeCount())
+            .then(|| document.Query(element))
+            .filter(|view| view.node.Type() == DOMNodeType::kElement)
+        else {
             return Err(vec![StyleResolutionFailure::Unsupported(
                 "non-element-style-target",
             )]);
-        }
-        let node = document.Query(element).node;
+        };
         if self.parent.is_none()
             && !collaborators.is_document_element
             && !IsHighlightPseudoElement(collaborators.pseudo_id)
@@ -140,9 +141,9 @@ impl<'a> BaseStyleInputs<'a> {
         // bundle rather than resolving a non-animated base and publishing it
         // as the final result.
         if collaborators.pseudo_id == PseudoId::kPseudoIdNone
-            && ((!document.AnimationStyles(node.Id()).is_empty()
+            && ((!view.AnimationStyles().is_empty()
                 && collaborators.animations.is_none())
-                || (!document.TransitionStyles(node.Id()).is_empty()
+                || (!view.TransitionStyles().is_empty()
                     && collaborators.transitions.is_none()))
         {
             return Err(vec![StyleResolutionFailure::Unsupported(

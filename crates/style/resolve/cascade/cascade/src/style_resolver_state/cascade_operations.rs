@@ -2326,7 +2326,7 @@ impl<'a> StyleResolverState<'a> {
             }
         }
         self.SetHasTreeScopedReference();
-        let tree = self.document.and_then(|document| document.StyleTreeScope(root?));
+        let tree = self.document.and_then(|document| document.Query(root?).StyleTreeScope());
         value.EnsureScopedValue(tree.as_deref())
     }
 

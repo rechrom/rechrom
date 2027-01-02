@@ -64,7 +64,7 @@ impl DocumentStyleEngine {
             weborigin::referrer_policy::ReferrerPolicy::default(),
             None,
         );
-        let owners = document.StyleSheetAllocators();
+        let owners = document.StyleSheets().Allocators();
         let parsed = Rc::new(crate::parsed_style_sheet::ParseStyleSheetWithContextIn(
             &String::from_utf16_in(text, &owners.strings),
             context.ParserContext().clone(),

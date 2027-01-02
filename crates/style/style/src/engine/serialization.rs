@@ -15,7 +15,7 @@ impl DocumentStyleEngine {
         // Key by StyleRule identity. Equal selector text does not imply the
         // same sheet or source position. Only expose ranges we can edit.
         let mut sources = std::collections::HashMap::new();
-        for sheet in document.AllStyleSheets(None) {
+        for sheet in document.StyleSheets().Registered() {
             let Some(parsed)=sheet.ParsedBacking::<crate::parsed_style_sheet::ParsedStyleSheet>() else {continue};
             for i in 0..parsed.contents.RuleCount() {
                 let rule=parsed.contents.RuleAt(i);

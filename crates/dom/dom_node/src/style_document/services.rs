@@ -5,7 +5,7 @@
 use super::IStyleDocument;
 use crate::persistent_document::*;
 use crate::{document_base_url::DocumentURLValue, Document, ImageResourceMetadata, DOM};
-use cssom::{CSSDeclaration, CSSStyleSheet};
+use cssom::CSSStyleSheet;
 use foundation::{Persistent, TextDirection};
 use layout_style::style::{computed_style::ComputedStyle, computed_style_constants::PseudoId};
 use memory_allocator::MemoryAllocator;
@@ -125,7 +125,6 @@ pub struct StyleDocumentContext {
     lifetime: Arc<AtomicBool>,
     counter: Rc<style_values::css_use_counter::CSSUseCounter>,
     popup: crate::popup_state::PopupLifecycleState,
-    empty: BTreeMap<u64, Vec<CSSDeclaration>>,
     resources: BTreeMap<usize, ResolvedStyleResources>,
     no_resources: ResolvedStyleResources,
     flags: RefCell<BTreeMap<usize, StyleChangeType>>,
@@ -155,6 +154,9 @@ impl StyleDocumentContext {
         super::StyleNodeView::new(node, style, flags)
     }
 
+    pub fn StyleSheets(&self, root: usize) -> super::StyleSheetCollection<'_> {
+        super::StyleSheetCollection::new(root, &self.sheets, &self.sheet_allocator, self.pending)
+    }
 
     pub fn MarkCSSOMEditsPending(&mut self) {
         self.pending = true;
@@ -177,7 +179,6 @@ impl Default for StyleDocumentContext {
             lifetime: Arc::new(AtomicBool::new(true)),
             counter: Default::default(),
             popup: Default::default(),
-            empty: Default::default(),
             resources: Default::default(),
             no_resources: Default::default(),
             flags: Default::default(),
@@ -305,29 +306,9 @@ service! { IStyleInvalidation {
     }
 }}
 
+// Mutating a sheet and materializing pending edits require an exclusive
+// document borrow. All readers use the collection or the queried node.
 service! { IStyleSheets {
-    fn AnimationPropertyFlags(self: &Self, node: u64) -> (bool, bool) {
-        (false, false)
-    }
-
-    fn ActiveTreeScopes(self: &Self) -> Vec<usize> {
-        vec![self.Root()]
-    }
-
-    fn AdoptedStyleSheetImplicitScopeTrigger(
-        self: &Self,
-        identity: u64,
-        scope: usize
-    ) -> Option<usize> {
-        None
-    }
-
-    fn AllStyleSheets(self: &Self, owner_document: Option<crate::Node>) -> &[CSSStyleSheet] => { Document::StyleSheets(self, owner_document) }
-        { &self.Context().sheets }
-    fn AnimationStyles(self: &Self, node: u64) -> &BTreeMap<u64, Vec<CSSDeclaration>> {
-        &self.Context().empty
-    }
-
     fn AppendStyleSheet(self: &mut Self, sheet: CSSStyleSheet) {
         let c = self.ContextMut();
         c.sheets.push(sheet);
@@ -350,41 +331,6 @@ service! { IStyleSheets {
             c.changes.sheet_revision += 1;
             c.changes.all_dirty = true;
         }
-    }
-
-    fn HasPendingCSSOMEdits(self: &Self) -> bool {
-        self.Context().pending
-    }
-
-    fn IsStyleSheetAdoptedByTreeScope(self: &Self, identity: u64, scope: usize) -> bool {
-        false
-    }
-
-    fn NeedsStyleSheetParsing(self: &Self, node_id: u64) -> bool {
-        false
-    }
-
-    fn StyleSheetAllocators(self: &Self) -> &cssom::StyleSheetAllocators {
-        &self.Context().sheet_allocator
-    }
-
-    fn StyleTreeScope(self: &Self, root: usize) -> Option<Rc<Persistent<style_values::TreeScope>>> {
-        None
-    }
-
-    fn StyleTreeScopeRoot(self: &Self, scope: Option<&style_values::TreeScope>) -> Option<usize> {
-        Some(self.Root())
-    }
-
-    fn TransitionStyles(self: &Self, node: u64) -> &BTreeMap<u64, Vec<CSSDeclaration>> {
-        &self.Context().empty
-    }
-
-    fn VisitVTTStyleSheets(
-        self: &Self,
-        node: usize,
-        visitor: &mut dyn FnMut(&Rc<cssom::CSSStyleSheet>)
-    ) {
     }
 }}
 

@@ -220,7 +220,7 @@ impl<'a> RuleSetSynchronizationContext<'a> {
     fn Populate(self, retained_viewport_environment: bool) -> RuleSetUpdateResult<'a> {
         let mut built = 0;
         let sheets = self.sheets;
-        let owners = self.document.StyleSheetAllocators();
+        let owners = self.document.StyleSheets().Allocators();
         let active_keys = sheets
             .iter()
             .map(|(sheet, _)| (sheet.Identity(), sheet.Revision()))

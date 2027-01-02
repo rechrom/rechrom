@@ -1037,7 +1037,7 @@ pub fn ParseVTTStyleSheet(document: &dom::style_document::StyleDocument, text: &
         None,
         crate::css_resource_fetch_restriction::ResourceFetchRestriction::kOnlyDataUrls,
     ));
-    let parsed = Rc::new(ParseStyleSheetWithContextIn(text, context, true, document.StyleSheetAllocators()));
+    let parsed = Rc::new(ParseStyleSheetWithContextIn(text, context, true, document.StyleSheets().Allocators()));
     let mut sheet = crate::style_sheet_projection::ProjectStyleSheet(&parsed);
     sheet.AttachParsedBacking(&parsed.source.Utf8(), parsed.clone());
     Rc::new(sheet)

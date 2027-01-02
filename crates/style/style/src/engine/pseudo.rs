@@ -433,8 +433,8 @@ impl DocumentStyleEngine {
         collaborators.font_metrics = self.font_selector.Resolver();
         let mut interpolation_trace =
             browser_tracing::span("style_resolve", "StyleEngine.PseudoStyleInterpolations");
-        let animation_samples =
-            animation_subject.map(|subject| document.AnimationStyles(document.Query(subject).node.Id()));
+        let subject = animation_subject.map(|index| document.Query(index));
+        let animation_samples = subject.map(|view| view.AnimationStyles());
         interpolation_trace.set(
             "animation_effects",
             animation_samples.map_or(0, |samples| samples.len()) as f64,
@@ -449,8 +449,7 @@ impl DocumentStyleEngine {
             ),
             _ => None,
         };
-        let transition_samples =
-            animation_subject.map(|subject| document.TransitionStyles(document.Query(subject).node.Id()));
+        let transition_samples = subject.map(|view| view.TransitionStyles());
         let transition_interpolations = match transition_samples {
             Some(samples) if !samples.is_empty() => Some(
                 crate::resolver::document_cascade::ParseTransitionInterpolations(

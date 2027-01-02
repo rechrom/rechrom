@@ -6,15 +6,16 @@ use crate::persistent_document::ResolvedNodeStyle;
 pub use crate::style_state::{StyleDirtyNode, StyleDirtyTraverser};
 use crate::style_state::{StyleState, StyleUpdateImpact};
 use crate::Document;
-use cssom::CSSStyleSheet;
+mod sheets;
+pub use sheets::StyleSheetCollection;
 
-/// The stylesheet list is requested only on a cache miss. A constructed
-/// sheet may occur once per adopting tree scope.
+/// StyleSheets lends its collection. Only Active() enumerates the scoped
+/// candidates, and only on a cache miss.
 pub trait IStyleDocument {
     fn GetDirtyTraverser(&self) -> StyleDirtyTraverser<'_>;
     /// Acknowledge a completed style pass. Layout and paint have separate dirty sets.
     fn ClearDirty(&mut self);
-    fn StyleSheets(&self) -> Vec<(usize, &CSSStyleSheet)>;
+    fn StyleSheets(&self) -> StyleSheetCollection<'_>;
     fn Root(&self) -> usize;
     fn Traverse(&self, index: usize, relation: StyleRelation) -> StyleNodes<'_>;
     fn Query(&self, index: usize) -> StyleNodeView<'_>;
@@ -100,8 +101,8 @@ impl IStyleDocument for Document {
         self.StyleStateMut().ClearStyleDirty();
     }
 
-    fn StyleSheets(&self) -> Vec<(usize, &CSSStyleSheet)> {
-        self.ActiveStyleSheetsWithTreeScopes()
+    fn StyleSheets(&self) -> StyleSheetCollection<'_> {
+        StyleSheetCollection::from_document(self)
     }
 
     #[inline]
@@ -175,7 +176,7 @@ impl IStyleDocument for crate::DOM {
     fn ClearDirty(&mut self) {
         self.GetDocumentMut().ClearDirty();
     }
-    fn StyleSheets(&self) -> Vec<(usize, &CSSStyleSheet)> {
+    fn StyleSheets(&self) -> StyleSheetCollection<'_> {
         IStyleDocument::StyleSheets(self.GetDocument())
     }
     fn Root(&self) -> usize {

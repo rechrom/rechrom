@@ -131,7 +131,8 @@ pub(super) fn ActiveSheetImplicitScopeTrigger(
     tree_scope_root: Option<usize>,
 ) -> Option<usize> {
     tree_scope_root
-        .and_then(|scope| document.AdoptedStyleSheetImplicitScopeTrigger(sheet.Identity(), scope))
+        .filter(|&scope| document.StyleSheets().IsAdopted(sheet.Identity(), scope))
+        .and_then(|scope| document.Traverse(scope, StyleRelation::ShadowHost).First())
         .or_else(|| {
             document
                 .FindNodeById(sheet.owner_node_id)
@@ -266,7 +267,7 @@ impl DocumentStyleEngine {
                     continue;
                 }
                 self.typed_sheet_source_parses += 1;
-                let owners = document.StyleSheetAllocators();
+                let owners = document.StyleSheets().Allocators();
                 let source = foundation::String::FromUtf8In(sheet.SourceText().as_bytes(), &owners.strings);
                 Rc::new(crate::parsed_style_sheet::ParseStyleSheetIn(
                     &source, expected_mode, owners,
@@ -621,8 +622,9 @@ impl DocumentStyleEngine {
             if !visited.insert(index) {
                 continue;
             }
-            let node = document.Query(index).node;
-            if node.IsStyleElement() && document.NeedsStyleSheetParsing(node.Id()) {
+            let view = document.Query(index);
+            let node = view.node;
+            if node.IsStyleElement() && view.NeedsStyleSheetParsing() {
                 fn text(document: &StyleDocument, index: usize, result: &mut String) {
                     let node = document.Query(index).node;
                     if node.Type() == DOMNodeType::kText {
@@ -663,14 +665,14 @@ impl DocumentStyleEngine {
                     let mut source_utf16 = Vec::new();
                     collect_utf16(document, index, &mut source_utf16);
                     self.ParseStyleElementSheet(document, index, &source_utf16)
-                        .unwrap_or_else(|| crate::ParseCSSIn("", document.StyleSheetAllocators()))
+                        .unwrap_or_else(|| crate::ParseCSSIn("", document.StyleSheets().Allocators()))
                 } else if let Some(contents) = cached {
                     let mut projection =
                         crate::style_sheet_projection::ProjectStyleSheet(&contents);
                     projection.AttachParsedBacking(source, contents);
                     projection
                 } else {
-                    let sheet = crate::ParseCSSIn(source, document.StyleSheetAllocators());
+                    let sheet = crate::ParseCSSIn(source, document.StyleSheets().Allocators());
                     if let Some(contents) =
                         sheet.ParsedBacking::<crate::parsed_style_sheet::ParsedStyleSheet>()
                     {
