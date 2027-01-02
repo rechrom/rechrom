@@ -132,9 +132,9 @@ fn IsGeometryPresentationAttribute(
 ) -> bool {
     match document.Node(index).Name() {
         "rect" => matches!(name, "x" | "y" | "width" | "height" | "rx" | "ry"),
-        // SVGImageElement's x/y/width/height SVGAnimatedLengths carry
-        // CSSPropertyID::kX/kY/kWidth/kHeight (svg_image_element.cc:36-68).
-        "image" => matches!(name, "x" | "y" | "width" | "height"),
+        // Both elements bind all four animated lengths to CSS properties
+        // (svg_image_element.cc:36-68, svg_foreign_object_element.cc:33-80).
+        "image" | "foreignObject" => matches!(name, "x" | "y" | "width" | "height"),
         "circle" => matches!(name, "cx" | "cy" | "r"),
         "ellipse" => matches!(name, "cx" | "cy" | "rx" | "ry"),
         "use" => matches!(name, "x" | "y"),
@@ -284,7 +284,7 @@ mod tests {
              <ellipse id=ellipse cx=9 cy=10 rx=11 ry=12 r=99 />\
              <use id=use x=13 y=14 width=99 height=99 />\
              <g id=group x=99 y=99 width=99 height=99 />\
-             <foreignObject><svg id=foreign width=70 height=60></svg></foreignObject>\
+             <foreignObject id=box x=15 y=16 width=70 height=60><svg id=foreign width=70 height=60></svg></foreignObject>\
              </svg>",
         );
         let document = owner.GetDocument();
@@ -304,6 +304,7 @@ mod tests {
         assert_eq!(ids("ellipse"), vec![P::kCx, P::kCy, P::kRx, P::kRy]);
         assert_eq!(ids("use"), vec![P::kX, P::kY]);
         assert!(ids("group").is_empty());
+        assert_eq!(ids("box"), vec![P::kX, P::kY, P::kWidth, P::kHeight]);
         assert_eq!(ids("foreign"), vec![P::kWidth, P::kHeight]);
     }
 }
