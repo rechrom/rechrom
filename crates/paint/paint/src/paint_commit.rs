@@ -36,7 +36,7 @@ pub fn PaintRecordForArtifact(
     replay_state: &paint_artifact::paint_property_tree::PropertyTreeState,
 ) -> cc_paint::PaintRecord {
     let ops = paint_chunk_conversion::artifact_record::GetPaintRecordOps(artifact, replay_state);
-    RecordWithOps(artifact, ops)
+    CanvasRecordBuilder::WithOps(artifact, ops).Finish()
 }
 
 /// Draw the entire root picture on a clipped canvas. The clip is in
@@ -47,9 +47,83 @@ pub fn PaintRecordForCanvas(
     clip: paint_artifact::PaintRect,
     transform: foundation::TransformMatrix,
 ) -> cc_paint::PaintRecord {
+    CanvasRecordBuilder::new(artifact, clip, transform).Finish()
+}
+
+/// Draw successive root pictures into one record. Convert each picture
+/// while its property nodes are still current. Keep the first op buffer
+/// for its allocator, the common resource catalog and the revisions.
+pub struct CanvasRecordBuilder {
+    items: Arc<paint_artifact::DisplayItemBuffer>,
+    resources: Option<Arc<paint_input_types::PaintResources>>,
+    revisions: Arc<Vec<Vec<(u64, u64)>>>,
+    ops: Vec<paint_artifact::DisplayItem>,
+}
+
+impl CanvasRecordBuilder {
+    pub fn new(
+        artifact: &Arc<PaintRecording>,
+        clip: paint_artifact::PaintRect,
+        transform: foundation::TransformMatrix,
+    ) -> Self {
+        let mut ops = Vec::with_capacity(artifact.items.len() + 4);
+        DrawPicture(artifact, clip, transform, &mut ops);
+        Self::WithOps(artifact, ops)
+    }
+
+    fn WithOps(artifact: &PaintRecording, ops: Vec<paint_artifact::DisplayItem>) -> Self {
+        Self {
+            items: artifact.items.clone(),
+            resources: artifact.resources.clone(),
+            revisions: artifact.image_content_revisions.clone(),
+            ops,
+        }
+    }
+
+    /// A cc record has one immutable catalog. A frame tree may publish
+    /// separate equivalent merged catalogs. Reject a different snapshot
+    /// before appending any of its ops.
+    #[must_use]
+    pub fn Draw(
+        &mut self,
+        artifact: Arc<PaintRecording>,
+        clip: paint_artifact::PaintRect,
+        transform: foundation::TransformMatrix,
+    ) -> bool {
+        if !matches!((&self.resources, &artifact.resources), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
+            && self.resources != artifact.resources
+        {
+            return false;
+        }
+        DrawPicture(&artifact, clip, transform, &mut self.ops);
+        let revisions = match Arc::try_unwrap(artifact) {
+            Ok(recording) => recording.image_content_revisions,
+            Err(shared) => shared.image_content_revisions.clone(),
+        };
+        Arc::make_mut(&mut self.revisions).extend(Arc::unwrap_or_clone(revisions));
+        true
+    }
+
+    pub fn Finish(self) -> cc_paint::PaintRecord {
+        let len = self.ops.len();
+        cc_paint::PaintRecord::new(
+            Arc::new(self.items.adopt(self.ops)),
+            self.resources,
+            self.revisions,
+            0..len,
+        )
+        .expect("a canvas covers its own ops")
+    }
+}
+
+fn DrawPicture(
+    artifact: &Arc<PaintRecording>,
+    clip: paint_artifact::PaintRect,
+    transform: foundation::TransformMatrix,
+    ops: &mut Vec<paint_artifact::DisplayItem>,
+) {
     use paint_artifact::{paint_property_tree::PropertyTreeState, DisplayItem, PaintOpType};
 
-    let mut ops = Vec::with_capacity(artifact.items.len() + 4);
     ops.push(DisplayItem { r#type: PaintOpType::kSave, ..Default::default() });
     ops.push(DisplayItem {
         r#type: PaintOpType::kClipRect,
@@ -59,24 +133,9 @@ pub fn PaintRecordForCanvas(
     });
     ops.push(DisplayItem { r#type: PaintOpType::kConcat, transform, ..Default::default() });
     PropertyTreeState::WithRoot(|root| {
-        paint_chunk_conversion::artifact_record::AppendPaintRecordOps(artifact, root, &mut ops);
+        paint_chunk_conversion::artifact_record::AppendPaintRecordOps(artifact, root, ops);
     });
     ops.push(DisplayItem { r#type: PaintOpType::kRestore, ..Default::default() });
-    RecordWithOps(artifact, ops)
-}
-
-fn RecordWithOps(
-    artifact: &PaintRecording,
-    ops: Vec<paint_artifact::DisplayItem>,
-) -> cc_paint::PaintRecord {
-    let len = ops.len();
-    cc_paint::PaintRecord::new(
-        Arc::new(artifact.items.adopt(ops)),
-        artifact.resources.clone(),
-        Arc::clone(&artifact.image_content_revisions),
-        0..len,
-    )
-    .expect("a recording covers its own ops")
 }
 
 /// The cc::PaintRecord of one DrawingDisplayItem: its op range of the shared

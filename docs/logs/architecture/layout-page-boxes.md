@@ -82,14 +82,16 @@ document pixels. At that same paper size a 240 by 160 source page with
 sheet to one page. An embedding can set `printable_area` to the
 printer's nonempty `gfx::RectF` inside that sheet and pass the result to
 `Page::SetPrintParams(Some(params))`. All dimensions are CSS pixels.
-Passing `None` restores the screen. An invalid rectangle or zero
-`pages_per_sheet` leaves the last accepted settings intact.
+Passing `None` restores the screen. The supported values for
+`pages_per_sheet` are 1, 2, 4, 6, 9 and 16. Invalid settings leave the
+last accepted settings intact. Multi-page output also requires a nonempty
+centered printable area in whole points.
 
 With one page per sheet, the largest gap between the printable rectangle
 and the four paper edges is the safe inset. The default paper supplies
 this distance even when a named page requests a different size. With
-multiple pages per sheet the layout inset is zero. The output backend
-would place the group inside the printable rectangle.
+multiple pages per sheet the layout inset is zero. The browser fits
+the group inside the printable rectangle once.
 
 The outer sheet is resolved before the inset is applied. The inner
 border box uses the existing block sizing rules, with all four paper
@@ -143,7 +145,7 @@ page retry or total-page pass. It needs no new style resolution or layout.
 ## Recording an oriented sheet
 
 With Paint installed, call [Page::PrintSheet](../../../crates/browser/browser/src/page/printing.rs)
-to record one zero-based page. This example assumes a Page whose CSS
+to record a zero-based physical sheet. This one-up example assumes that CSS
 selects `size: 320px 200px` and `page-orientation: rotate-left` for the
 first page.
 
@@ -161,8 +163,8 @@ needs the ceiling of each scaled physical dimension in pixels. The separate
 [PrintPage](layout-paged-layout.md#recording-one-page) call still returns
 the unrotated artifact in CSS pixels.
 
-PrintSheet first records the page, which also updates dirty layout. It
-then reads the accepted description for that index. Let `s = 72 / 96`,
+PrintSheet updates dirty layout, then reads each selected page's accepted
+description before recording it. Let `s = 72 / 96`,
 `W = round(s * width)` and `H = round(s * height)`. The rotation uses the
 rounded paper edge, even when the page size in points is fractional.
 
@@ -184,6 +186,57 @@ rectangle at (15, 104). The regression checks all pixels at 72 dpi. Other
 cases replay at 96 and 144 dpi, edit the first page's orientation, and check
 that page breaks and a previously held recording survive the change.
 
+## Placing multiple pages on a sheet
+
+```rust
+let mut params = layout::values::PrintParams::new(layout::values::Size {
+    width: 320., height: 200.,
+});
+params.pages_per_sheet = 2;
+page.SetPrintParams(Some(params))?;
+let count = page.PrintSheetCount()?;
+for sheet_index in 0..count {
+    let sheet = page.PrintSheet(sheet_index)?;
+    // Replay sheet.record into sheet.size_in_points at the output DPI.
+}
+```
+
+For three logical pages, `PrintSheet(1)` contains only the third page.
+`PrintPage(1)` still records the second logical page. Both indices start
+at zero. Counting sheets updates dirty layout without recording a page.
+The browser prepares the frame tree once per requested sheet. Paint
+converts each recording while its property nodes still describe that
+page. Each placement has a separate destination clip. The sheet shares
+one resource catalog and owns the combined resource revisions.
+
+[Grid selection](../../../crates/browser/browser/src/page/nup.rs) follows
+Chromium's whole-document conversion. The first page after rotation
+determines the grid, even if a later sheet is requested first. A square
+source follows the portrait rule. With one page per sheet each page
+keeps its own oriented dimensions.
+
+| Pages per sheet | Portrait first page, columns × rows | Landscape first page, columns × rows |
+|---|---|---|
+| 2 | 2 × 1 | 1 × 2 |
+| 4 | 2 × 2 | 2 × 2 |
+| 6 | 3 × 2 | 2 × 3 |
+| 9 | 3 × 3 | 3 × 3 |
+| 16 | 4 × 4 | 4 × 4 |
+
+For 2 and 6 pages the paper takes the opposite orientation to the first page.
+For square grids it follows that orientation. The default paper size
+rounds down in points. Pages fill the grid from left to right, top to
+bottom, preserving each oriented page's aspect ratio and centering it
+in its own slot. Empty slots receive no drawing commands.
+
+Round the printable rectangle inward to whole points. On each axis use
+the larger of the two opposing margins on both sides. The entire grid
+scales uniformly about the center of the paper to fit this rectangle.
+For example, a 320 × 200 CSS pixel sheet with printable rectangle
+(8, 4, 288, 176) has margins of 18 and 15 points after symmetrization.
+A landscape sheet fits at 80% in the 204 × 120 point printable rectangle.
+The grid occupies 192 × 120 points at (24, 15).
+
 ## Checks and limits
 
 [Browser tests](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/paged.rs)
@@ -202,7 +255,7 @@ the raster dimensions before comparing the common region.
 The snapped border box defines the space for
 [generated margin text](layout-margin-boxes.md). The
 [total-page pass](layout-page-counters.md) keeps this border box and
-its page area. Placing multiple pages together and writing a PDF remain
+its page area. The browser returns a vector record. PDF writing remains
 open. These checks use a layout zoom of one.
 
 ## Source correspondence
@@ -231,3 +284,11 @@ Chromium `6c1d401fcca5e1b0030563a90c2f2bba168e0c15` under
   inset adjustment, the snapped destination and retained border geometry.
 - `layout/page_border_box_layout_algorithm.cc:44-103` for the area origin,
   content writing mode and upward rounding.
+
+For whole-document imposition, the same Chromium revision uses
+`chrome/browser/ui/webui/print_preview/print_preview_ui.cc:738-751,890-924`,
+`printing/page_setup.cc:108-125`, `printing/nup_parameters.cc:16-62`,
+`pdf/pdfium/pdfium_print.cc:229-255,334-353` and
+`pdf/pdf_transform.cc:34-47,78-85`. Its PDFium revision
+`bd682d8a6d97d70f055a5591658475bd2043924a` positions each page in
+`core/fpdfapi/edit/cpdf_npagetooneexporter.cpp:88-128`.

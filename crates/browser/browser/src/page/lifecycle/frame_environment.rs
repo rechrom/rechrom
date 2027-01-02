@@ -312,12 +312,12 @@ impl Page {
             let size = print.default_page_size;
             if [size.width, size.height].into_iter().any(|pixels| {
                 !pixels.is_finite() || pixels < 1. || pixels > foundation::LayoutUnit::Max().ToDouble()
-            }) || print.pages_per_sheet == 0
-                || print.printable_area.IsEmpty()
+            }) || print.printable_area.IsEmpty()
                 || !PrintParams::new(size).printable_area.Contains(&print.printable_area)
             {
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid print page area"));
             }
+            super::super::nup::NupParameters::new(print)?;
         }
         let frame = self.state.MainFrame();
         let view = frame.View();

@@ -48,6 +48,7 @@ pub use widget::{
 use lifecycle::rendering;
 pub use rendering::PagePaint;
 mod page_rendering;
+mod nup;
 mod printing;
 pub use printing::PrintedSheet;
 pub use page_rendering::{

@@ -187,10 +187,11 @@ a rectangle extending to (296, 180).
 
 `Page::PrintPage(index)` updates dirty layout, then requests a transient
 recording through `PaintEngine::Update(Until::PrintPage(index))`. This path
-requires print settings and Paint. The index is zero-based. A missing sheet
-returns an input error. Ordinary paint of the paginated document defaults
-to the first sheet. Selecting another sheet keeps the compositor's artifact
-and pending scroll updates in place.
+requires print settings and Paint. The zero-based index selects one
+logical page at every setting of `pages_per_sheet`. A missing page returns
+an input error. Ordinary paint of the paginated document defaults to the
+first page. Selecting another page keeps the compositor's artifact and
+pending scroll updates in place.
 
 `PrintPages` borrows the paginated root's children. The layout query and
 the paint lease both use `GetPageContent(index)` to read the accepted
@@ -228,8 +229,10 @@ follow the border box in the page container. Positioning can append
 pages to the builder. The [counter pass](layout-page-counters.md) uses
 that final sequence and retains the positioned page areas.
 [Paper fitting](layout-page-boxes.md#fitting-pages-to-paper) belongs to
-the page container. The browser [turns the finished sheet](layout-page-boxes.md#recording-an-oriented-sheet)
-after recording. The print dialog and PDF writer remain open.
+the page container. After layout the browser [turns the finished page](layout-page-boxes.md#recording-an-oriented-sheet)
+and [places it on a physical sheet](layout-page-boxes.md#placing-multiple-pages-on-a-sheet).
+Page counters and break tokens still advance by logical page. The print
+dialog and PDF writer remain open.
 The scheduler and both children implement `Measure` and `Layout`. A fixed
 viewport enters `Layout` directly. These tests exercise page geometry
 measurement but skip intrinsic measurement of the printed root.

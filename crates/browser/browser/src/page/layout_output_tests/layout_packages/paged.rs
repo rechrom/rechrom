@@ -249,6 +249,188 @@ fn replay_sheet(sheet: &crate::PrintedSheet, dpi: u32) -> Vec<u8> {
 }
 
 #[test]
+fn nup_uses_the_oriented_document_grid_and_leaves_the_last_sheet_open() {
+    use layout::values::PrintParams;
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let blocks = (1..=17)
+            .map(|i| format!(r#"<div style="background:rgb({},0,0)"></div>"#, i * 12))
+            .collect::<String>();
+        for (orientation, two, six, square) in [
+            ("upright", (1, 2), (2, 3), (320, 200)),
+            ("rotate-right", (2, 1), (3, 2), (200, 320)),
+        ] {
+            let mut page = printable_document(
+                &context,
+                &format!(
+                    r#"<!doctype html><style>
+                html{{print-color-adjust:exact}}body{{margin:0}}
+                @page{{size:320px 200px;page-orientation:{orientation};margin:0}}
+                div{{height:200px}}
+                </style>{blocks}"#
+                ),
+            );
+            for (columns, rows) in [two, (2, 2), six, (3, 3), (4, 4)] {
+                let per_sheet = columns * rows;
+                let (w, h) = if columns == rows {
+                    square
+                } else {
+                    (square.1, square.0)
+                };
+                page.SetPrintParams(Some(PrintParams {
+                    pages_per_sheet: per_sheet as u32,
+                    ..PrintParams::new(Size {
+                        width: 320.,
+                        height: 200.,
+                    })
+                }))
+                .unwrap();
+                let count = page.PrintSheetCount().unwrap();
+                assert_eq!(count, 17usize.div_ceil(per_sheet));
+                assert_eq!(stitched_pages(&page).len(), 17);
+                for sheet_index in (0..count).rev() {
+                    let sheet = page.PrintSheet(sheet_index).unwrap();
+                    assert_eq!(
+                        sheet.size_in_points,
+                        gfx::geometry::Size::new((w * 3 / 4) as i32, (h * 3 / 4) as i32)
+                    );
+                    let pixels = replay_sheet(&sheet, 96);
+                    for slot in 0..per_sheet {
+                        let x = (2 * (slot % columns) + 1) * w / (2 * columns);
+                        let y = (2 * (slot / columns) + 1) * h / (2 * rows);
+                        let i = (y * w + x) * 4;
+                        let number = sheet_index * per_sheet + slot + 1;
+                        let color = if number <= 17 {
+                            [number as u8 * 12, 0, 0, 255]
+                        } else {
+                            [255; 4]
+                        };
+                        assert_eq!(
+                            pixels[i..i + 4],
+                            color,
+                            "{orientation} {per_sheet}-up {sheet_index}/{slot}"
+                        );
+                    }
+                }
+                assert!(page.PrintSheet(count).is_err());
+                assert!(page.PrintSheet(usize::MAX).is_err());
+            }
+        }
+    });
+}
+
+#[test]
+fn nup_centers_the_assembled_sheet_once_and_preserves_logical_pages() {
+    use layout::values::PrintParams;
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let rules = r#"html{print-color-adjust:exact}body{margin:0}
+            @page{size:320px 200px;margin:0;background:lime}
+            @page:first{page-orientation:rotate-left}
+            div{width:80px;height:200px;background:red}
+            div+div{background:blue}div+div+div{background:black}"#;
+        let mut page = printable_document(
+            &context,
+            &format!(
+                "<!doctype html><style id=rules>{rules}</style><div></div><div></div><div></div>"
+            ),
+        );
+        let params = PrintParams {
+            pages_per_sheet: 2,
+            printable_area: gfx::RectF::new(gfx::PointF::new(8., 4.), gfx::SizeF::new(288., 176.)),
+            ..PrintParams::new(Size {
+                width: 320.,
+                height: 200.,
+            })
+        };
+        page.SetPrintParams(Some(params)).unwrap();
+        page.Lifecycle().UpdateFrameIfNeeded().unwrap();
+        let screen = Arc::clone(&page.CurrentPaintArtifact().unwrap());
+        let layouts = main_document(&page.state).full_layout_lifecycles.get();
+        assert_eq!(page.PrintSheetCount().unwrap(), 2);
+        // 240 x 150 pt, opposing margins 18 and 15, so the entire grid
+        // fits at 80%. The third page is landscape but stays in column 1.
+        let last = page.PrintSheet(1).unwrap();
+        let first = page.PrintSheet(0).unwrap();
+        let saved = replay_sheet(&first, 72);
+        for sheet in [&first, &last] {
+            assert_eq!(sheet.size_in_points, gfx::geometry::Size::new(240, 150));
+        }
+        let white = [255; 4];
+        let green = [0, 255, 0, 255];
+        let sample = |pixels: &[u8], x: usize, y: usize| -> [u8; 4] {
+            let i = 4 * (y * 240 + x);
+            pixels[i..i + 4].try_into().unwrap()
+        };
+        for (x, y, color) in [
+            (33, 75, white),
+            (36, 75, green),
+            (60, 14, white),
+            (60, 15, green),
+            (60, 120, [255, 0, 0, 255]),
+            (110, 75, white),
+            (119, 60, white),
+            (120, 44, white),
+            (120, 45, [0, 0, 255, 255]),
+            (144, 60, green),
+            (215, 104, green),
+            (216, 104, white),
+            (160, 105, white),
+        ] {
+            assert_eq!(sample(&saved, x, y), color, "at ({x},{y})");
+        }
+        let pixels = replay_sheet(&last, 72);
+        assert_eq!(sample(&pixels, 24, 45), [0, 0, 0, 255]);
+        assert_eq!(sample(&pixels, 119, 104), green);
+        assert_eq!(sample(&pixels, 120, 75), white);
+        assert_eq!(sheet_pixels(&mut page, 2)(10, 10), [0, 0, 0, 255]);
+        assert!(Arc::ptr_eq(&screen, &page.CurrentPaintArtifact().unwrap()));
+        assert_eq!(
+            main_document(&page.state).full_layout_lifecycles.get(),
+            layouts
+        );
+        // Printable, but the symmetric part collapses to zero in points.
+        let off_center = gfx::RectF::new(gfx::PointF::new(160., 0.), gfx::SizeF::new(160., 200.));
+        assert!(page
+            .SetPrintParams(Some(PrintParams {
+                printable_area: off_center,
+                ..params
+            }))
+            .is_err());
+        for count in [0, 3, 5, 8, 17, u32::MAX] {
+            assert!(page
+                .SetPrintParams(Some(PrintParams {
+                    pages_per_sheet: count,
+                    ..params
+                }))
+                .is_err());
+        }
+        assert_eq!(page.PrintSheetCount().unwrap(), 2);
+        page.ApplyDOMMutation(DOMMutation {
+            mutation_type: DOMMutationType::kSetTextContent,
+            target_node_id: id(&page.state, "rules"),
+            value: rules
+                .replace("rotate-left", "upright")
+                .replace("height:200px", "height:100px")
+                .into(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(page.PrintSheetCount().unwrap(), 1);
+        assert!(page.PrintSheet(1).is_err());
+        assert_eq!(
+            page.PrintSheet(0).unwrap().size_in_points,
+            gfx::geometry::Size::new(150, 240)
+        );
+        page.SetPrintPageArea(None).unwrap();
+        assert!(page.PrintSheetCount().is_err());
+        drop(page);
+        foundation::CollectLayoutHeapForTesting();
+        assert!(replay_sheet(&first, 72) == saved);
+    });
+}
+
+#[test]
 fn print_sheet_rotates_the_entire_page_after_layout() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);

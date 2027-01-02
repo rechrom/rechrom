@@ -2,17 +2,19 @@
 //! print_render_frame_helper.cc:2607-2646) and MetafileSkia::StartPage /
 //! FinishPage (printing/metafile_skia.cc:132-193).
 
-use super::Page;
+use super::{local_frame::LocalFramePaint, nup::NupParameters, Page};
 use foundation::TransformMatrix;
 use gfx::geometry::{Size, SizeF, ToRoundedSize};
 use layout::result::PrintPageDescription;
+use layout::{lifecycle::LayoutUpdateKind, values::PrintParams};
 use layout_style::style::page_orientation::PageOrientation;
-use paint::artifact::{PaintRecordForCanvas, PaintRect};
+use paint::artifact::{CanvasRecordBuilder, PaintArtifact};
 use std::io;
+use std::sync::Arc;
 
-const POINTS_PER_CSS_PIXEL: f64 = 72. / 96.;
+pub(super) const POINTS_PER_CSS_PIXEL: f64 = 72. / 96.;
 
-/// A single logical page ready for a print destination, before imposition.
+/// One physical output sheet, including all of its logical pages.
 /// Both the physical bounds and the vector recording use points (1/72 inch).
 /// The record holds its resources and is independent of the Page lifecycle.
 #[derive(Clone)]
@@ -22,34 +24,116 @@ pub struct PrintedSheet {
 }
 
 impl Page {
-    /// Record a zero-based page and apply its CSS `page-orientation` once.
-    /// Use [Page::PrintPage] for the original CSS-pixel artifact.
-    pub fn PrintSheet(&mut self, index: usize) -> io::Result<PrintedSheet> {
-        // PrintPage first updates layout. A style change can replace the
-        // selected page, change its size or remove it altogether.
-        let artifact = self.PrintPage(index)?;
-        let page = self
-            .GetLayoutEngine()
+    fn UpdatePrintLayout(&mut self) -> io::Result<PrintParams> {
+        let params = self
+            .state
+            .MainFrame()
+            .View()
+            .print_params
+            .get()
+            .filter(|_| self.HasPaint())
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "printing requires a paginated Page with Paint",
+                )
+            })?;
+        self.UpdateLayout(LayoutUpdateKind::Paint)?;
+        Ok(params)
+    }
+
+    fn RecordPrintPage(
+        &self,
+        frames: &[LocalFramePaint],
+        index: usize,
+    ) -> io::Result<Arc<PaintArtifact>> {
+        self.state
+            .UpdatePaintWithChildFrames(frames, paint::Until::PrintPage(index))
+            .printed_page
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "print page outside document")
+            })
+    }
+
+    /// Record a zero-based logical page in CSS pixels before orientation
+    /// and imposition. Blink core/frame/local_frame_view.cc:4303-4325.
+    pub fn PrintPage(&mut self, index: usize) -> io::Result<Arc<PaintArtifact>> {
+        let mut heap = foundation::LayoutHeapScope::new();
+        heap.DeferCollection();
+        self.UpdatePrintLayout()?;
+        let frames = self.state.PrepareFramesForPaint()?;
+        self.RecordPrintPage(&frames, index)
+    }
+
+    fn PrintPageCount(&self) -> usize {
+        self.GetLayoutEngine()
+            .Query()
+            .Output()
+            .map_or(0, |output| output.PageCount())
+    }
+
+    /// Number of physical sheets for the current document, including a
+    /// partially filled final sheet. Update dirty layout without recording.
+    pub fn PrintSheetCount(&mut self) -> io::Result<usize> {
+        let params = self.UpdatePrintLayout()?;
+        Ok(self
+            .PrintPageCount()
+            .div_ceil(params.pages_per_sheet as usize))
+    }
+
+    fn PrintPageTransform(&self, index: usize) -> io::Result<(Size, TransformMatrix)> {
+        self.GetLayoutEngine()
             .Query()
             .Output()
             .and_then(|output| output.GetPageDescription(index))
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing print page"))?;
-        let (size_in_points, transform) = SheetTransform(page);
-        if size_in_points.IsEmpty() {
+            .map(SheetTransform)
+            .filter(|(size, _)| !size.IsEmpty())
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "missing or empty print page")
+            })
+    }
+
+    /// Record a zero-based physical sheet. As in Chromium's whole-document
+    /// conversion, the first oriented page determines the grid for all sheets.
+    /// Only logical pages on the requested sheet are painted.
+    pub fn PrintSheet(&mut self, index: usize) -> io::Result<PrintedSheet> {
+        let mut heap = foundation::LayoutHeapScope::new();
+        heap.DeferCollection();
+        let params = self.UpdatePrintLayout()?;
+        let count = self.PrintPageCount();
+        let per_sheet = params.pages_per_sheet as usize;
+        if index >= count.div_ceil(per_sheet) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "empty print surface",
+                "print sheet outside document",
             ));
         }
-        let clip = PaintRect {
-            x: 0.,
-            y: 0.,
-            width: f64::from(size_in_points.width()),
-            height: f64::from(size_in_points.height()),
+        let start = index * per_sheet;
+        let (size, mut transform) = self.PrintPageTransform(start)?;
+        let first = if per_sheet == 1 || start == 0 {
+            size
+        } else {
+            self.PrintPageTransform(0)?.0
         };
+        let grid = NupParameters::new(params)?.WithSourceSize(first);
+        let frames = self.state.PrepareFramesForPaint()?;
+        let clip = grid.Place(0, size, &mut transform);
+        let mut canvas =
+            CanvasRecordBuilder::new(&self.RecordPrintPage(&frames, start)?, clip, transform);
+        for slot in 1..per_sheet.min(count - start) {
+            let (size, mut transform) = self.PrintPageTransform(start + slot)?;
+            let clip = grid.Place(slot, size, &mut transform);
+            let artifact = self.RecordPrintPage(&frames, start + slot)?;
+            if !canvas.Draw(artifact, clip, transform) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "print resources changed between pages",
+                ));
+            }
+        }
         Ok(PrintedSheet {
-            size_in_points,
-            record: PaintRecordForCanvas(&artifact, clip, transform),
+            size_in_points: grid.paper,
+            record: canvas.Finish(),
         })
     }
 }
