@@ -73,6 +73,40 @@ function canvasFont(bytes, groups, keepGSUB) {
   return { bytes: out, kind: (color ? 2 : 1) | (tables.has('fvar') ? 4 : 0) };
 }
 
+// SimpleFontData::GlyphForCharacter (simple_font_data.cc:250-261) asks the
+// selected face, before FontFallbackIterator tries the next one. Canvas
+// silently substitutes system fonts even when every generic stack ends up
+// on the same face. Use two distinguishable last-resort faces in the
+// measurement contexts only. Neither participates in layout or raster.
+function coverageStacks() {
+  const registered = [];
+  if (typeof FontFace === 'function' && 'sizeAdjust' in FontFace.prototype && self.fonts) {
+    try {
+      // Original two-glyph TrueType face, 1024 units/em. Its format 13 cmap
+      // maps U+0000..10FFFF to the same one-em rectangle (glyph 1).
+      const bytes = Uint8Array.from(atob('AAEAAAAKAIAAAwAgT1MvMkU5Tu0AAAEoAAAAYGNtYXAAIQA0AAABkAAAAChnbHlmJPsxIAAAAcAAAAAYaGVhZC7Te2IAAACsAAAANmhoZWEENgY3AAAA5AAAACRobXR4BgAAAAAAAYgAAAAIbG9jYQAMAAAAAAG4AAAABm1heHAABAAGAAABCAAAACBuYW1lOT057wAAAdgAAABycG9zdNjMeuIAAAJMAAAALgABAAAAAQAAOqcvjV8PPPUAAwQAAAAAAOdenDsAAAAA516cOwAAAAABAAH0AAAAAwACAAAAAAAAAAEAAAM0/zQAAAQAAAADAAEAAAEAAAAAAAAAAAAAAAAAAAACAAEAAAACAAQAAQAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwMAAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABCgAAAAAAAAAAAAAAPz8/PwAAAEEAQQM0/zQAAAM0AMwAAAAAAAAAAAAAAAAAAAAgAAACAAAABAAAAAAAAAEAAwAKAAAADAANAAAAAAAcAAAAAAAAAAEAAAAAABD//wAAAAEAAAAAAAwAAAABAAAAAAEAAfQAAwAAMREhEQEAAfT+DAAAAAYATgABAAAAAAABAAUAAAABAAAAAAACAAcABQABAAAAAAAGAAUAAAADAAEECQABAAoADAADAAEECQACAA4AFgADAAEECQAGAAoADFByb2JlUmVndWxhcgBQAHIAbwBiAGUAUgBlAGcAdQBsAGEAcgAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAQIHbWVhc3VyZQAA'), c => c.charCodeAt(0));
+      const stacks = [];
+      for (const [base, sizeAdjust] of [['RechromProbeA', '100%'], ['RechromProbeB', '200%']]) {
+        const face = new FontFace(base, bytes, { sizeAdjust });
+        if (face.status !== 'loaded') {
+          face.loaded.catch(() => {});
+          break;
+        }
+        self.fonts.add(face);
+        registered.push(face);
+        const ctx = new OffscreenCanvas(1, 1).getContext('2d');
+        ctx.font = '48px ' + base;
+        stacks.push({ base, ctx });
+      }
+      // Some hosts accept the descriptor without applying it to Canvas.
+      if (stacks.length === 2 &&
+          stacks[0].ctx.measureText('A').width !== stacks[1].ctx.measureText('A').width) return stacks;
+    } catch { /* Worker cannot register an in-memory font. */ }
+    for (const face of registered) self.fonts.delete(face);
+  }
+  return ['monospace', 'serif', 'sans-serif'].map(base => ({ base }));
+}
+
 // A worker-local scratch surface. The guest never sees this context, the
 // names of other installed fonts or pixels other than its own rendered text.
 export function fontImports(memory, enabled, send) {
@@ -230,13 +264,13 @@ export function fontImports(memory, enabled, send) {
   const probes = new Map();
 
   // Only probe requested names. FontFaceSet.check also succeeds for
-  // non-existent families. Two distinct fallback stacks let us detect a
+  // non-existent families. Distinct fallback stacks let us detect a
   // substitution without enumerating fonts or requesting local-fonts.
   function matches(p, n, scalar) {
     const c = context();
     if (!c) return false;
     const name = read(p, n);
-    if (/^RechromData[0-9]+$/i.test(name)) return false;
+    if (/^Rechrom(?:Data[0-9]+|Probe[AB])$/i.test(name)) return false;
     const key = scalar + '\0' + (c.lang ?? '') + '\0' + name;
     const cached = probes.get(key);
     if (cached !== undefined) return cached;
@@ -251,7 +285,7 @@ export function fontImports(memory, enabled, send) {
   // A run often probes hundreds of scalars from one family. Keep a tiny
   // measurement context per fallback so switching stacks doesn't reparse
   // the font for each scalar or disturb the currently selected raster font.
-  const stacks = ['monospace', 'serif', 'sans-serif'].map(base => ({ base }));
+  let stacks;
   function probe(lang, name, scalar) {
     const family = JSON.stringify(name);
     // font_face_set.idl:49-53 uses a space for an unspecified sample.
@@ -259,6 +293,7 @@ export function fontImports(memory, enabled, send) {
     // and can reject installed faces such as a color emoji font.
     const text = scalar ? String.fromCodePoint(scalar) : ' ';
     let reference;
+    stacks ??= coverageStacks();
     for (const stack of stacks) {
       const c = stack.ctx ??= new OffscreenCanvas(1, 1).getContext('2d');
       if (!c) return false;

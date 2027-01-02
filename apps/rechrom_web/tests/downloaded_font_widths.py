@@ -145,10 +145,40 @@ def painted_text(browser, host, embedded):
         page.close()
 
 
+# Canvas may resolve all generic families to the same system fallback.
+# Check coverage against a known face with no CJK glyphs in its cmap.
+def check_platform_coverage(browser, host):
+    page = browser.new_page()
+    worker = """
+      import {fontImports} from './rechrom/fonts.js';
+      const face = new FontFace("Latin", "url(/regular.ttf)");
+      self.fonts.add(await face.load());
+      const memory = new WebAssembly.Memory({initial: 1});
+      new Uint8Array(memory.buffer).set(new TextEncoder().encode(face.family));
+      const api = fontImports(memory, true);
+      postMessage([0, 65, 0x7532, 0x3002].map(c => api.matches(0, face.family.length, c)));
+    """
+    page.route("**/coverage.js", lambda r: r.fulfill(content_type="text/javascript", body=worker))
+    page.route("**/welcome.html", lambda r: r.fulfill(content_type="text/html", body="<!doctype html>"))
+    page.route("**/regular.ttf", lambda r: r.fulfill(content_type="font/ttf", path=FONT))
+    try:
+        page.goto(host + "welcome.html")
+        coverage = page.evaluate("""() => new Promise((resolve, reject) => {
+          const worker = new Worker("coverage.js", {type: "module"});
+          worker.onmessage = e => resolve(e.data);
+          worker.onerror = e => reject(e.message);
+          setTimeout(() => reject("font coverage timeout"), 10000);
+        })""")
+        assert coverage == [True, True, False, False], coverage
+    finally:
+        page.close()
+
+
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
         host = sys.argv[1].rstrip("/") + "/"
+        check_platform_coverage(browser, host)
         expected = sample(browser, host, True)
         actual = sample(browser, host, False)
         assert actual == expected, (actual, expected)
