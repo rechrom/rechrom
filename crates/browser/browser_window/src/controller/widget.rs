@@ -128,6 +128,7 @@ struct Widget {
     visual_properties_ack: Arc<dyn Fn() + Send + Sync>,
     selection_changed: Arc<dyn Fn(crate::controller::touch_selection::Handles) + Send + Sync>,
     router: WidgetInputRouter,
+    host_pan: HostPanFrame<BeginFrame>,
     compositor: PageCompositor,
     /// The injected impl task runner's TimeTicks domain.
     clock: browser::page::PageCompositorClockMapping,
@@ -161,6 +162,7 @@ impl Widget {
         Self {
             visual_properties_ack: client.visual_properties_ack(),
             router: WidgetInputRouter::new(1),
+            host_pan: HostPanFrame::default(),
             compositor,
             clock,
             input_scale: 1.0,
@@ -289,11 +291,9 @@ impl Widget {
         for generated in output.generated {
             match generated {
                 GeneratedFlingEvent::Gesture(gesture) => {
-                    if let Some(dispatch) = self.router.input(QueueGesture::Generated(
+                    self.queue_gesture(QueueGesture::Generated(
                         gesture, self.clock.InputTime(Instant::now()),
-                    )) {
-                        self.forward_gesture(dispatch)?;
-                    }
+                    ))?;
                 }
                 GeneratedFlingEvent::Wheel(event) => {
                     let (wheel, input) = browser::page::CanonicalFlingWheelInput(self.client.scroll, &event);
@@ -356,9 +356,30 @@ impl Widget {
         ));
         self.deliver_fling_output(output)?;
         if let Some((event, now)) = pending {
-            if let Some(dispatch) = self.router.input(QueueGesture::Pending(event, now)) {
-                self.forward_gesture(dispatch)?;
-            }
+            self.queue_gesture(QueueGesture::Pending(event, now))?;
+        }
+        Ok(())
+    }
+    fn queue_gesture(&mut self, gesture: QueueGesture) -> io::Result<()> {
+        let queued = self.router.input(gesture);
+        let mut ignored_moves = VecDeque::new();
+        if let Some(notification) = queued.notification {
+            ignored_moves = notification.ignored_moves;
+            self.client.post(CompositorMessage::Touch {
+                touch: notification.touch,
+                packet: notification.packet,
+                ack: notification.ack,
+                queued_at: notification.queued_at,
+            });
+        }
+        if let Some(dispatch) = queued.dispatch {
+            self.forward_gesture(dispatch)?;
+        }
+        // passthrough_touch_event_queue.cc:145-169,297-323. Release pending
+        // moves in order after the current gesture, without waiting for DOM.
+        for ack in ignored_moves {
+            let _pending = self.host_pan.ack(ack.document_generation, ack.unique_touch_event_id);
+            self.ack_touch(ack)?;
         }
         Ok(())
     }
@@ -605,11 +626,10 @@ pub(super) fn run(
     );
     client.post(CompositorMessage::Clock(clock));
     let mut presentation = Widget::new(client, compositor, clock);
-    let mut host_pan = HostPanFrame::default();
     let mut sampled_input = false;
     // One nonblocking turn. Only the renderer waits for mail or a timer.
     move || {
-        let (resumed, pan_deadline) = match host_pan.poll(Instant::now()) {
+        let (resumed, pan_deadline) = match presentation.host_pan.poll(Instant::now()) {
             FrameWait::Idle => (None, None),
             FrameWait::Until(deadline) => (None, Some(deadline)),
             FrameWait::Ready(frame) => (Some(ImplCommand::Tick(frame)), None),
@@ -625,7 +645,7 @@ pub(super) fn run(
         let now = presentation.input_time(Instant::now());
         presentation.expire_gesture_debounce(now)?;
         if queue.has_frame() {
-            if let Some(stale) = host_pan.supersede() {
+            if let Some(stale) = presentation.host_pan.supersede() {
                 presentation.did_not_produce_frame(stale.source_id, stale.sequence_number);
             }
         }
@@ -653,12 +673,12 @@ pub(super) fn run(
                 }
                 Task::TouchEventAck(ack) => {
                     browser_tracing::instant("input", "Touch.Ack", &[("id", ack.unique_touch_event_id as f64)]);
-                    _pending_input = host_pan.ack(ack.document_generation, ack.unique_touch_event_id);
+                    _pending_input = presentation.host_pan.ack(ack.document_generation, ack.unique_touch_event_id);
                     presentation.ack_touch(ack)?;
                     presentation.flush_frames()?;
                 }
                 Task::DocumentDetached { generation } => {
-                    if let Some(stale) = host_pan.reset() {
+                    if let Some(stale) = presentation.host_pan.reset() {
                         presentation.did_not_produce_frame(stale.source_id, stale.sequence_number);
                     }
                     sampled_input = false;
@@ -725,7 +745,7 @@ pub(super) fn run(
                 sampled_input |= pending.is_some();
                 let asynchronous = touch.compositor_nonblocking;
                 _pending_input =
-                    host_pan.admit(&touch, ack.document_generation, ack.unique_touch_event_id, pending);
+                    presentation.host_pan.admit(&touch, ack.document_generation, ack.unique_touch_event_id, pending);
                 if browser_tracing::enabled() {
                     browser_tracing::instant(
                         "input",
@@ -771,7 +791,7 @@ pub(super) fn run(
                 presentation.flush_frames()?;
             }
             ImplCommand::Stop => {
-                if let Some(stale) = host_pan.reset() {
+                if let Some(stale) = presentation.host_pan.reset() {
                     presentation.did_not_produce_frame(stale.source_id, stale.sequence_number);
                 }
                 presentation.finish_swap(None);
@@ -844,7 +864,7 @@ pub(super) fn run(
                 presentation.flush_frames()?;
             }
             ImplCommand::Tick(frame) => {
-                if host_pan.defer(frame, Instant::now()) {
+                if presentation.host_pan.defer(frame, Instant::now()) {
                     browser_tracing::instant("input", "Touch.Defer", &[("id", frame.sequence_number as f64)]);
                     return Ok(Next::Again);
                 }

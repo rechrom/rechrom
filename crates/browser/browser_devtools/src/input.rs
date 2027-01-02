@@ -101,11 +101,6 @@ impl TabTarget {
     pub(super) fn touch(&self, touch: TouchInjection) -> Result<(), String> {
         use crate::inspection::{TouchInjectionPointState as S, TouchInjectionType as T};
         use interaction::input_events::{TouchEvent, TouchEventType, TouchPoint, TouchPointState};
-        // ui::GetNextTouchEventId: one process-wide sequence. Native window
-        // touches count from 1 in the input state; protocol touches take the
-        // upper half so the two never share an id.
-        static NEXT_ID: std::sync::atomic::AtomicU32 =
-            std::sync::atomic::AtomicU32::new(0x8000_0000);
         let kind = match touch.event_type {
             T::Start => TouchEventType::kStart,
             T::Move => TouchEventType::kMove,
@@ -144,9 +139,7 @@ impl TabTarget {
             points,
             timestamp: Some(now),
             touch_start_or_first_touch_move: kind == TouchEventType::kStart,
-            unique_touch_event_id: NEXT_ID
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                .max(0x8000_0000),
+            unique_touch_event_id: TouchEvent::NextSyntheticId(),
             ..Default::default()
         };
         self.input(InputEvent::Touch(event), now)

@@ -5,6 +5,7 @@
 
 use super::gesture_detection::{GestureTouchInput, IGestureDetectionEngine};
 use std::any::Any;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -512,6 +513,7 @@ impl FrameAlignedInputQueue {
         TouchInputRouter {
             ports: self.ports.clone(),
             primary: None,
+            pending_moves: Default::default(),
             asynchronous: false,
             touch_consumers: std::sync::Weak::new(),
             nonblocking_start: false,
@@ -1102,6 +1104,16 @@ pub struct HostPorts {
     touch: Mutex<TouchStream>,
     generated_gestures: Mutex<Vec<WebGestureEvent>>,
 }
+/// A synthetic notification uses the same document queue as a real
+/// touch. The browser releases the outstanding moves after this gesture.
+pub struct TouchScrollNotification {
+    pub touch: TouchEvent,
+    pub packet: OwnedInputPacket,
+    pub ack: TouchDisposition,
+    pub queued_at: Instant,
+    pub ignored_moves: VecDeque<TouchDisposition>,
+}
+
 /// PassthroughTouchEventQueue (components/input/passthrough_touch_event_queue.cc:
 /// 197-207,329-352,438-442). The external input sequence owns scroll
 /// disposition. The document retains the same recognizer for touch-action,
@@ -1109,6 +1121,9 @@ pub struct HostPorts {
 pub struct TouchInputRouter {
     ports: Arc<HostPorts>,
     primary: Option<u32>,
+    // The detector already owns the packets. Keep only dispositions
+    // still waiting for a blocking move ACK in the active sequence.
+    pending_moves: VecDeque<TouchDisposition>,
     asynchronous: bool,
     touch_consumers: std::sync::Weak<AtomicBool>,
     nonblocking_start: bool,
@@ -1150,6 +1165,7 @@ impl TouchInputRouter {
 
     pub fn Reset(&mut self) {
         self.primary = None;
+        self.pending_moves.clear();
         self.asynchronous = false;
         self.nonblocking_start = false;
     }
@@ -1160,6 +1176,34 @@ impl TouchInputRouter {
                 engine.TouchArbitrationChanged(change);
             }
         }
+    }
+
+    // components/input/passthrough_touch_event_queue.cc:124-169,320-322.
+    // The scroll marker never enters the gesture detector. It changes the
+    // dispatch type of queued moves and interrupts Blink's pointer stream.
+    pub(crate) fn PrependTouchScrollNotification(
+        &mut self,
+        primary: u32,
+        generation: u64,
+    ) -> Option<Box<TouchScrollNotification>> {
+        let queued_at = Instant::now();
+        let mut touch = TouchEvent {
+            r#type: TouchEventType::kScrollStarted,
+            timestamp: Some(queued_at),
+            dispatch_type: InputDispatchType::kNonBlocking,
+            compositor_nonblocking: true,
+            unique_touch_event_id: TouchEvent::NextSyntheticId(),
+            ..Default::default()
+        };
+        let scale = f32::from_bits(self.ports.widget_scale.load(Ordering::Relaxed));
+        let (packet, ack) = self.Admit(&mut touch, queued_at, scale, generation)?;
+        self.asynchronous = true;
+        let ignored_moves = if self.primary == Some(primary) {
+            std::mem::take(&mut self.pending_moves)
+        } else {
+            VecDeque::new()
+        };
+        Some(Box::new(TouchScrollNotification { touch, packet, ack, queued_at, ignored_moves }))
     }
 
     pub fn OnGestureAck(&mut self, gesture: &WebGestureEvent, consumed: bool) {
@@ -1180,6 +1224,7 @@ impl TouchInputRouter {
         generation: u64,
     ) -> Option<(OwnedInputPacket, TouchDisposition)> {
         if touch.r#type == TouchEventType::kStart {
+            self.pending_moves.clear();
             self.primary = (touch.points.len() == 1).then_some(touch.unique_touch_event_id);
             // A new finger must be allowed to cancel or change touch-action.
             self.asynchronous = false;
@@ -1196,21 +1241,24 @@ impl TouchInputRouter {
         if generation != self.ports.AdmitTouch(touch, &mut packet, scale) {
             return None;
         }
+        let ack = TouchDisposition {
+            unique_touch_event_id: touch.unique_touch_event_id,
+            document_generation: generation,
+            notify_start: touch.touch_start_or_first_touch_move,
+            consumed: false,
+            latency: None,
+        };
         if touch.r#type == TouchEventType::kCancel
             || (touch.r#type == TouchEventType::kEnd && touch.points.len() == 1)
         {
             self.Reset();
+        } else if self.primary.is_some()
+            && touch.r#type == TouchEventType::kMove
+            && !touch.compositor_nonblocking
+        {
+            self.pending_moves.push_back(ack);
         }
-        Some((
-            packet,
-            TouchDisposition {
-                unique_touch_event_id: touch.unique_touch_event_id,
-                document_generation: generation,
-                notify_start: touch.touch_start_or_first_touch_move,
-                consumed: false,
-                latency: None,
-            },
-        ))
+        Some((packet, ack))
     }
     pub fn TakePendingFlingCancel(&self, generation: u64, scale: f32) -> Option<WebGestureEvent> {
         let mut touch = self.ports.touch.lock().unwrap();
@@ -1222,7 +1270,13 @@ impl TouchInputRouter {
         cancel.SetFrameTranslate(Default::default());
         Some(cancel)
     }
-    pub fn Ack(&self, ack: TouchDisposition, scale: f32) -> Vec<WebGestureEvent> {
+    pub fn Ack(&mut self, ack: TouchDisposition, scale: f32) -> Vec<WebGestureEvent> {
+        if let Some(i) = self.pending_moves.iter().position(|pending| {
+            pending.document_generation == ack.document_generation
+                && pending.unique_touch_event_id == ack.unique_touch_event_id
+        }) {
+            self.pending_moves.remove(i);
+        }
         let mut events = self.ports.AckTouch(ack);
         for event in &mut events {
             event.SetFrameScale(1. / scale);
@@ -1529,6 +1583,53 @@ mod tests {
             assert!(!queue.WidgetInput().PrepareInput(&input, 1., false, None));
             assert!(!queue.ShouldAlign(&input));
         }
+    }
+
+    #[test]
+    fn first_touchscreen_scroll_update_notifies_blink_and_releases_pending_moves() {
+        use crate::host::frame::{QueueGesture, WidgetInputRouter, WidgetUpdate};
+        use crate::host::input_event::TouchPoint;
+        use crate::public::common::input::web_gesture_event::GestureDevice;
+
+        let queue = raw_queue();
+        let mut touch = queue.TouchRouter();
+        let mut contact = TouchEvent {
+            r#type: TouchEventType::kStart,
+            points: vec![TouchPoint::default()],
+            unique_touch_event_id: 1,
+            ..Default::default()
+        };
+        let now = Instant::now();
+        let (_, start) = touch.Admit(&mut contact, now, 1., 1).unwrap();
+        touch.Ack(start, 1.);
+        contact.r#type = TouchEventType::kMove;
+        for id in 2..=4 {
+            contact.unique_touch_event_id = id;
+            let (_, ack) = touch.Admit(&mut contact, now, 1., 1).unwrap();
+            if id == 2 {
+                touch.Ack(ack, 1.);
+            }
+        }
+        let mut router = WidgetInputRouter::new(1);
+        router.input(WidgetUpdate::Bind(touch, queue.TouchActionFilterHandle()));
+        let mut send = |kind, device| {
+            let mut event = WebGestureEvent::new(kind, 0, TimeTicks::default(), device);
+            event.primary_unique_touch_event_id = 1;
+            router.input(QueueGesture::Pending(event, TimeTicks::default())).notification
+        };
+        let screen = GestureDevice::kTouchscreen;
+        assert!(send(Type::kGestureScrollUpdate, GestureDevice::kTouchpad).is_none());
+        assert!(send(Type::kGestureScrollBegin, screen).is_none());
+        let marker = send(Type::kGestureScrollUpdate, screen).unwrap();
+        assert_eq!(marker.packet.Borrow().Event().Event().GetType(), Type::kTouchScrollStarted);
+        assert!(marker.touch.points.is_empty());
+        assert!(marker.touch.compositor_nonblocking);
+        let ids: Vec<_> = marker.ignored_moves.iter().map(|ack| ack.unique_touch_event_id).collect();
+        assert_eq!(ids, [3, 4]);
+        assert!(send(Type::kGestureScrollUpdate, screen).is_none());
+        assert!(send(Type::kGestureScrollEnd, screen).is_none());
+        assert!(send(Type::kGestureScrollBegin, screen).is_none());
+        assert!(send(Type::kGestureScrollUpdate, screen).unwrap().ignored_moves.is_empty());
     }
 
     #[test]

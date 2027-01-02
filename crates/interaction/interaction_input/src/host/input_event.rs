@@ -1025,6 +1025,15 @@ impl TouchPointState {
 }
 
 impl TouchEvent {
+    // ui::GetNextTouchEventId (passthrough_touch_event_queue.cc:136).
+    // Host contacts count from 1. Protocol and browser-generated touches
+    // share the upper half of the id space and never reuse a contact's id.
+    pub fn NextSyntheticId() -> u32 {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT_ID: AtomicU32 = AtomicU32::new(0x8000_0000);
+        NEXT_ID.fetch_add(1, Ordering::Relaxed) | 0x8000_0000
+    }
+
     pub(crate) fn WebType(&self) -> Result<WebEventType, WebInputConversionError> {
         if self.points.len() > WebTouchEvent::kTouchesLengthCap {
             return Err(WebInputConversionError::TouchPointLimitExceeded(

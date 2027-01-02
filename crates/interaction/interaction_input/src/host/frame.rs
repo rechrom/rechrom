@@ -9,7 +9,9 @@ use crate::{
     },
     platform::widget::input::{
         cursor_control_handler::{CursorControlDisposition, CursorControlHandler},
-        frame_aligned_input_queue::{OwnedInputPacket, TouchDisposition, TouchInputRouter},
+        frame_aligned_input_queue::{
+            OwnedInputPacket, TouchDisposition, TouchInputRouter, TouchScrollNotification,
+        },
     },
     public::mojom::input::input_event_result::{InputEventResultSource, InputEventResultState},
     ui::events::gesture_detection::filtered_gesture_provider::GestureTouchActionFilterHandle,
@@ -195,6 +197,7 @@ pub struct WidgetState {
     touch: Option<(TouchInputRouter, GestureTouchActionFilterHandle)>,
     cursor: CursorControlHandler,
     gestures: GestureEventQueue,
+    touch_scroll_started_sent: bool,
 }
 
 pub struct TouchAdmission {
@@ -218,6 +221,7 @@ impl WidgetInputRouter {
                 touch: None,
                 cursor: Default::default(),
                 gestures: GestureEventQueue::ForWidget(),
+                touch_scroll_started_sent: false,
             },
         }
     }
@@ -264,6 +268,7 @@ impl WidgetState {
 
     fn detach(&mut self, generation: u64) -> Vec<GestureEventAck> {
         self.generation = generation;
+        self.touch_scroll_started_sent = false;
         if let Some((router, _)) = &mut self.touch {
             router.Reset();
         }
@@ -379,7 +384,7 @@ impl<F: FnOnce(u32, bool)> RouterInput for AckTouch<F> {
         }
         input
             .touch
-            .as_ref()
+            .as_mut()
             .map_or_else(Vec::new, |(router, _)| router.Ack(ack, scale))
     }
 }
@@ -437,8 +442,14 @@ pub enum QueueGesture {
     Pending(WebGestureEvent, TimeTicks),
 }
 
+#[derive(Default)]
+pub struct QueuedGesture {
+    pub notification: Option<Box<TouchScrollNotification>>,
+    pub dispatch: Option<ForwardedGesture<()>>,
+}
+
 impl RouterInput for QueueGesture {
-    type Output = Option<ForwardedGesture<()>>;
+    type Output = QueuedGesture;
 
     fn apply(self, input: &mut WidgetState) -> Self::Output {
         let (event, now) = match self {
@@ -448,13 +459,37 @@ impl RouterInput for QueueGesture {
                     .as_ref()
                     .is_some_and(|(_, filter)| filter.FilterGeneratedGesture(&mut gesture))
                 {
-                    return None;
+                    return QueuedGesture::default();
                 }
                 (gesture, now)
             }
             Self::Pending(event, now) => (event, now),
         };
-        input.gestures.DebounceOrForwardEvent(event, (), now)
+        // components/input/input_router_impl.cc:192-251. GestureScrollBegin
+        // alone is insufficient: the page can consume every touch move.
+        // Notify Blink before debounce, only on the first unfiltered update.
+        use crate::public::common::input::web_gesture_event::GestureDevice;
+        use crate::public::common::input::web_input_event::Type;
+        let mut notification = None;
+        if event.SourceDevice() == GestureDevice::kTouchscreen {
+            match event.GetType() {
+                Type::kGestureScrollBegin => input.touch_scroll_started_sent = false,
+                Type::kGestureScrollUpdate if !input.touch_scroll_started_sent => {
+                    input.touch_scroll_started_sent = true;
+                    if let Some((router, _)) = &mut input.touch {
+                        notification = router.PrependTouchScrollNotification(
+                            event.primary_unique_touch_event_id,
+                            input.generation,
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        QueuedGesture {
+            notification,
+            dispatch: input.gestures.DebounceOrForwardEvent(event, (), now),
+        }
     }
 }
 
