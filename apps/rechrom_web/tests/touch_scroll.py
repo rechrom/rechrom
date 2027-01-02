@@ -12,14 +12,25 @@ PAGE = """<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>body { margin:0; height:4000px; touch-action:ACTION }</style>
 <body><script>
-const events = [];
+let events = [], cancelable = {}, startY = 0, step = 0;
+function preventMove(e) { e.preventDefault(); }
 for (const type of ['pointerdown', 'pointermove', 'pointercancel', 'pointerup',
-                    'lostpointercapture', 'touchmove', 'touchend']) {
+                    'lostpointercapture', 'touchstart', 'touchmove', 'touchend']) {
   window.addEventListener(type, e => {
     if (BLOCK && type === 'touchmove') e.preventDefault();
+    if (type === 'touchstart') startY = scrollY;
+    if (!(type in cancelable)) cancelable[type] = e.cancelable;
     events.push(type);
     if (type === 'touchend') setTimeout(() => {
-      fetch('/samples?' + encodeURIComponent(JSON.stringify([scrollY, events])));
+      const sample = [scrollY > startY, events, cancelable.touchstart, cancelable.touchmove];
+      if (DYNAMIC && step === 0)
+        window.addEventListener('touchmove', preventMove, {passive: false});
+      if (DYNAMIC && step === 1)
+        window.removeEventListener('touchmove', preventMove);
+      step++;
+      events = [];
+      cancelable = {};
+      fetch('/samples?' + encodeURIComponent(JSON.stringify(sample)));
     }, 200);
   }, {passive: !BLOCK});
 }
@@ -35,6 +46,7 @@ def drag(browser, policy, host=None):
     try:
         html = PAGE.replace("ACTION", "none" if policy == "none" else "auto")
         html = html.replace("BLOCK", "true" if policy == "prevent" else "false")
+        html = html.replace("DYNAMIC", "true" if policy == "auto" else "false")
         page.route("**/welcome.html", lambda r: r.fulfill(content_type="text/html", body=html))
         page.route("**/ready", lambda r: r.fulfill(status=204))
         page.route("**/samples?*", lambda r: r.fulfill(status=204))
@@ -47,22 +59,29 @@ def drag(browser, policy, host=None):
             points = [] if y is None else [dict(x=185, y=y + top, id=1)]
             cdp.send("Input.dispatchTouchEvent", dict(type="touch" + kind, touchPoints=points))
 
-        page.wait_for_timeout(250)
-        touch("Start", 580)
-        for n in range(1, 13):
-            touch("Move", 580 - n * 35)
-            page.wait_for_timeout(50)
-        page.wait_for_timeout(180)
-        with page.expect_request("**/samples?*") as result:
-            touch("End")
-        y, events = json.loads(unquote(result.value.url.split("?", 1)[1]))
-        # Move samples may coalesce. Cancellation must be unique, with no
-        # subsequent pointermove, even though touch events keep flowing.
-        assert "pointermove" in events and "touchmove" in events, events
-        if "pointercancel" in events:
-            tail = events[events.index("pointercancel") + 1:]
-            assert "pointermove" not in tail and "touchmove" in tail, events
-        return y > 0, [e for e in events if e not in ("pointermove", "touchmove")]
+        # Change listeners on the same document and widget, with the same
+        # pointer listeners present throughout all three gestures.
+        results = []
+        for _ in range(3 if policy == "auto" else 1):
+            page.wait_for_timeout(250)
+            touch("Start", 580)
+            for n in range(1, 13):
+                touch("Move", 580 - n * 35)
+                page.wait_for_timeout(50)
+            page.wait_for_timeout(180)
+            with page.expect_request("**/samples?*") as result:
+                touch("End")
+            sample = json.loads(unquote(result.value.url.split("?", 1)[1]))
+            moved, events, start, move = sample
+            # Move samples may coalesce. Cancellation must be unique, with no
+            # subsequent pointermove, even though touch events keep flowing.
+            assert "pointermove" in events and "touchmove" in events, events
+            if "pointercancel" in events:
+                tail = events[events.index("pointercancel") + 1:]
+                assert "pointermove" not in tail and "touchmove" in tail, events
+            sequence = [e for e in events if e not in ("pointermove", "touchmove")]
+            results.append((moved, start, move, sequence))
+        return results
     finally:
         page.close()
 
@@ -72,7 +91,8 @@ if __name__ == "__main__":
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
         for policy in ("auto", "none", "prevent"):
             expected = drag(browser, policy)
-            assert expected[0] == (policy == "auto"), expected
+            moves = [True, False, True] if policy == "auto" else [False]
+            assert [row[0] for row in expected] == moves, expected
             actual = drag(browser, policy, sys.argv[1])
             assert actual == expected, (policy, actual, expected)
             print(policy, actual)

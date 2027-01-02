@@ -516,6 +516,7 @@ impl FrameAlignedInputQueue {
             pending_moves: Default::default(),
             asynchronous: false,
             touch_consumers: std::sync::Weak::new(),
+            passive_start_or_move: std::sync::Weak::new(),
             nonblocking_start: false,
         }
     }
@@ -1126,18 +1127,24 @@ pub struct TouchInputRouter {
     pending_moves: VecDeque<TouchDisposition>,
     asynchronous: bool,
     touch_consumers: std::sync::Weak<AtomicBool>,
+    passive_start_or_move: std::sync::Weak<AtomicBool>,
     nonblocking_start: bool,
 }
 impl TouchInputRouter {
-    pub fn BindTouchConsumers(&mut self, consumers: std::sync::Weak<AtomicBool>) {
+    pub fn BindTouchConsumers(
+        &mut self,
+        consumers: std::sync::Weak<AtomicBool>,
+        passive_start_or_move: std::sync::Weak<AtomicBool>,
+    ) {
         self.touch_consumers = consumers;
+        self.passive_start_or_move = passive_start_or_move;
     }
 
     // InputHandlerProxy::HitTestTouchEvent / HandleTouchStart / HandleTouchMove
     // (input_handler_proxy.cc:1411-1650). Keep dispatching the original
     // packet to Blink, but do not hold the gesture ACK on an unhandled touch.
-    // Until blocking regions cover every listener, require the whole local
-    // root to be listener-free as well as a negative active-tree hit test.
+    // Preserve the live local-root guard until the new tree activates.
+    // Only a listener-free or passive-only root may use a negative hit.
     pub fn HitTestTouchEvent(
         &mut self,
         touch: &mut TouchEvent,
@@ -1151,7 +1158,11 @@ impl TouchInputRouter {
         }
         let eligible = touch.points.len() == 1
             && touch.points[0].pointer_type == PointerType::kTouch
-            && self.touch_consumers.upgrade().is_some_and(|has| !has.load(Ordering::Acquire))
+            && self.touch_consumers.upgrade().is_some_and(|has| {
+                !has.load(Ordering::Acquire)
+                    || self.passive_start_or_move.upgrade()
+                        .is_some_and(|passive| passive.load(Ordering::Acquire))
+            })
             && no_handler_at(touch.points[0].position.x, touch.points[0].position.y);
         self.nonblocking_start = eligible;
         if eligible {

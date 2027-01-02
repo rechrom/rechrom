@@ -105,5 +105,5 @@ pub use crate::event_dispatch_unit::event::{
 
 // core/frame/event_handler_registry.h
 pub use interaction_event_handling::core::frame::event_handler_registry::{
-    EventHandlerRegistryTarget, EventHandlerRegistryTargets,
+    EventHandlerRegistryTarget, EventHandlerRegistryTargets, EventListenerProperties,
 };

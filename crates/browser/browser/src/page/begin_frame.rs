@@ -118,7 +118,7 @@ impl Page {
         let input = self.MainThreadEventQueue()?;
         let mut router = input.TouchRouter();
         if let Some(registry) = self.state.MainFrame().GetEventHandlerRegistry() {
-            router.BindTouchConsumers(registry.TouchConsumers());
+            router.BindTouchConsumers(registry.TouchConsumers(), registry.PassiveTouchStartOrMove());
         }
         Some((router, input.TouchActionFilterHandle()))
     }

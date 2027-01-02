@@ -6,6 +6,7 @@ use crate::{
     actively_scrolling_type::ActivelyScrollingType,
     begin_frame::BeginFrameArgs,
     compositor_commit_data::CompositorCommitData,
+    event_listener_properties::{EventListenerClass, EventListenerProperties},
     input_handler::{InputHandler, InputHandlerClient, InputHandlerView, TouchPanEnd},
     input_handler_types::{
         InputHandlerScrollEndResult, InputHandlerScrollResult, ScrollBeginThreadState,
@@ -92,6 +93,8 @@ input_interface! {
         fn NotifyInputEvent(&self, host: &mut D, fling: bool);
         fn SetNeedsAnimateInput(&self, host: &mut D);
         fn HasBlockingWheelEventHandlerAt(&self, host: &mut D, point: Point) -> bool;
+        // cc/input/input_handler.cc:947-950.
+        fn GetEventListenerProperties(&self, host: &mut D, class: EventListenerClass) -> EventListenerProperties;
         fn EventListenerTypeForTouchStartOrMoveAt(
             &self,
             host: &mut D,

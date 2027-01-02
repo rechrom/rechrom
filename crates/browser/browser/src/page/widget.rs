@@ -240,6 +240,24 @@ impl WebFrameWidget {
     /// (WebFrameWidgetImpl::BindLocalRoot).
     pub(super) fn BindLocalRoot(&self, local_root: &Rc<local_frame::LocalFrame>) {
         *self.local_root.borrow_mut() = Rc::downgrade(local_root);
+        // ChromeClientImpl::SetEventListenerProperties (chrome_client_impl.cc:
+        // 1115-1145) routes the local root registry to this widget's tree.
+        if let Some(registry) = local_root.GetEventHandlerRegistry() {
+            let root = Rc::downgrade(local_root);
+            registry.BindTouchStartOrMoveProperties(Rc::new(move |properties| {
+                use interaction::events::EventListenerProperties as Listener;
+                use compositor_values::event_listener_properties::EventListenerProperties as Cc;
+                let Some(page) = root.upgrade().and_then(|frame| frame.Page()) else { return };
+                if let Some(tree) = page.widget.LayerTree() {
+                    tree.Apply(LayerTreeInput::TouchStartOrMoveListeners(match properties {
+                        Listener::kNone => Cc::kNone,
+                        Listener::kPassive => Cc::kPassive,
+                        Listener::kBlocking => Cc::kBlocking,
+                        Listener::kBlockingAndPassive => Cc::kBlockingAndPassive,
+                    }));
+                }
+            }));
+        }
     }
 
     /// WebFrameWidgetImpl::LocalRootImpl()->GetFrame().

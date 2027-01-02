@@ -6,6 +6,7 @@ use compositor_tree::geometry::{Rect as CompositorRect, Size as CompositorSize};
 use compositor_values::{
     compositor_config::{CompositorConfig, CompositorViewportState},
     surface_id::SurfaceRange,
+    event_listener_properties::{EventListenerClass, EventListenerProperties},
 };
 use layerize::host::{LayerTreeHostClient, ProxyMain, ProxyMainState};
 use layerize::mutation::{LayerizeUpdateInput, LcdTextPreference};
@@ -71,6 +72,8 @@ pub(super) struct LayerTreeView {
     // The layout zoom of the pushed artifact (InputRouter's widget scale).
     input_scale: Cell<f64>,
     viewport_insets: Cell<ViewportInsets>,
+    // A synchronous presenter can start after the first listener was added.
+    initial_touch_listeners: Cell<Option<EventListenerProperties>>,
 }
 
 /// Outside state changes on the main sequence. Presentation and ordered
@@ -78,6 +81,7 @@ pub(super) struct LayerTreeView {
 pub enum LayerTreeInput {
     PageScale(f32, f32, f32),
     ViewportInsets(ViewportInsets),
+    TouchStartOrMoveListeners(EventListenerProperties),
     NeedsAnimate,
     NeedsCommit,
     ScrollAnimation(scroll_animation::compositor_mutation::ScrollAnimationMutation),
@@ -169,6 +173,7 @@ impl LayerTreeView {
             scroll_animation_timeline: Default::default(),
             input_scale: Cell::new(1.0),
             viewport_insets: Cell::new(Default::default()),
+            initial_touch_listeners: Cell::new(None),
         }
     }
 
@@ -202,6 +207,9 @@ impl LayerTreeView {
             features: threaded.property_tree_features,
         });
         self.local_surface_id.set(Some(threaded.local_surface_id));
+        if let Some(properties) = self.initial_touch_listeners.take() {
+            self.Apply(LayerTreeInput::TouchStartOrMoveListeners(properties));
+        }
         Ok(threaded.init)
     }
 
@@ -483,6 +491,19 @@ impl ILayerTreeView for LayerTreeView {
                 self.page_scale.set((scale, minimum, maximum));
             }
             LayerTreeInput::ViewportInsets(insets) => self.viewport_insets.set(insets),
+            LayerTreeInput::TouchStartOrMoveListeners(properties) => {
+                // WebFrameWidgetImpl::SetEventListenerProperties, web_frame_widget_impl.cc:2224-2233.
+                if !self.shut_down.get() {
+                    if let Some(host) = self.host.get() {
+                        host.layerize.borrow_mut().Apply(LayerizeMutation::SetEventListenerProperties {
+                            class: EventListenerClass::kTouchStartOrMove,
+                            properties,
+                        });
+                    } else {
+                        self.initial_touch_listeners.set(Some(properties));
+                    }
+                }
+            }
             LayerTreeInput::NeedsAnimate => {
                 if let Some(host) = self.host.get() {
                     host.endpoint.SetNeedsAnimate(false);

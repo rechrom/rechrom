@@ -26,6 +26,7 @@ impl CompositorInputContext<'_> {
     // input_handler_proxy.cc:1411-1450. Finger contacts use a 1 DIP
     // viewport rect. InputHandler owns the active-tree scale conversion.
     pub fn NoTouchHandlerAt(self, x: f64, y: f64) -> bool {
+        use compositor_input::event_listener_properties::{EventListenerClass, EventListenerProperties};
         use compositor_input::input_handler_types::TouchStartOrMoveEventListenerType;
         use layerize_commit::geometry::Rect;
         if !x.is_finite() || !y.is_finite() {
@@ -46,8 +47,18 @@ impl CompositorInputContext<'_> {
         host.BaseMutable()
             .WithInputHandler(&mut context, |input, runtime| {
                 input.is_some_and(|handler| {
-                    handler.EventListenerTypeForTouchStartOrMoveAt(runtime, rect, None)
-                        == TouchStartOrMoveEventListenerType::kNoHandler
+                    if handler.EventListenerTypeForTouchStartOrMoveAt(runtime, rect, None)
+                        != TouchStartOrMoveEventListenerType::kNoHandler
+                    {
+                        return false;
+                    }
+                    // InputHandlerProxy::HitTestTouchEvent (input_handler_proxy.cc:
+                    // 1484-1512). Until blocking regions cover every target keep
+                    // the conservative fallback for mixed and blocking trees.
+                    matches!(
+                        handler.GetEventListenerProperties(runtime, EventListenerClass::kTouchStartOrMove),
+                        EventListenerProperties::kNone | EventListenerProperties::kPassive
+                    )
                 })
             })
     }

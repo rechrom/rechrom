@@ -97,9 +97,11 @@ struct TargetIdentity {
 #[derive(Default)]
 pub struct EventHandlerRegistryTargets {
     // EventHandlerRegistry::NotifyHandlersChanged (event_handler_registry.cc:
-    // 223-310). Only publish whether the local root needs touch dispatch.
+    // 223-310). Publish listener properties for the local root.
     // The counted targets and listener lifetimes stay on the document thread.
     touch_consumers: Arc<AtomicBool>,
+    passive_start_or_move: Arc<AtomicBool>,
+    start_or_move_changed: RefCell<Option<Rc<dyn Fn(EventListenerProperties)>>>,
     classes_: [RefCell<EventTargetSet>; 11],
     /// NotifyHandlersChanged's per-frame half for each attached Document:
     /// the invalidation the Document's frame installed.
@@ -236,7 +238,37 @@ impl EventHandlerRegistryTargets {
     pub fn TouchConsumers(&self) -> std::sync::Weak<AtomicBool> {
         Arc::downgrade(&self.touch_consumers)
     }
+    // EventHandlerRegistry::NotifyHandlersChanged (event_handler_registry.cc:
+    // 246-261). Pointer events make a passive listener, not a cancelable
+    // touchstart. A blocking listener can coexist with a passive one.
+    fn TouchStartOrMoveProperties(&self) -> EventListenerProperties {
+        use EventHandlerClass::*;
+        let blocking = self.HasEventHandlers(kTouchAction)
+            || self.HasEventHandlers(kTouchStartOrMoveEventBlocking)
+            || self.HasEventHandlers(kTouchStartOrMoveEventBlockingLowLatency);
+        let passive = self.HasEventHandlers(kTouchStartOrMoveEventPassive)
+            || self.HasEventHandlers(kPointerEvent);
+        match (blocking, passive) {
+            (false, false) => EventListenerProperties::kNone,
+            (false, true) => EventListenerProperties::kPassive,
+            (true, false) => EventListenerProperties::kBlocking,
+            (true, true) => EventListenerProperties::kBlockingAndPassive,
+        }
+    }
+    pub fn BindTouchStartOrMoveProperties(&self, notify: Rc<dyn Fn(EventListenerProperties)>) {
+        notify(self.TouchStartOrMoveProperties());
+        self.start_or_move_changed.replace(Some(notify));
+    }
+    pub fn PassiveTouchStartOrMove(&self) -> std::sync::Weak<AtomicBool> {
+        Arc::downgrade(&self.passive_start_or_move)
+    }
     fn NotifyTouchHandlersChanged(&self) {
+        let properties = self.TouchStartOrMoveProperties();
+        // A newly registered blocking handler must be respected even while
+        // the new tree is still waiting for activation.
+        self.passive_start_or_move.store(
+            properties == EventListenerProperties::kPassive, Ordering::Release,
+        );
         self.touch_consumers.store(
             self.HasTouchEventHandlers()
                 || self.HasPointerEventHandlers()
@@ -244,6 +276,9 @@ impl EventHandlerRegistryTargets {
                 || self.HasEventHandlers(EventHandlerClass::kTouchAction),
             Ordering::Release,
         );
+        if let Some(notify) = self.start_or_move_changed.borrow().clone() {
+            notify(properties);
+        }
     }
     pub fn HasPointerRawUpdateEventHandlers(&self) -> bool {
         self.HasEventHandlers(EventHandlerClass::kPointerRawUpdateEvent)
@@ -281,7 +316,10 @@ impl EventHandlerRegistryTargets {
         class: EventHandlerClass,
         target: &EventTargetRef,
     ) {
+        // UpdateEventHandlerInternal (event_handler_registry.cc:128-140)
+        // compares the number of targets, not the number of registrations.
         let mut targets = self.classes_[class.index()].borrow_mut();
+        let old_size = targets.size();
         let key = EventTargetSet::key(target);
         match operation {
             ChangeOperation::kAdd => {
@@ -299,6 +337,9 @@ impl EventHandlerRegistryTargets {
                     }
                 }
             }
+        }
+        if targets.size() == old_size {
+            return;
         }
         drop(targets);
         if !matches!(
@@ -378,10 +419,19 @@ impl EventHandlerRegistryTargets {
     }
 
     fn RemoveTarget(&self, key: usize) {
-        for class in &self.classes_ {
-            class.borrow_mut().entries.remove(&key);
+        // DidRemoveAllEventHandlers (event_handler_registry.cc:204-218)
+        // publishes only after removing the target from every class.
+        let mut changed = false;
+        for (index, class) in self.classes_.iter().enumerate() {
+            if class.borrow_mut().entries.remove(&key).is_some()
+                && index >= EventHandlerClass::kTouchAction.index()
+            {
+                changed = true;
+            }
         }
-        self.NotifyTouchHandlersChanged();
+        if changed {
+            self.NotifyTouchHandlersChanged();
+        }
     }
 }
 
@@ -526,9 +576,18 @@ mod tests {
         assert!(interested());
         token.DidRemoveEventHandler("touchmove", &options);
         assert!(!interested());
+        let properties = Rc::new(RefCell::new(Vec::new()));
+        let log = properties.clone();
+        registry.BindTouchStartOrMoveProperties(Rc::new(move |p| log.borrow_mut().push(p)));
         token.DidAddEventHandler("pointerdown", &options);
         assert!(interested());
+        token.DidAddEventHandler("touchmove", &options);
+        assert!(!registry.PassiveTouchStartOrMove().upgrade().unwrap().load(Ordering::Acquire));
+        token.DidRemoveEventHandler("touchmove", &options);
+        assert!(registry.PassiveTouchStartOrMove().upgrade().unwrap().load(Ordering::Acquire));
         token.DidRemoveAllEventHandlers();
+        use EventListenerProperties::*;
+        assert_eq!(&*properties.borrow(), &[kNone, kPassive, kBlockingAndPassive, kPassive, kNone]);
         assert!(!interested());
         token.DidAddEventHandler("touchstart", &options);
         registry.DocumentDetached(document);
