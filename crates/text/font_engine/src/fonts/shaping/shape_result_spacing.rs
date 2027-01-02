@@ -79,9 +79,11 @@ impl ShapeResultSpacing {
 
     // cpp: font_engine/fonts/shaping/shape_result_spacing.cc:11-38
     pub fn SetSpacingFromDescription(&mut self, description: &FontDescription) -> bool {
+        // ShapeResultSpacing::SetSpacing constructs TextRunLayoutUnit(float),
+        // which truncates toward zero before adding spacing to each cluster.
         self.SetSpacing(
-            TextRunLayoutUnit::FromFloatRound(description.LetterSpacing()),
-            TextRunLayoutUnit::FromFloatRound(description.WordSpacing()),
+            TextRunLayoutUnit::from_f32(description.LetterSpacing()),
+            TextRunLayoutUnit::from_f32(description.WordSpacing()),
         )
     }
 
