@@ -1,12 +1,13 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Element predicates used by more than one computed-style phase.
+use dom::style_document::StyleRelation;
 use dom::persistent_document::{DOMInputType, DOMNamespace};
 use layout_style::style::appearance::AppearanceValue;
 
 // cpp: element.cc:14142-14163 and the HTML element/type overrides of
 // SupportsBaseAppearanceInternal at the pinned Chromium revision.
 pub fn SupportsBaseAppearance(
-    document: &dom::Document,
+    document: &dom::style_document::StyleDocument,
     element: usize,
     appearance: AppearanceValue,
 ) -> bool {
@@ -16,7 +17,7 @@ pub fn SupportsBaseAppearance(
     ) {
         return false;
     }
-    let node = document.Node(element);
+    let node = document.Query(element).node;
     if node.Namespace() != DOMNamespace::kHTML {
         return false;
     }
@@ -42,7 +43,7 @@ pub fn SupportsBaseAppearance(
     {
         return true;
     }
-    document.InputType(element).is_some_and(|input_type| {
+    node.InputType().is_some_and(|input_type| {
         input_type.IsTextFieldInputType()
             || matches!(
                 input_type,
@@ -59,25 +60,25 @@ pub fn SupportsBaseAppearance(
 // cpp: SVGElement::IsOutermostSVGSVGElement. This uses the DOM parent, not
 // flat-tree attachment: an SVG below foreignObject is a new outermost root,
 // while the synthetic SVG of a <use> instance remains an inner viewport.
-pub fn IsOutermostSVG(document: &dom::Document, index: usize) -> bool {
-    let Some(parent) = document.Node(index).Parent() else {
+pub fn IsOutermostSVG(document: &dom::style_document::StyleDocument, index: usize) -> bool {
+    let Some(parent) = document.Traverse(index, StyleRelation::Parent).First() else {
         return true;
     };
     if document
-        .Node(parent)
+        .Query(parent).node
         .IsElement("foreignObject", DOMNamespace::kSVG)
     {
         return true;
     }
     let in_use_shadow_tree = document
-        .ShadowHost(document.TreeScopeRoot(index))
-        .is_some_and(|host| document.Node(host).IsElement("use", DOMNamespace::kSVG));
+        .Traverse(document.TreeScopeRoot(index), StyleRelation::ShadowHost).First()
+        .is_some_and(|host| document.Query(host).node.IsElement("use", DOMNamespace::kSVG));
     if in_use_shadow_tree
         && document
             .ParentOrShadowHostElement(index)
-            .is_some_and(|host| document.Node(host).Namespace() == DOMNamespace::kSVG)
+            .is_some_and(|host| document.Query(host).node.Namespace() == DOMNamespace::kSVG)
     {
         return false;
     }
-    document.Node(parent).Namespace() != DOMNamespace::kSVG
+    document.Query(parent).node.Namespace() != DOMNamespace::kSVG
 }

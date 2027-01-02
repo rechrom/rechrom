@@ -586,7 +586,7 @@ fn translated_apply_matches_document_style_engine_for_ordinary_properties() {
     owner
         .GetDocumentMut()
         .AppendStyleSheet(crate::ParseCSS(source));
-    let mut engine = crate::StyleEngine::new(&owner, Default::default());
+    let mut engine = crate::StyleEngine::for_document(&owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media, &[]).unwrap();
     let target = (0..owner.GetDocument().NodeCount())
         .find(|&index| {

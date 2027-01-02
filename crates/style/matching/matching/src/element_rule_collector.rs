@@ -42,13 +42,14 @@
 // requests kCollectingCSSRules or passes a usage tracker.
 #![allow(non_snake_case, non_camel_case_types)]
 
+use dom::style_document::{StyleNodeState, StyleRelation};
 use style_parser::css_property_value_set::RulePropertySetRef;
 use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use crate::container_query_evaluator::{
     ApplyContainerDependencies, ApplyContainerUnitDependencies, ContainerQueryEvaluator, ContainerSelector,
 };
 use dom::persistent_document::{CompatibilityMode, DOMAttribute, DOMNodeType};
-use dom::Document;
+use dom::style_document::StyleDocument;
 use foundation::{g_star_atom, AtomicString};
 use style_values::{CSSPropertyID, EInsideLink};
 use layout_style::style::computed_style_constants::{IsHighlightPseudoElement, PseudoId};
@@ -119,12 +120,12 @@ impl StyleRecalcContext {
     /// originating element does; an existing pseudo rejects @starting-style
     /// unless DevTools supplies the separate force flag.
     pub fn ForStyleRequest(
-        document: &Document,
+        document: &StyleDocument,
         element: usize,
         pseudo_id: PseudoId,
         size_container: Option<usize>,
     ) -> Self {
-        let resolved = document.ResolvedStyleFor(element);
+        let resolved = document.Query(element).style;
         let has_old_style = match pseudo_id {
             PseudoId::kPseudoIdNone => resolved.is_some(),
             PseudoId::kPseudoIdBefore => resolved.is_some_and(|style| style.before.is_some()),
@@ -152,7 +153,7 @@ impl StyleRecalcContext {
     }
 
     /// Normal element recalc convenience matching StyleRequest::kForElement.
-    pub fn ForElement(document: &Document, element: usize, size_container: Option<usize>) -> Self {
+    pub fn ForElement(document: &StyleDocument, element: usize, size_container: Option<usize>) -> Self {
         Self::ForStyleRequest(document, element, PseudoId::kPseudoIdNone, size_container)
     }
 }
@@ -557,7 +558,7 @@ impl<'r> ContextWithStyleScopeFrame<'r> {
                 break;
             }
             checking.pseudo_element_ancestors.push(pseudo);
-            current = document.Node(pseudo).Parent();
+            current = document.Traverse(pseudo, StyleRelation::Parent).First();
         }
         checking.pseudo_element_ancestors.reverse();
         checking.style_scope_frame = Some(frame);
@@ -583,7 +584,7 @@ impl<'r> ContextWithStyleScopeFrame<'r> {
             && !force;
         let is_host = request
             .scope
-            .and_then(|scope| document.ShadowHost(scope))
+            .and_then(|scope| document.Traverse(scope, StyleRelation::ShadowHost).First())
             .is_some_and(|host| host == element);
         let easy = request.vtt.is_none()
             && !is_host
@@ -1026,7 +1027,7 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
                 }
             }
         }
-        if document.IsVTTElement(element) {
+        if document.Query(element).Has(StyleNodeState::Vtt) {
             for bundle in request.AllRuleSets() {
                 if self.CollectMatchingRulesForList::<STOP>(
                     bundle.rule_set.CuePseudoRules(),
@@ -1060,7 +1061,7 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
                 }
             }
         }
-        if document.Node(element).Type() == DOMNodeType::kElement
+        if document.Query(element).node.Type() == DOMNodeType::kElement
             && selector_document.HasClass(&element)
         {
             for name in selector_document.ClassNamesForElement(element).iter() {
@@ -1128,7 +1129,7 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
             std::sync::LazyLock::new(|| AtomicString::from_str("input"));
         if selector_document.ElementLocalName(&element) == *kInputTag {
             let value = document
-                .Node(element)
+                .Query(element).node
                 .FindAttribute("type")
                 .map(|attribute| selector_document.AttributeAtom(&attribute.value))
                 .unwrap_or_default();
@@ -1567,12 +1568,12 @@ pub enum ShadowRulePass {
     ElementScope(Option<PartNames>),
 }
 
-fn PartAttributeNames(document: &Document, element: usize) -> Option<PartNames> {
+fn PartAttributeNames(document: &StyleDocument, element: usize) -> Option<PartNames> {
     if !document.IsInShadowTree(element) {
         return None;
     }
     let value = &document
-        .Node(element)
+        .Query(element).node
         .AttributesWithoutUpdate()
         .iter()
         .find(|attribute| attribute.local_name == "part" && attribute.namespace_uri.is_empty())?
@@ -1596,7 +1597,7 @@ fn PartAttributeNames(document: &Document, element: usize) -> Option<PartNames> 
 /// retained exportparts NamesMap is queued after matching its own scope and
 /// before advancing to its owner host. An absent or empty map terminates the
 /// chain; names are never implicitly forwarded.
-pub fn PartRuleScopes(document: &Document, element: usize) -> Vec<(usize, PartNames)> {
+pub fn PartRuleScopes(document: &StyleDocument, element: usize) -> Vec<(usize, PartNames)> {
     let Some(mut current_names) = PartAttributeNames(document, element) else {
         return Vec::new();
     };
@@ -1753,7 +1754,7 @@ fn TransferredRules(
 pub fn CollectRuleMatchesInto<'d>(
     matching: &dyn IStyleRuleMatchingEngine,
     inputs: &[RuleSetInput],
-    document: &'d Document,
+    document: &'d StyleDocument,
     element_index: usize,
     selectors: &mut SelectorDocumentState,
     origin: CascadeOrigin,
@@ -1763,7 +1764,7 @@ pub fn CollectRuleMatchesInto<'d>(
     for_serialization: bool,
     preparations: Option<&RuleSetInputPreparationCache>,
 ) -> RuleMatchCollection {
-    let node = document.Node(element_index);
+    let node = document.Query(element_index).node;
     if node.Type() != DOMNodeType::kElement || inputs.is_empty() {
         return RuleMatchCollection::Empty();
     }
@@ -1885,7 +1886,7 @@ pub fn CollectRuleMatchesInto<'d>(
 pub fn CollectShadowRuleMatchesInto(
     matching: &dyn IStyleRuleMatchingEngine,
     inputs: &[RuleSetInput],
-    document: &Document,
+    document: &StyleDocument,
     element_index: usize,
     selectors: &mut SelectorDocumentState,
     scope_root: usize,
@@ -1896,7 +1897,7 @@ pub fn CollectShadowRuleMatchesInto(
     for_serialization: bool,
     preparations: Option<&RuleSetInputPreparationCache>,
 ) -> RuleMatchCollection {
-    let node = document.Node(element_index);
+    let node = document.Query(element_index).node;
     if node.Type() != DOMNodeType::kElement || inputs.is_empty() {
         return RuleMatchCollection::Empty();
     }

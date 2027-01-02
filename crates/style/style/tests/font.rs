@@ -32,7 +32,7 @@ fn computed_style<'a>(owner: &'a dom::DOM, id: &str) -> &'a ComputedStyle {
     }
 }
 fn update(owner: &mut dom::DOM) {
-    let mut engine = StyleEngine::new(owner, Default::default());
+    let mut engine = StyleEngine::for_document(owner, Default::default(), Default::default());
     engine
         .UpdateWith(owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
@@ -63,11 +63,9 @@ fn font_metric_completion_invalidates_only_metric_dependent_styles() {
         }],
         Default::default(),
     );
-    let mut engine = StyleEngine::new(&owner, Default::default());
-    let _ = engine.Apply(
-        &mut owner,
-        style::mutation::StyleMutation::AttachFontEngine(font_engine::FontEngineHandle::new(fonts)),
-    );
+    let inputs = std::rc::Rc::new(style::embedder::StyleEnvironment::default());
+    inputs.SetFontEngine(font_engine::FontEngineHandle::new(fonts));
+    let mut engine = StyleEngine::for_document(&owner, inputs, Default::default());
     let mut recalc = |owner: &mut dom::DOM| {
         engine.UpdateWith(owner, &MediaValuesCachedData::default(), &[]).unwrap();
         assert!(engine.Diagnostics().is_empty(), "{:?}", engine.Diagnostics());

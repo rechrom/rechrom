@@ -32,6 +32,7 @@
 // through the SelectorDocument (Element::GetDocument()) as Blink reads Element.
 #![allow(non_snake_case, non_camel_case_types)]
 
+use dom::style_document::{StyleNodeState, StyleRelation};
 use crate::check_pseudo_has::{
     CheckPseudoHasArgumentContext, CheckPseudoHasArgumentTraversalIterator,
     CheckPseudoHasCacheScope, CheckPseudoHasCacheScopeContext,
@@ -544,7 +545,7 @@ impl<'d> SelectorChecker<'d> {
         }
     }
     fn FindSlotElementInScope(&self, c: &SelectorCheckingContext<'_>) -> Option<usize> {
-        let mut slot = self.document.document().AssignedSlot(c.element);
+        let mut slot = self.document.document().Traverse(c.element, StyleRelation::AssignedSlot).First();
         let Some(scope) = c.tree_scope.as_ref() else {
             return slot;
         };
@@ -552,7 +553,7 @@ impl<'d> SelectorChecker<'d> {
             if self.document.ElementTreeScope(&current) == *scope {
                 return Some(current);
             }
-            slot = self.document.document().AssignedSlot(current);
+            slot = self.document.document().Traverse(current, StyleRelation::AssignedSlot).First();
         }
         None
     }
@@ -1037,7 +1038,7 @@ impl<'d> SelectorChecker<'d> {
                 self.MatchSelector(&next, r)
             }
             kShadowSlot => {
-                if self.document.document().IsSlotSupportingAssignment(c.element) {
+                if self.document.document().Query(c.element).Has(StyleNodeState::Slot) {
                     return kSelectorFailsCompletely;
                 }
                 let Some(slot) = self.FindSlotElementInScope(c) else {
@@ -1554,20 +1555,20 @@ impl<'d> SelectorChecker<'d> {
         let e = pseudo.as_ref().unwrap_or(e);
         self.document
             .ProbeForcePseudoState(e, PseudoType::kPseudoFocus)
-            || (self.document.document().IsElementFocused(*e) && self.IsFrameFocused(e))
+            || (self.document.document().Query(*e).Has(StyleNodeState::Focus) && self.IsFrameFocused(e))
     }
     pub fn MatchesFocusVisiblePseudoClass(&self, e: &usize) -> bool {
         let b = &self.document;
         if b.ProbeForcePseudoState(e, PseudoType::kPseudoFocusVisible) {
             return true;
         }
-        if !b.document().IsElementFocused(*e) || !self.IsFrameFocused(e) {
+        if !b.document().Query(*e).Has(StyleNodeState::Focus) || !self.IsFrameFocused(e) {
             return false;
         }
         if !b
             .FocusedElement(e)
             .is_some_and(|focused| focused == *e)
-            && b.document().ShadowRoot(*e).is_some()
+            && b.document().Traverse(*e, StyleRelation::ShadowRoot).First().is_some()
             && !b.ShadowRootIsUserAgent(e)
         {
             return false;
@@ -2050,7 +2051,7 @@ impl<'d> SelectorChecker<'d> {
         }
         let _scope = CheckPseudoHasCacheScope::new(b);
         let shadow = selector.HasArgumentMatchInShadowTree();
-        if shadow && !b.document().ShadowRoot(*e).is_some() {
+        if shadow && !b.document().Traverse(*e, StyleRelation::ShadowRoot).First().is_some() {
             return false;
         }
         let list = selector.SelectorList().expect(":has selector list");
@@ -2478,9 +2479,9 @@ impl<'d> SelectorChecker<'d> {
                 }
                 selector.MatchNth(self.NthIndex(e, p, list.as_deref(), c))
             }
-            kPseudoSelectContainsInput => b.ElementIs(e, C::Select) && b.document().NumDescendantInputs(*e) > 0,
+            kPseudoSelectContainsInput => b.ElementIs(e, C::Select) && b.document().Query(*e).Has(StyleNodeState::ContainsInput),
             kPseudoSelectHasSlottedButton => {
-                b.ElementIs(e, C::Select) && b.document().SelectSlottedButton(*e).is_some()
+                b.ElementIs(e, C::Select) && b.document().Traverse(*e, StyleRelation::SelectSlottedButton).First().is_some()
             }
             kPseudoTarget => {
                 b.ProbeForcePseudoState(e, p)
@@ -2512,7 +2513,7 @@ impl<'d> SelectorChecker<'d> {
                 if Self::ImpactsSubject(c) {
                     r.SetFlag(MatchFlag::kAffectedByDrag);
                 }
-                b.document().IsNodeDragged(*e)
+                b.document().Query(*e).Has(StyleNodeState::Dragged)
             }
             kPseudoFocus => {
                 self.MarkInteractiveImpact(
@@ -2542,25 +2543,25 @@ impl<'d> SelectorChecker<'d> {
                 if Self::ImpactsSubject(c) {
                     r.SetFlag(MatchFlag::kAffectedByFocusWithin);
                 }
-                b.ProbeForcePseudoState(e, p) || b.document().HasElementFocusWithin(*e)
+                b.ProbeForcePseudoState(e, p) || b.document().Query(*e).Has(StyleNodeState::FocusWithin)
             }
             kPseudoActiveOption => {
                 if !b.ElementIs(e, C::Option) {
                     return false;
                 }
                 if b.FeatureEnabled(e, SelectorRuntimeFeature::CustomizableCombobox) {
-                    if let Some(owner) = b.document().OptionOwnerDataList(*e) {
+                    if let Some(owner) = b.document().Traverse(*e, StyleRelation::OptionOwnerDataList).First() {
                         return b
                             .document()
-                            .ActiveOption(owner)
+                            .Traverse(owner, StyleRelation::ActiveOption).First()
                             .is_some_and(|option| option == element);
                     }
                 }
                 if b.FeatureEnabled(e, SelectorRuntimeFeature::FilterableSelect) {
-                    if let Some(owner) = b.document().OptionOwnerSelect(*e) {
+                    if let Some(owner) = b.document().Traverse(*e, StyleRelation::OptionOwnerSelect).First() {
                         return b
                             .document()
-                            .ActiveOption(owner)
+                            .Traverse(owner, StyleRelation::ActiveOption).First()
                             .is_some_and(|option| option == element);
                     }
                 }
@@ -2571,7 +2572,7 @@ impl<'d> SelectorChecker<'d> {
                     b.FeatureEnabled(e, SelectorRuntimeFeature::CustomizableCombobox)
                         || b.FeatureEnabled(e, SelectorRuntimeFeature::FilterableSelect)
                 );
-                b.ElementIs(e, C::Option) && b.document().OptionIsFiltered(*e)
+                b.ElementIs(e, C::Option) && b.document().Query(*e).Has(StyleNodeState::Filtered)
             }
             kPseudoInterestSource => b.HasInterest(e),
             kPseudoInterestTarget => b.InterestInvoker(e).is_some(),
@@ -2603,17 +2604,17 @@ impl<'d> SelectorChecker<'d> {
                 }
                 b.ProbeForcePseudoState(e, p)
                     || if p == kPseudoHover {
-                        b.document().IsElementHovered(*e)
+                        b.document().Query(*e).Has(StyleNodeState::Hover)
                     } else {
-                        b.document().IsElementActive(*e)
+                        b.document().Query(*e).Has(StyleNodeState::Active)
                     }
             }
             kPseudoEnabled => self
                 .ForcedStatePair(e, p, kPseudoDisabled)
-                .unwrap_or_else(|| b.document().MatchesEnabledPseudoClass(*e)),
+                .unwrap_or_else(|| b.document().Query(*e).Has(StyleNodeState::Enabled)),
             kPseudoDisabled => self
                 .ForcedStatePair(e, p, kPseudoEnabled)
-                .unwrap_or_else(|| b.document().MatchesDisabledPseudoClass(*e)),
+                .unwrap_or_else(|| b.document().Query(*e).Has(StyleNodeState::Disabled)),
             kPseudoReadOnly => self
                 .ForcedStatePair(e, p, kPseudoReadWrite)
                 .unwrap_or_else(|| b.MatchesReadOnly(e)),
@@ -2622,27 +2623,33 @@ impl<'d> SelectorChecker<'d> {
                 .unwrap_or_else(|| b.MatchesReadWrite(e)),
             kPseudoOptional => self
                 .ForcedStatePair(e, p, kPseudoRequired)
-                .unwrap_or_else(|| b.document().IsOptionalFormControl(*e)),
+                .unwrap_or_else(|| b.document().Query(*e).Has(StyleNodeState::Optional)),
             kPseudoRequired => self
                 .ForcedStatePair(e, p, kPseudoOptional)
-                .unwrap_or_else(|| b.document().IsRequiredFormControl(*e)),
+                .unwrap_or_else(|| b.document().Query(*e).Has(StyleNodeState::Required)),
             kPseudoUserInvalid => {
                 self.ForcedStatePair(e, p, kPseudoUserValid)
                     .unwrap_or_else(|| {
-                        b.ElementIs(e, C::FormControlWithState) && b.document().MatchesUserValidityPseudoClass(*e, false)
+                        b.ElementIs(e, C::FormControlWithState) && b.document().Query(*e).Has(StyleNodeState::UserInvalid)
                     })
             }
             kPseudoUserValid => self
                 .ForcedStatePair(e, p, kPseudoUserInvalid)
                 .unwrap_or_else(|| {
-                    b.ElementIs(e, C::FormControlWithState) && b.document().MatchesUserValidityPseudoClass(*e, true)
+                    b.ElementIs(e, C::FormControlWithState) && b.document().Query(*e).Has(StyleNodeState::UserValid)
                 }),
             kPseudoValid => self
                 .ForcedStatePair(e, p, kPseudoInvalid)
-                .unwrap_or_else(|| b.document().MatchesValidityPseudoClasses(*e) && b.document().IsValidElementForStyle(*e)),
+                .unwrap_or_else(|| {
+                    let view = b.document().Query(*e);
+                    view.Has(StyleNodeState::SupportsValidity) && view.Has(StyleNodeState::Valid)
+                }),
             kPseudoInvalid => self
                 .ForcedStatePair(e, p, kPseudoValid)
-                .unwrap_or_else(|| b.document().MatchesValidityPseudoClasses(*e) && !b.document().IsValidElementForStyle(*e)),
+                .unwrap_or_else(|| {
+                    let view = b.document().Query(*e);
+                    view.Has(StyleNodeState::SupportsValidity) && !view.Has(StyleNodeState::Valid)
+                }),
             kPseudoInRange => self
                 .ForcedStatePair(e, p, kPseudoOutOfRange)
                 .unwrap_or_else(|| b.IsInRange(e)),
@@ -2655,11 +2662,12 @@ impl<'d> SelectorChecker<'d> {
                     return true;
                 }
                 if b.ElementIs(e, C::Input) {
-                    b.document().ControlChecked(*e) && !b.document().ShouldAppearIndeterminate(*e)
+                    let view = b.document().Query(*e);
+                    view.Has(StyleNodeState::Checked) && !view.Has(StyleNodeState::Indeterminate)
                 } else if b.ElementIs(e, C::Option) {
-                    b.document().OptionSelected(*e)
+                    b.document().Query(*e).Has(StyleNodeState::Selected)
                 } else {
-                    b.ElementIs(e, C::MenuItem) && b.document().ControlChecked(*e)
+                    b.ElementIs(e, C::MenuItem) && b.document().Query(*e).Has(StyleNodeState::Checked)
                 }
             }
             kPseudoTargetCurrent => {
@@ -2707,7 +2715,7 @@ impl<'d> SelectorChecker<'d> {
                     false
                 }
             }
-            kPseudoIndeterminate => b.ProbeForcePseudoState(e, p) || b.document().ShouldAppearIndeterminate(*e),
+            kPseudoIndeterminate => b.ProbeForcePseudoState(e, p) || b.document().Query(*e).Has(StyleNodeState::Indeterminate),
             kPseudoRoot => b
                 .DocumentElement(e)
                 .is_some_and(|root| root == element),
@@ -2717,7 +2725,7 @@ impl<'d> SelectorChecker<'d> {
                 .is_some_and(|source| source == element),
             kPseudoLang => {
                 let language = if b.ElementIs(e, C::VTT) {
-                    b.document().VTTLanguage(*e)
+                    b.document().Query(*e).node.VTTLanguage()
                 } else {
                     b.ComputeInheritedLanguage(e)
                 };
@@ -2751,7 +2759,10 @@ impl<'d> SelectorChecker<'d> {
                 b.CachedDirectionIsRtl(e) == rtl
             }
             kPseudoPopoverOpen => {
-                b.ElementIs(e, C::HTMLElement) && b.document().IsPopover(*e) && b.document().PopoverOpen(*e)
+                b.ElementIs(e, C::HTMLElement) && {
+                    let view = b.document().Query(*e);
+                    view.Has(StyleNodeState::Popover) && view.Has(StyleNodeState::PopoverOpen)
+                }
             }
             kPseudoOpen => {
                 if b.ProbeForcePseudoState(e, p) {
@@ -2760,7 +2771,7 @@ impl<'d> SelectorChecker<'d> {
                 if b.ElementIs(e, C::Dialog) || b.ElementIs(e, C::Details) {
                     b.HasOpenAttribute(e)
                 } else if b.ElementIs(e, C::Select) {
-                    b.document().SelectPopupIsVisible(*e)
+                    b.document().Query(*e).Has(StyleNodeState::SelectPopupVisible)
                 } else if b.ElementIs(e, C::Input) {
                     b.IsPickerVisible(e)
                 } else {
@@ -2788,7 +2799,7 @@ impl<'d> SelectorChecker<'d> {
                     )
                 })
             }
-            kPseudoFullscreen | kPseudoFullScreen => b.document().FullscreenFlag(*e),
+            kPseudoFullscreen | kPseudoFullScreen => b.document().Query(*e).Has(StyleNodeState::Fullscreen),
             kPseudoPermissionGranted => {
                 assert!(
                     b.FeatureEnabled(e, SelectorRuntimeFeature::GeolocationElement)
@@ -2797,26 +2808,26 @@ impl<'d> SelectorChecker<'d> {
                 );
                 b.ElementIs(e, C::Capability) && b.Granted(e)
             }
-            kPseudoPlaying => b.ElementIs(e, C::Media) && !b.document().MediaElementState(*e).paused.get(),
-            kPseudoPaused => b.ElementIs(e, C::Media) && b.document().MediaElementState(*e).paused.get(),
+            kPseudoPlaying => b.ElementIs(e, C::Media) && !b.document().Query(*e).Has(StyleNodeState::Paused),
+            kPseudoPaused => b.ElementIs(e, C::Media) && b.document().Query(*e).Has(StyleNodeState::Paused),
             kPseudoVolumeLocked => false,
             kPseudoXrOverlay => b.IsXrOverlay(e) && b.IsFullscreenElement(e),
-            kPseudoFutureCue => b.ElementIs(e, C::VTT) && !b.document().VTTIsPastNode(*e),
-            kPseudoPastCue => b.ElementIs(e, C::VTT) && b.document().VTTIsPastNode(*e),
+            kPseudoFutureCue => b.ElementIs(e, C::VTT) && !b.document().Query(*e).Has(StyleNodeState::PastCue),
+            kPseudoPastCue => b.ElementIs(e, C::VTT) && b.document().Query(*e).Has(StyleNodeState::PastCue),
             kPseudoScope => self.CheckPseudoScope(c, r),
             kPseudoHostContext | kPseudoHost => false,
             kPseudoSpatialNavigationFocus => {
                 b.ElementIs(e, C::Option) && b.SpatialNavigationFocused(e) && self.IsFrameFocused(e)
             }
-            kPseudoHasDatalist => b.ElementIs(e, C::Input) && b.document().InputHasDataList(*e),
+            kPseudoHasDatalist => b.ElementIs(e, C::Input) && b.document().Query(*e).Has(StyleNodeState::HasDataList),
             kPseudoHasOpenMenuitem => {
                 b.ElementIs(e, C::MenuOwner)
                     && b.MenuOwnerItems(e).iter().any(|item| b.IsSubmenuOpen(item))
             }
             kPseudoIsHtml => b.IsInHTMLDocument(e),
-            kPseudoListBox => b.ElementIs(e, C::Select) && !b.document().SelectUsesMenuList(*e),
+            kPseudoListBox => b.ElementIs(e, C::Select) && !b.document().Query(*e).Has(StyleNodeState::MenuList),
             kPseudoMultiSelectFocus => {
-                b.ElementIs(e, C::Option) && b.document().OptionMultiSelectFocused(*e) && self.IsFrameFocused(e)
+                b.ElementIs(e, C::Option) && b.document().Query(*e).Has(StyleNodeState::MultiSelectFocused) && self.IsFrameFocused(e)
             }
             kPseudoHostHasNonAutoAppearance => {
                 if b.ContainingShadowRootIsUserAgent(e) != Some(true) {
@@ -2830,12 +2841,12 @@ impl<'d> SelectorChecker<'d> {
                 c.previously_matched_pseudo_element == PseudoId::kPseudoIdSelection
                     && !b.PageIsActive(e)
             }
-            kPseudoState => b.document().DidAttachElementInternals(*e) && b.InternalsHasState(e, &selector.Argument()),
+            kPseudoState => b.document().Query(*e).Has(StyleNodeState::HasInternals) && b.InternalsHasState(e, &selector.Argument()),
             kPseudoHorizontal | kPseudoVertical | kPseudoDecrement | kPseudoIncrement
             | kPseudoStart | kPseudoEnd | kPseudoDoubleButton | kPseudoSingleButton
             | kPseudoNoButton | kPseudoCornerPresent => false,
             kPseudoModal => {
-                b.IsFullscreenElement(e) || (b.ElementIs(e, C::Dialog) && b.document().DialogIsModal(*e))
+                b.IsFullscreenElement(e) || (b.ElementIs(e, C::Dialog) && b.document().Query(*e).Has(StyleNodeState::Modal))
             }
             kPseudoHas => self.CheckPseudoHas(c, r),
             kPseudoRelativeAnchor => c
@@ -2857,7 +2868,7 @@ impl<'d> SelectorChecker<'d> {
             }
             kPseudoPlaceholderShown => {
                 b.ProbeForcePseudoState(e, p)
-                    || (b.ElementIs(e, C::TextControl) && b.document().TextControlPlaceholderIsVisible(*e))
+                    || (b.ElementIs(e, C::TextControl) && b.document().Query(*e).Has(StyleNodeState::PlaceholderVisible))
             }
             kPseudoToolFormActive => b.ElementIs(e, C::Form) && b.MatchesToolFormActive(e),
             kPseudoUnbounded => b.ElementIs(e, C::HTMLElement) && b.IsUnboundedElementActive(e),
@@ -2865,17 +2876,17 @@ impl<'d> SelectorChecker<'d> {
                 b.ElementIs(e, C::FormControl) && b.MatchesToolSubmitActive(e)
             }
             kPseudoFullPageMedia => b.IsMediaDocument(e),
-            kPseudoDefault => b.document().MatchesDefaultPseudoClass(*e),
+            kPseudoDefault => b.document().Query(*e).Has(StyleNodeState::DefaultControl),
             kPseudoTextField => b.ElementIs(e, C::Input) && b.IsTextField(e),
-            kPseudoDialogInTopLayer => b.document().IsDialogInTopLayer(*e),
-            kPseudoPopoverInTopLayer => b.document().IsPopoverInTopLayer(*e),
+            kPseudoDialogInTopLayer => b.document().Query(*e).Has(StyleNodeState::DialogInTopLayer),
+            kPseudoPopoverInTopLayer => b.document().Query(*e).Has(StyleNodeState::PopoverInTopLayer),
             kPseudoOverscrollOpen => b.MatchesOverscrollOpen(e),
-            kPseudoFullScreenAncestor => b.document().ContainsFullscreenElement(*e),
+            kPseudoFullScreenAncestor => b.document().Query(*e).Has(StyleNodeState::ContainsFullscreen),
             kPseudoPictureInPicture => b.IsPictureInPicture(e),
-            kPseudoSeeking => b.ElementIs(e, C::Media) && b.document().MediaElementState(*e).seeking.get(),
-            kPseudoBuffering => b.ElementIs(e, C::Media) && b.document().MediaMatchesBufferingPseudo(*e),
-            kPseudoStalled => b.ElementIs(e, C::Media) && b.document().MediaMatchesStalledPseudo(*e),
-            kPseudoMuted => b.ElementIs(e, C::Media) && b.document().MediaMuted(*e),
+            kPseudoSeeking => b.ElementIs(e, C::Media) && b.document().Query(*e).Has(StyleNodeState::Seeking),
+            kPseudoBuffering => b.ElementIs(e, C::Media) && b.document().Query(*e).Has(StyleNodeState::Buffering),
+            kPseudoStalled => b.ElementIs(e, C::Media) && b.document().Query(*e).Has(StyleNodeState::Stalled),
+            kPseudoMuted => b.ElementIs(e, C::Media) && b.document().Query(*e).Has(StyleNodeState::Muted),
             kPseudoVideoPersistent => b.ElementIs(e, C::Video) && b.VideoPersistent(e),
             kPseudoVideoPersistentAncestor => b.ContainsPersistentVideo(e),
             kPseudoDefined => b.IsDefined(e),

@@ -56,7 +56,7 @@ impl SelectorDependencies {
         }
     }
 
-    pub fn ForSheets(document: &Document, sheets: &[(Rc<CSSStyleSheet>, CascadeOrigin)]) -> Self {
+    pub fn ForSheets(document: &StyleDocument, sheets: &[(Rc<CSSStyleSheet>, CascadeOrigin)]) -> Self {
         let context = SelectorParserContext {
             html: true,
             quirks: document.GetCompatibilityMode()
@@ -160,7 +160,7 @@ impl InteractionInvalidation {
     /// Invalidations stage consumes these roots with its compiled pseudo data.
     pub(super) fn PseudoStateChangedForElement(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         id: u64,
         pseudo: PseudoType,
     ) {
@@ -184,7 +184,7 @@ impl InteractionInvalidation {
         &mut self,
         selectors: &RefCell<SelectorDocumentState>,
         rule_sets: ActiveRuleSets<'_>,
-        document: &Document,
+        document: &StyleDocument,
         id: u64,
         pseudo: PseudoType,
     ) {
@@ -194,7 +194,7 @@ impl InteractionInvalidation {
             return;
         };
         let style = document
-            .ResolvedStyleFor(index)
+            .Query(index).style
             .and_then(|style| unsafe { style.computed_style_owner.Get().as_ref() });
         let selectors = selectors.borrow();
         let subject = selectors.SubjectMatchFlags(index);

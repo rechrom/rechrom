@@ -183,7 +183,7 @@ fn style_children_independently_change_committed_results_across_navigation() {
             let probe = Probe::default();
             let mut rendering = navigation_engines();
             let style = crate::style_instances(
-                &rendering.initial.document.borrow(),
+                rendering.initial.document.arena(),
                 components(branch, probe.clone()),
             );
             rendering.initial.SetTestStyle(style);

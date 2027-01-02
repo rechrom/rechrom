@@ -57,7 +57,7 @@ pub struct CascadeEffects {
 pub struct CascadeTarget<'a, 's>(pub(crate) &'a StyleResolverState<'s>);
 
 impl CascadeTarget<'_, '_> {
-    pub fn Element(&self) -> Option<(&dom::Document, dom::Element)> {
+    pub fn Element(&self) -> Option<(&dom::style_document::StyleDocument, dom::Element)> {
         let document = self.0.Document()?;
         Some((
             document,

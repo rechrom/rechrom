@@ -9,7 +9,7 @@ use cssom::css_style_sheet::CSSStyleSheet;
 use dom::{
     persistent_document::{CompatibilityMode, DOMNodeType, StyleChangeType},
     style_state::StyleChange,
-    Document,
+    style_document::StyleDocument,
 };
 use foundation::{AtomicString, TrustedIdentityHashMap};
 use matching::retained_rule_signature::RetainedRuleSignature;
@@ -18,7 +18,7 @@ use matching::{
     selector_document::SelectorDocumentState,
 };
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
-use style_invalidation::dirty_path_visit_set::DirtyPathVisitSet;
+use style_invalidation::style_recalc_root::StyleRecalcRoot;
 use style_invalidation::{
     pending_invalidations::PendingInvalidations,
     tree::{AddSubtree, ConnectedElement, ConnectedElements, FlatTreeStyleParentElement},

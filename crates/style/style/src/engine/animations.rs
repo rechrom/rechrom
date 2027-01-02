@@ -186,7 +186,7 @@ impl CSSAnimations {
     /// inactive one finishes at the element's next transition update.
     pub(super) fn TransitionStyleChanged(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         old: Option<&ResolvedNodeStyle>,
         new: &ResolvedNodeStyle,
@@ -203,7 +203,7 @@ impl CSSAnimations {
         };
         let after = unsafe { &*new_style.GetBaseComputedStyleOrThis() };
         let transition_data = unsafe { after.Transitions().Get().as_ref() };
-        let node_id = document.Node(index).Id();
+        let node_id = document.Query(index).node.Id();
         let has_transitions = self.transitioning.contains_key(&node_id);
         // No CSSTransitionData ("transition: all 0s") and no running
         // transition: nothing to start or cancel.
@@ -215,8 +215,7 @@ impl CSSAnimations {
         // Document without a RenderBlockingResourceManager never records
         // the begin (Rechrom keeps rendering_has_begun_ on that owner); it
         // renders from its first lifecycle.
-        let rendering_had_begun = document.RenderingHasBegun()
-            || document.GetRenderBlockingResourceManager().is_none();
+        let rendering_had_begun = document.RenderingReadyForAnimations();
         let old_style = old.and_then(computed).filter(|_| rendering_had_begun);
         let Some(old_style) = old_style else {
             if has_transitions {
@@ -268,7 +267,7 @@ impl DocumentStyleEngine {
     /// animation.
     pub(super) fn UpdatePendingCSSAnimations(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         media: &MediaValuesCachedData,
         environment_variables: Option<&dyn EnvironmentVariableResolver>,
     ) {
@@ -347,9 +346,9 @@ impl DocumentStyleEngine {
             if !seen.insert(index) || index >= document.NodeCount() {
                 continue;
             }
-            let node_id = document.Node(index).Id();
+            let node_id = document.Query(index).node.Id();
             let style = ConnectedElement(document, index)
-                .then(|| document.ResolvedStyleFor(index))
+                .then(|| document.Query(index).style)
                 .flatten()
                 .and_then(|style| unsafe { style.computed_style_owner.Get().as_ref() });
             let data = style.and_then(|style| unsafe { style.Animations().Get().as_ref() });
@@ -404,7 +403,7 @@ struct KeyframesRules {
 impl KeyframesRules {
     fn Collect(
         engine: &mut DocumentStyleEngine,
-        document: &Document,
+        document: &StyleDocument,
         media: &MediaValuesCachedData,
     ) -> Self {
         let sheets = engine.active_sheets.clone();
@@ -456,7 +455,7 @@ impl KeyframesRules {
     /// then the document's, then the user-agent rules.
     fn Find(
         &self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         name: &str,
     ) -> Option<&Rc<crate::parsed_style_sheet::ConcreteKeyframes>> {
@@ -478,7 +477,7 @@ impl KeyframesRules {
 /// element and its position in the animation list.
 fn CalculateAnimationUpdate(
     engine: &DocumentStyleEngine,
-    document: &Document,
+    document: &StyleDocument,
     index: usize,
     node_id: u64,
     data: &CSSAnimationData,
@@ -790,7 +789,7 @@ fn ComputedValueText(property: CSSPropertyID, style: &ComputedStyle) -> Option<s
 /// ancestor's base (after-change) value, as EnsureAfterChangeStyle
 /// re-resolves the chain with ResolveBaseStyle.
 fn AncestorAfterChangeInheritedValue(
-    document: &Document,
+    document: &StyleDocument,
     index: usize,
     property: CSSPropertyID,
     name: &str,
@@ -802,27 +801,27 @@ fn AncestorAfterChangeInheritedValue(
             .flatten()
             .any(|declaration| declaration.property == name)
     };
-    let mut ancestor = document.FlatTreeParent(index);
+    let mut ancestor = document.Traverse(index, dom::style_document::StyleRelation::FlatParent).First();
     while let Some(current) = ancestor {
-        if document.Node(current).Type() != DOMNodeType::kElement {
+        if document.Query(current).node.Type() != DOMNodeType::kElement {
             return None;
         }
         let style = document
-            .ResolvedStyleFor(current)
+            .Query(current).style
             .and_then(|resolved| unsafe { resolved.computed_style_owner.Get().as_ref() })?;
         // The value was overridden below this ancestor: no ancestor
         // animation reaches the element.
         if ComputedValueText(property, style).as_deref() != Some(value) {
             return None;
         }
-        let ancestor_id = document.Node(current).Id();
+        let ancestor_id = document.Query(current).node.Id();
         if names_property(document.TransitionStyles(ancestor_id))
             || names_property(document.AnimationStyles(ancestor_id))
         {
             let base = unsafe { &*style.GetBaseComputedStyleOrThis() };
             return ComputedValueText(property, base);
         }
-        ancestor = document.FlatTreeParent(current);
+        ancestor = document.Traverse(current, dom::style_document::StyleRelation::FlatParent).First();
     }
     None
 }
@@ -840,7 +839,7 @@ fn AncestorAfterChangeInheritedValue(
 /// (discrete, needing allow-discrete rendering of display:none) are not
 /// transitioned here.
 fn CalculateTransitionUpdate(
-    document: &Document,
+    document: &StyleDocument,
     index: usize,
     node_id: u64,
     before: &ComputedStyle,

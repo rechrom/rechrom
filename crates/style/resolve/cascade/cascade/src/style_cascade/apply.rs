@@ -59,7 +59,7 @@ pub struct StyleCascadeInputs<'a> {
     /// The retained DOM owner used by element-specific cascade callbacks.
     /// `subject_node` is an arena index in this document; keeping the pair
     /// inside Style avoids projecting HTML element behavior into CSS text.
-    pub document: Option<&'a dom::Document>,
+    pub document: Option<&'a dom::style_document::StyleDocument>,
     pub media: MediaValuesCachedData,
     pub base: ComputedStyleHandle,
     pub parent: Option<ComputedStyleHandle>,

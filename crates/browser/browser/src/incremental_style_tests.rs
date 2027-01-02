@@ -61,15 +61,10 @@ fn update_with_environment(
     heap.DeferCollection();
     // The Document's one StyleEngine, kept across its updates: a new engine
     // has no active sheets or RuleSets and recalculates every element.
-    let engine = crate::page::lifecycle::test_support::FixtureStyleEngine(owner, |document| {
-        StyleEngine::new(document, Default::default())
-    });
+    let (engine, inputs) = crate::page::lifecycle::test_support::FixtureStyleEngine(owner, |_| {});
+    inputs.SetMedia(environment.clone());
     let mut engine = engine.borrow_mut();
-    let _ = engine.Apply(
-        owner,
-        style::mutation::StyleMutation::MediaChanged(environment.clone()),
-    );
-    engine.Update(owner).expect("style update");
+    engine.RecalcStyleForDocument(owner).expect("style update");
 }
 /// base::ValuesEquivalent over two ComputedStyle owners: the same object or
 /// equal values (ComputedStyle::operator==).

@@ -176,7 +176,7 @@ pub trait LayoutQueries:
     /// CustomScrollbar calls UpdateScrollbarParts / UpdateScrollbarPart,
     /// custom_scrollbar.cc:86-135, and PaintLayerScrollableArea::
     /// UpdateScrollCornerStyle). The caller resolves each part through
-    /// `StyleEngine::StyleForScrollbarPart` and answers with
+    /// `StyleQueries::Scrollbar` and answers with
     /// `LayoutMutation::CustomScrollbarStyles`.
     fn PendingCustomScrollbarStyleRequests(
         &self,

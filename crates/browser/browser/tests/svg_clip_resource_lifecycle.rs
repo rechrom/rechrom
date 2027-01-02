@@ -433,9 +433,9 @@ fn canonical_inherited_reference_keeps_originating_scope_across_shadow_root() {
         let own_id = document.Node(own).Id();
         let inherited_id = document.Node(inherited).Id();
         let shadow_scope = document.SVGResourceScope(own);
-        let mut style_engine = style::StyleEngine::new(&owner, Default::default());
+        let mut style_engine = style::StyleEngine::for_document(&owner, Default::default(), Default::default());
         style_engine
-            .Update(&mut owner)
+            .RecalcStyleForDocument(&mut owner)
             .unwrap();
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
@@ -585,9 +585,9 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_clip_resource() {
             ..Default::default()
         }]
         .into();
-        let mut styles = style::StyleEngine::new(&owner, Default::default());
+        let mut styles = style::StyleEngine::for_document(&owner, Default::default(), Default::default());
         styles
-            .Update(&mut owner)
+            .RecalcStyleForDocument(&mut owner)
             .unwrap();
         support::layout_environment::ApplyFixtureEnvironment(&mut engine, owner.GetDocument(), &constraints);
         owner.EmitLayoutMutations(&Default::default(), |document, m| !engine.UpdateTree(document, m).is_empty());
@@ -646,7 +646,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_clip_resource() {
             },
         );
         styles
-            .Update(&mut owner)
+            .RecalcStyleForDocument(&mut owner)
             .unwrap();
         assert!(owner.EmitPaintInputs(label_id, &Default::default(), |document, m| !engine.UpdateTree(document, m).is_empty()));
         assert!(engine.UpdateFrame(layout::mutation::FrameUpdate::PaintInputs(owner.GetDocument(), layout::lifecycle::PrePaintInputUpdate::PendingNodes)).paint);
@@ -673,7 +673,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_clip_resource() {
             },
         );
         styles
-            .Update(&mut owner)
+            .RecalcStyleForDocument(&mut owner)
             .unwrap();
         assert!(owner.EmitPaintInputs(label_id, &Default::default(), |document, m| !engine.UpdateTree(document, m).is_empty()));
         assert!(engine.UpdateFrame(layout::mutation::FrameUpdate::PaintInputs(owner.GetDocument(), layout::lifecycle::PrePaintInputUpdate::PendingNodes)).paint);
@@ -768,18 +768,14 @@ mod resource_filter_data {
     /// and layout update; None when the reference names no filter.
     fn filter_data(owner: &mut dom::DOM, client: u64) -> Option<Arc<SvgFilterGraph>> {
         use layout::LayoutEngine;
-        let mut style = style::StyleEngine::new(owner, Default::default());
-        let _ = style.Apply(
-            owner,
-            style::mutation::StyleMutation::MediaChanged(
-                style::media_queries::media_values_cached::MediaValuesCachedData {
-                    viewport_width: 320.,
-                    viewport_height: 240.,
-                    ..Default::default()
-                },
-            ),
-        );
-        style.Update(owner).unwrap();
+        let inputs = std::rc::Rc::new(style::embedder::StyleEnvironment::default());
+        inputs.SetMedia(style::media_queries::media_values_cached::MediaValuesCachedData {
+            viewport_width: 320.,
+            viewport_height: 240.,
+            ..Default::default()
+        });
+        let mut style = style::StyleEngine::for_document(owner, inputs, Default::default());
+        style.RecalcStyleForDocument(owner).unwrap();
         let registry = browser::CreateLayoutRegistry();
         let mut layout = LayoutEngine::new(&registry);
         support::layout_environment::ApplyFixtureEnvironment(

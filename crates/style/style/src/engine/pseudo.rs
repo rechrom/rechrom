@@ -102,7 +102,7 @@ impl PseudoStyleKind {
         matches!(self, Self::BeforeMarker | Self::AfterMarker)
     }
 
-    pub(super) fn CanMatch(self, node: &dom::persistent_document::DOMNode, builder: &ComputedStyleBuilder) -> bool {
+    pub(super) fn CanMatch(self, node: dom::style_document::StyleNode<'_>, builder: &ComputedStyleBuilder) -> bool {
         match self {
             PseudoStyleKind::Marker => matches!(
                 builder.Display(),
@@ -151,7 +151,7 @@ impl DocumentStyleEngine {
     // has its own DOM element and UA sheet, independent of parent pseudo bits.
     pub(super) fn ResolveOverscrollAreaParentStyle(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         pseudo: usize,
         area: usize,
         parent: Persistent<ComputedStyle>,
@@ -178,7 +178,7 @@ impl DocumentStyleEngine {
             .or_else(|| {
                 document
                     .DocumentElement()
-                    .and_then(|root| document.ResolvedStyleFor(root))
+                    .and_then(|root| document.Query(root).style)
                     .map(|style| &style.computed_style_owner)
             })
             .cloned();
@@ -190,7 +190,7 @@ impl DocumentStyleEngine {
         let attribute_source = PersistentAttributeSource::new(
             document,
             area,
-            document.Node(area).Namespace() == DOMNamespace::kHTML,
+            document.Query(area).node.Namespace() == DOMNamespace::kHTML,
         );
         let attribute_state = AttributeResolutionState::new();
         let attributes = AttributeResolver::new(&attribute_source, &attribute_state, false);
@@ -247,7 +247,7 @@ impl DocumentStyleEngine {
 
     pub(super) fn ResolvePseudoStyle(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         kind: PseudoStyleKind,
         originating: &ResolvedNodeStyle,
@@ -271,10 +271,10 @@ impl DocumentStyleEngine {
         root_style: Option<&ComputedStyle>,
     ) -> Result<Option<ResolvedPseudoOutput>, DocumentStyleError> {
         let mut trace = browser_tracing::span("style_resolve", "StyleEngine.ResolvePseudoStyle");
-        trace.set("node_id", document.Node(index).Id() as f64);
+        trace.set("node_id", document.Query(index).node.Id() as f64);
         trace.set("pseudo", kind.Id().value() as f64);
         trace.set("rules", rules.rules.len() as f64);
-        let node = document.Node(index);
+        let node = document.Query(index).node;
         let parent = unsafe { &*originating.computed_style_owner.Get() };
         // Element::CanGeneratePseudoElement (element.cc:11505-11530): the
         // document element is scrolled by the viewport, never a scroll
@@ -434,7 +434,7 @@ impl DocumentStyleEngine {
         let mut interpolation_trace =
             browser_tracing::span("style_resolve", "StyleEngine.PseudoStyleInterpolations");
         let animation_samples =
-            animation_subject.map(|subject| document.AnimationStyles(document.Node(subject).Id()));
+            animation_subject.map(|subject| document.AnimationStyles(document.Query(subject).node.Id()));
         interpolation_trace.set(
             "animation_effects",
             animation_samples.map_or(0, |samples| samples.len()) as f64,
@@ -450,7 +450,7 @@ impl DocumentStyleEngine {
             _ => None,
         };
         let transition_samples =
-            animation_subject.map(|subject| document.TransitionStyles(document.Node(subject).Id()));
+            animation_subject.map(|subject| document.TransitionStyles(document.Query(subject).node.Id()));
         let transition_interpolations = match transition_samples {
             Some(samples) if !samples.is_empty() => Some(
                 crate::resolver::document_cascade::ParseTransitionInterpolations(
@@ -551,7 +551,7 @@ impl DocumentStyleEngine {
                         "style_resolve",
                         "StyleEngine.PseudoStyleReuseCached",
                     );
-                    if let Some(old) = document.ResolvedStyleFor(index) {
+                    if let Some(old) = document.Query(index).style {
                         let cached = unsafe { &*old.computed_style_owner.Get() }
                             .GetCachedPseudoElementStyleWithoutArgument(kind.StylingId());
                         reuse_trace.set("had_cached", (!cached.is_null()) as u8 as f64);
@@ -654,7 +654,7 @@ impl DocumentStyleEngine {
 
     pub(super) fn ResolveNestedMarkerStyle(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         kind: PseudoStyleKind,
         originating: &PseudoElement,
@@ -679,7 +679,7 @@ impl DocumentStyleEngine {
     ) -> Result<Option<PseudoElement>, DocumentStyleError> {
         let mut trace =
             browser_tracing::span("style_resolve", "StyleEngine.ResolveNestedMarkerStyle");
-        trace.set("node_id", document.Node(index).Id() as f64);
+        trace.set("node_id", document.Query(index).node.Id() as f64);
         trace.set("rules", rules.rules.len() as f64);
         let parent = unsafe { &*originating.computed_style_owner.Get() };
         if !has_layout_context

@@ -66,7 +66,7 @@ fn media_query_diff_invalidates_repeated_selector_buckets_in_both_directions() {
          .c{width:80px}.c{height:10px}}
          </style><div id=a class=a></div><div id=b class=b></div><div id=c class=c></div>",
     );
-    let mut engine = StyleEngine::new(&owner, Default::default());
+    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
     for (viewport, expected) in [(1280., 40.), (600., 80.), (1280., 40.)] {
         let mut environment = media();
         environment.viewport_width = viewport;
@@ -92,7 +92,7 @@ fn html_language_hints_set_inherit_and_reset_the_font_locale() {
         <div lang="" id="reset"></div>
         <div lang="fr" style="-webkit-locale:'ja'" id="override"></div></body></html>"#,
     );
-    let mut engine = StyleEngine::new(&owner, Default::default());
+    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     for (id, locale) in [
         ("inherited", "de"),
@@ -127,7 +127,7 @@ fn clip_rect_and_page_locale_reach_computed_style_cascade_with_css_wide() {
     owner.GetDocumentMut().AppendStyleSheet(
         style::style_sheet_projection::ProjectStyleSheet(&sheet),
     );
-    let mut engine = StyleEngine::new(&owner, Default::default());
+    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),

@@ -15,14 +15,15 @@
 // cpp: third_party/blink/renderer/core/css/invalidation/pending_invalidations.h
 // cpp: third_party/blink/renderer/core/css/invalidation/pending_invalidations.cc
 // Node style bits live on dom (Document::SetNeedsStyleInvalidation, ...); Element/Node reads go to the live
-// dom::Document (node = arena index). Box retains NodeInvalidationSets
+// dom::style_document::StyleDocument (node = arena index). Box retains NodeInvalidationSets
 // allocation identity across HashMap growth.
 
+use dom::style_document::StyleRelation;
 use super::element::{HasComputedStyle, IsDocumentNode, IsElementNode};
 use super::invalidation_set::InvalidationLists;
 use super::node_invalidation_sets::{Contains, NodeInvalidationSets};
 use dom::persistent_document::StyleChangeType;
-use dom::Document;
+use dom::style_document::StyleDocument;
 use std::collections::HashMap;
 
 pub type PendingInvalidationMap = HashMap<usize, Box<NodeInvalidationSets>>;
@@ -48,7 +49,7 @@ impl PendingInvalidations {
         &mut self,
         invalidation_lists: &InvalidationLists,
         node: usize,
-        document: &Document,
+        document: &StyleDocument,
     ) {
         let mut requires_descendant_invalidation = false;
         if document.GetStyleChangeType(node) < StyleChangeType::SubtreeStyleChange {
@@ -58,7 +59,7 @@ impl PendingInvalidations {
                     PossiblyScheduleNthPseudoInvalidations(node);
                 }
                 if invalidation_set.WholeSubtreeInvalid() {
-                    let subtree_root = document.ShadowHost(node).unwrap_or(node);
+                    let subtree_root = document.Traverse(node, StyleRelation::ShadowHost).First().unwrap_or(node);
                     document.SetNeedsStyleRecalc(subtree_root, StyleChangeType::SubtreeStyleChange);
                     requires_descendant_invalidation = false;
                     break;
@@ -81,7 +82,7 @@ impl PendingInvalidations {
             return;
         }
 
-        let nth_only = document.Node(node).NextSibling().is_none();
+        let nth_only = document.Traverse(node, StyleRelation::NextSibling).First().is_none();
         let mut requires_sibling_invalidation = false;
         // Do not allocate an entry before finding a schedulable sibling set:
         // otherwise DOM removal cannot clear an orphaned entry (crbug 40257823).
@@ -122,7 +123,7 @@ impl PendingInvalidations {
         &mut self,
         invalidation_lists: &InvalidationLists,
         scheduling_parent: usize,
-        document: &Document,
+        document: &StyleDocument,
     ) {
         debug_assert!(invalidation_lists.descendants.is_empty());
         if invalidation_lists.siblings.is_empty() {
@@ -134,7 +135,7 @@ impl PendingInvalidations {
             scheduling_parent
         } else {
             document
-                .ShadowHost(scheduling_parent)
+                .Traverse(scheduling_parent, StyleRelation::ShadowHost).First()
                 .expect("scheduling parent is an element or shadow root")
         };
         for set in &invalidation_lists.siblings {
@@ -161,11 +162,10 @@ impl PendingInvalidations {
     pub fn RescheduleSiblingInvalidationsAsDescendants(
         &mut self,
         element: usize,
-        document: &Document,
+        document: &StyleDocument,
     ) {
         let parent = document
-            .Node(element)
-            .Parent()
+            .Traverse(element, StyleRelation::Parent).First()
             .expect("removed element still has its parent");
         if IsDocumentNode(document, parent) {
             return;
@@ -187,7 +187,7 @@ impl PendingInvalidations {
     }
 
     // cpp: pending_invalidations.cc:216-232
-    pub fn ClearInvalidation(&mut self, node: usize, document: &Document) {
+    pub fn ClearInvalidation(&mut self, node: usize, document: &StyleDocument) {
         debug_assert!(document.NeedsStyleInvalidation(node));
         self.pending_invalidation_map_.remove(&node);
         document.ClearNeedsStyleInvalidation(node);

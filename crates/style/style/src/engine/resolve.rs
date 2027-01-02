@@ -14,7 +14,7 @@ impl ResolverRuleSets {
         engine: &dyn IStyleResolverEngine,
         matching: &'a dyn IStyleRuleMatchingEngine,
         state: &'a ::resolver::style_resolver::DocumentResolverState,
-        document: &'a Document,
+        document: &'a StyleDocument,
         element_index: usize,
         media: &'a MediaValuesCachedData,
         parent: Option<Persistent<ComputedStyle>>,
@@ -160,7 +160,7 @@ pub(super) fn ParseLegacyHTMLColor(value: &str) -> Option<foundation::Color> {
 }
 
 pub(super) fn DocumentBodyLinkColors(
-    document: &Document,
+    document: &StyleDocument,
 ) -> (
     Option<foundation::Color>,
     Option<foundation::Color>,
@@ -172,20 +172,19 @@ pub(super) fn DocumentBodyLinkColors(
     // style update does not scan every node for its TextLinkColors owner.
     let canonical_body = document.DocumentElement().and_then(|html| {
         document
-            .Node(html)
-            .Children()
+            .Traverse(html, StyleRelation::Children).AsSlice()
             .iter()
             .copied()
-            .find(|&child| document.Node(child).IsHTMLElement("body"))
+            .find(|&child| document.Query(child).node.IsHTMLElement("body"))
     });
     let Some(body) = canonical_body.or_else(|| {
-        (0..document.NodeCount()).find(|&index| document.Node(index).IsHTMLElement("body"))
+        (0..document.NodeCount()).find(|&index| document.Query(index).node.IsHTMLElement("body"))
     }) else {
         return (None, None, None);
     };
     let color = |name| {
         document
-            .Node(body)
+            .Query(body).node
             .FindAttribute(name)
             .and_then(|attribute| ParseLegacyHTMLColor(&attribute.value))
     };

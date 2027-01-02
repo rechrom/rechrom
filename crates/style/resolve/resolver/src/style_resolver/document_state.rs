@@ -3,7 +3,7 @@
 //! to invalidate or dispose. Only a request handled by StyleResolverEngine
 //! needs the default resolver's caches.
 use super::{
-    Document, DocumentCSSOMSource, MatchedPropertiesCache, OnceCell, Rc, RefCell,
+    StyleDocument, DocumentCSSOMSource, MatchedPropertiesCache, OnceCell, Rc, RefCell,
     SharedMatchedPropertiesCache, StyleResolverDeclarationCache, StyleResolverInputs,
 };
 
@@ -28,7 +28,7 @@ impl DocumentResolverState {
     }
 
     // No cache borrow crosses a selector, font or embedder callback.
-    pub(super) fn Bind(&self, document: &Document, inputs: &mut StyleResolverInputs<'_>) {
+    pub(super) fn Bind(&self, document: &StyleDocument, inputs: &mut StyleResolverInputs<'_>) {
         let caches = self.caches.get_or_init(|| {
             let allocator = document.MatchedPropertiesAllocator();
             ResolverCaches {

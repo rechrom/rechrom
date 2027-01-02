@@ -664,7 +664,8 @@ impl crate::IStyleAdjusterEngine for LanesStyle {
         if let Some(element) = context.GetElement() {
             let node = context
                 .document
-                .Node(element.Index(context.document).unwrap());
+                .Query(element.StyleIndex(context.document).unwrap())
+                .node;
             if node
                 .FindAttribute("id")
                 .is_some_and(|id| id.value == "lanes")
@@ -707,7 +708,7 @@ fn subgrid_reuses_equal_track_geometry_after_a_lane_line_rename() {
             )),
             ..Default::default()
         };
-        let styles = crate::style_instances(&rendering.initial.document.borrow(), components);
+        let styles = crate::style_instances(rendering.initial.document.arena(), components);
         rendering.initial.SetTestStyle(styles);
         rendering
             .initial

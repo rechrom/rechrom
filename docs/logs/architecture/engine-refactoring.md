@@ -514,7 +514,7 @@ the branch from the leaf up through the [Style exports](../../../crates/style/st
 | --- | --- |
 | [`StyleAdjusterEngine::new(appearance)`](../../../crates/style/resolve/adjustment/adjuster/src/engine.rs) | Skip the appearance call when there is no concrete element or its appearance is `none`. Otherwise lend the leaf the current builder. |
 | [`StyleResolverEngine::new(cascade, adjuster)`](../../../crates/style/resolve/resolver/src/engine.rs) | Decide which work a cache hit can skip. Run uncacheable adjustment on the current element even on a hit. |
-| [`StyleEngine::new(owner, components)`](../../../crates/style/style/src/engine.rs) | Accept the assembled resolver in `components.resolver`. Reuse the selected services across documents and give each document fresh state. |
+| [`StyleEngine::new(source, environment, components)`](../../../crates/style/style/src/engine.rs) | Accept the assembled resolver in `components.resolver`. Reuse the selected services across documents and give each document fresh state. |
 
 **Which dependencies need a slot?** The resolver depends on `matching`,
 but the [document](../../../crates/style/style/src/engine/assembly.rs)

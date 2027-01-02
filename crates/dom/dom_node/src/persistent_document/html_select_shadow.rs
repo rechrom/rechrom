@@ -645,12 +645,14 @@ impl PersistentDocument {
             return;
         }
         if let Some(select) = old {
+            self.InvalidateSelectCollection(select);
             let removed = matches!(self.arena[node].class, C::HTMLOptionElement { .. })
                 .then_some(self.arena[node].id);
             self.attribute_lifecycle
                 .RecordSelectListItemsChanged(self.arena[select].id, removed);
         }
         if let Some(select) = owner {
+            self.InvalidateSelectCollection(select);
             self.attribute_lifecycle
                 .RecordSelectListItemsChanged(self.arena[select].id, None);
         }

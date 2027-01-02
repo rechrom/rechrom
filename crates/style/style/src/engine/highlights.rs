@@ -7,7 +7,7 @@ use crate::resolver::style_resolver::{
 };
 
 pub(super) struct HighlightInputs<'a, 'd> {
-    pub document: &'a Document,
+    pub document: &'a StyleDocument,
     pub index: usize,
     pub media: &'a MediaValuesCachedData,
     pub environment_variables: Option<&'a dyn EnvironmentVariableResolver>,

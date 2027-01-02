@@ -6,7 +6,7 @@
 //! translated ElementRuleCollector (`matching::element_rule_collector`).
 #![allow(non_snake_case)]
 
-use dom::{persistent_document::CompatibilityMode, Document};
+use dom::{persistent_document::CompatibilityMode, style_document::StyleDocument};
 use std::{collections::HashSet, rc::Rc};
 use matching::{
     selector_bucket::{SelectorBucket, SelectorBucketForComplexSubject, UnsupportedParsedFeature},
@@ -26,7 +26,7 @@ use style_sheets::rule_set::RuleSet;
 pub(super) fn InvalidateRuleSets(
     matching: &dyn matching::selector_checker::IStyleRuleMatchingEngine,
     rule_sets: &[Rc<RuleSet>],
-    document: &Document,
+    document: &StyleDocument,
     selectors: &mut SelectorDocumentState,
     elements: &[usize],
 ) -> Option<HashSet<usize>> {
@@ -143,7 +143,7 @@ pub(super) fn InvalidateRuleSets(
             elements
                 .iter()
                 .copied()
-                .filter(|&index| document.Node(index).FindAttribute("part").is_some()),
+                .filter(|&index| document.Query(index).node.FindAttribute("part").is_some()),
         );
     }
     let quirks = document.GetCompatibilityMode() == CompatibilityMode::kQuirks;

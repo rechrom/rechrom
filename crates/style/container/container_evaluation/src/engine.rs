@@ -26,7 +26,7 @@ pub struct ContainerQueryResult {
 }
 
 pub struct ContainerEvaluationContext<'a> {
-    pub document: &'a dom::Document,
+    pub document: &'a dom::style_document::StyleDocument,
     pub container: dom::Element,
     pub query: &'a ContainerQuery,
     pub values: &'a DocumentMediaValues<'a>,
@@ -53,7 +53,7 @@ impl IContainerEvaluationEngine for ContainerEvaluationEngine {
     ) -> Result<ContainerQueryResult, &'static str> {
         let container = request
             .container
-            .Index(request.document)
+            .StyleIndex(request.document)
             .ok_or("container-style-unavailable")?;
         let Some(condition) = request.query.Query() else {
             return Ok(ContainerQueryResult {
@@ -68,7 +68,7 @@ impl IContainerEvaluationEngine for ContainerEvaluationEngine {
         let source = PersistentAttributeSource::new(
             request.document,
             container,
-            request.document.Node(container).Namespace() == DOMNamespace::kHTML,
+            request.document.Query(container).node.Namespace() == DOMNamespace::kHTML,
         );
         let attribute_state = AttributeResolutionState::new();
         let attributes = AttributeResolver::new(&source, &attribute_state, false);

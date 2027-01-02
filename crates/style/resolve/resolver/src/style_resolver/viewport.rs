@@ -6,21 +6,21 @@ use super::*;
 /// A synchronous view of the updated document. Element style resolution is
 /// complete, including when there were no dirty elements on this update.
 pub struct ViewportStyleRequest<'a> {
-    document: &'a Document,
+    document: &'a StyleDocument,
     media: &'a MediaValuesCachedData,
     color_scheme: ColorSchemeSettings,
 }
 
 impl<'a> ViewportStyleRequest<'a> {
     pub fn new(
-        document: &'a Document,
+        document: &'a StyleDocument,
         media: &'a MediaValuesCachedData,
         color_scheme: ColorSchemeSettings,
     ) -> Self {
         Self { document, media, color_scheme }
     }
 
-    pub fn GetDocument(&self) -> &'a Document {
+    pub fn GetDocument(&self) -> &'a StyleDocument {
         self.document
     }
 
@@ -110,7 +110,7 @@ fn ShouldStopBodyPropagation(style: &ComputedStyle, generates_box: bool) -> bool
 /// notification of the source are omitted; Rechrom's SetViewportStyle
 /// compares the result, so the `changed` bookkeeping folds into that.
 pub fn PropagateStyleToViewport(
-    document: &Document,
+    document: &StyleDocument,
     media: &MediaValuesCachedData,
     viewport_style: &ComputedStyle,
 ) -> Persistent<ComputedStyle> {
@@ -124,15 +124,15 @@ pub fn PropagateStyleToViewport(
     let document_element = document.DocumentElement();
     let document_element_resolved = document_element.and_then(|element| {
         document
-            .ResolvedStyleFor(element)
+            .Query(element).style
             .filter(|resolved| resolved.generates_box)
     });
     let document_element_style = document_element_resolved
         .and_then(|resolved| unsafe { resolved.computed_style_owner.Get().as_ref() });
     let body_style = document.FirstBodyElement().and_then(|body| {
-        let body_resolved = document.ResolvedStyleFor(body)?;
+        let body_resolved = document.Query(body).style?;
         let body_style = unsafe { body_resolved.computed_style_owner.Get().as_ref() }?;
-        let root_resolved = document.ResolvedStyleFor(document_element?)?;
+        let root_resolved = document.Query(document_element?).style?;
         let root_style = unsafe { root_resolved.computed_style_owner.Get().as_ref() }?;
         (!ShouldStopBodyPropagation(root_style, root_resolved.generates_box)
             && !ShouldStopBodyPropagation(body_style, body_resolved.generates_box))

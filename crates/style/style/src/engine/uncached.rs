@@ -17,7 +17,7 @@ impl DocumentStyleEngine {
     // (layout_object.cc:4497-4548,4573-4595).
     pub(crate) fn ResolveFirstLineStyle(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         request: crate::FirstLineStyleRequest<'_>,
     ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError> {
         self.EnsureAttached()?;
@@ -26,7 +26,7 @@ impl DocumentStyleEngine {
         }
         let (element, parent, style, kind) = match request {
             crate::FirstLineStyleRequest::Block { ancestor, block } => {
-                let Some(style) = document.ResolvedStyleFor(block) else {
+                let Some(style) = document.Query(block).style else {
                     return Ok(None);
                 };
                 (
@@ -53,7 +53,7 @@ impl DocumentStyleEngine {
 
     pub(super) fn ResolveUncachedStyle(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         media: &MediaValuesCachedData,
         element: usize,
         parent: usize,
@@ -108,7 +108,7 @@ impl DocumentStyleEngine {
                 .clone();
             let root_style = document
                 .DocumentElement()
-                .and_then(|root| document.ResolvedStyleFor(root))
+                .and_then(|root| document.Query(root).style)
                 .map(|style| style.computed_style_owner.clone());
             let root_font_size = root_style.as_ref().map_or_else(
                 || {
@@ -122,7 +122,7 @@ impl DocumentStyleEngine {
             let attribute_source = PersistentAttributeSource::new(
                 document,
                 element,
-                document.Node(element).Namespace() == DOMNamespace::kHTML,
+                document.Query(element).node.Namespace() == DOMNamespace::kHTML,
             );
             let attribute_state = AttributeResolutionState::new();
             let attributes = AttributeResolver::new(&attribute_source, &attribute_state, false);
@@ -177,7 +177,7 @@ impl DocumentStyleEngine {
                 UncachedStyle::FirstLine => {
                     collaborators.pseudo_id = PseudoId::kPseudoIdFirstLine;
                     collaborators.originating_style = document
-                        .ResolvedStyleFor(element)
+                        .Query(element).style
                         .map(|style| style.computed_style_owner.clone());
                 }
                 UncachedStyle::FirstLineInherited => {}

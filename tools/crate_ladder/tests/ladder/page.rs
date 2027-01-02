@@ -35,9 +35,14 @@ pub(super) fn check_slots(source: &[Item], owner: &str, args: &[&str]) {
     let mut statements = new.block.stmts.as_slice();
     if owner == "DocumentEngines" {
         // The frame receives the actual instances, not their constructors.
-        for slot in ["style", "layout"] {
-            let split = syn::parse_str::<Stmt>(&format!("let ({slot}, new_{slot}) = {slot}.unzip();")).unwrap();
-            assert_eq!(statements.first(), Some(&split));
+        for split in [
+            "let (style, new_style, style_inputs) = match style {
+                Some((engine, create, inputs)) => (Some(engine), Some(create), Some(inputs)),
+                None => (None, None, None),
+            };",
+            "let (layout, new_layout) = layout.unzip();",
+        ] {
+            assert_eq!(statements.first(), Some(&syn::parse_str::<Stmt>(split).unwrap()));
             statements = &statements[1..];
         }
     }
@@ -489,7 +494,7 @@ fn page_engine_slots_are_resident_on_local_frame() {
 }
 
 #[test]
-fn page_engine_style_lifecycle_has_four_methods() {
+fn page_engine_style_lifecycle_has_two_methods() {
     let source = items("style/style/src/engine/lifecycle.rs");
     let contract = source.iter().find_map(|item| match item {
         Item::Trait(t) if t.ident == "IStyleEngine" => Some(t),
@@ -500,5 +505,5 @@ fn page_engine_style_lifecycle_has_four_methods() {
         _ => None,
     }).collect();
     methods.sort();
-    assert_eq!(methods, ["Query", "RecalcStyle", "UpdateFrame", "UpdateTree"]);
+    assert_eq!(methods, ["Query", "RecalcStyle"]);
 }

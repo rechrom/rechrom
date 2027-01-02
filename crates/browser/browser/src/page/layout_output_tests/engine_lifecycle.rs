@@ -13,7 +13,8 @@ use paint::{
     EditingPaintState, PaintLifecycleObserver, PaintUpdateInput, PaintUpdateResult,
     ScrollCullRectAdmission,
 };
-use style::{mutation::{StyleChangeSet, StyleFrameUpdate, StyleTreeUpdate}, DocumentStyleError};
+use style::{mutation::StyleChangeSet, embedder::{IStyleDocumentObserver, StyleEnvironment}, DocumentStyleError};
+use document::engine::IDocumentEngine as _;
 
 /// ImageTimeline starts at (0, 0), while PageAnimator uses the host's
 /// source and sequence. Observe both without sharing either clock.
@@ -175,24 +176,30 @@ impl ILayoutEngine for Traced<layout::LayoutEngine> {
     }
 }
 
-fn traced_style(owner: &DOM, components: crate::StyleComponents, calls: Rc<Calls>) -> crate::StyleInstances {
-    let style = crate::StyleEngine::new(owner, components.clone());
-    (Rc::new(RefCell::new(Traced(style, calls.clone()))), Rc::new(move |owner| {
+fn traced_style(owner: &Rc<RefCell<DOM>>, components: crate::StyleComponents, calls: Rc<Calls>) -> crate::StyleInstances {
+    let inputs = Rc::new(StyleEnvironment::default());
+    let source = Rc::downgrade(owner);
+    let style = crate::StyleEngine::new(source, inputs.clone(), components.clone());
+    (Rc::new(RefCell::new(Traced(style, calls.clone()))), Rc::new(move |owner, inputs| {
         calls.documents.set(calls.documents.get() + 1);
-        let style = crate::StyleEngine::new(owner, components.clone());
+        let source = Rc::downgrade(owner);
+        let style = crate::StyleEngine::new(source, inputs, components.clone());
         Rc::new(RefCell::new(Traced(style, calls.clone())))
-    }))
+    }), inputs)
+}
+
+impl AsMut<dyn style::queries::StyleQueries> for Traced<style::StyleEngine> {
+    fn as_mut(&mut self) -> &mut (dyn style::queries::StyleQueries + 'static) {
+        self.1.queried.set(self.1.queried.get() + 1);
+        &mut self.0
+    }
+}
+
+impl IStyleDocumentObserver for Traced<style::StyleEngine> {
+    fn DidDetach(&mut self) { self.0.DidDetach(); }
 }
 
 impl IStyleEngine for Traced<style::StyleEngine> {
-    fn UpdateTree(&mut self, update: StyleTreeUpdate<'_>) -> LifecycleInvalidation {
-        self.1.applied.set(self.1.applied.get() + 1);
-        self.0.UpdateTree(update)
-    }
-    fn UpdateFrame<'a>(&'a mut self, update: StyleFrameUpdate<'a, '_>) -> LifecycleInvalidation {
-        self.1.applied.set(self.1.applied.get() + 1);
-        self.0.UpdateFrame(update)
-    }
     fn RecalcStyle(&mut self) -> Result<StyleChangeSet, DocumentStyleError> {
         self.1.updated.set(self.1.updated.get() + 1);
         self.0.RecalcStyle()
@@ -312,7 +319,7 @@ impl crate::IActiveStyleSheetsEngine for FixtureSheets {
         for candidate in context.Candidates() {
             let sheet = candidate.Sheet();
             if document.FindNodeById(sheet.owner_node_id).is_some_and(|index| {
-                document.Node(index).FindAttribute("id").is_some_and(|id| id.value == "excluded")
+                document.Query(index).node.FindAttribute("id").is_some_and(|id| id.value == "excluded")
             }) {
                 assert_eq!(candidate.Scope(), root);
                 self.filtered.borrow_mut().push(root);
@@ -367,16 +374,16 @@ struct ChildTraversal(Rc<TraversalLog>);
 impl crate::IInvalidationTraversalEngine for ChildTraversal {
     fn Invalidate(&self, context: &mut crate::InvalidationTraversalContext<'_>) {
         let document = context.GetDocument();
-        assert_eq!(context.RootElement().unwrap().Index(document), document.DocumentElement());
+        assert_eq!(context.RootElement().unwrap().StyleIndex(document), document.DocumentElement());
         assert!(!self.0.detached.borrow().contains(&document.RootHandle()));
         for source in context.PendingNodes() {
             self.0.sources.borrow_mut().push(source);
             assert!(!context.HasSiblingInvalidations(source));
             if self.0.subtrees.get() {
-                context.SetNeedsSubtreeStyleRecalc(source.AsElement(document).unwrap());
+                context.SetNeedsSubtreeStyleRecalc(source.StyleIndex(document).and_then(|i| document.ElementHandle(i)).unwrap());
                 continue;
             }
-            for &index in document.Node(source.Index(document).unwrap()).Children() {
+            for &index in document.Traverse(source.StyleIndex(document).unwrap(), style::embedder::StyleRelation::Children).AsSlice() {
                 if let Some(element) = document.ElementHandle(index) {
                     if context.MatchesDescendant(source, element) {
                         context.SetNeedsStyleRecalc(element);
@@ -519,7 +526,7 @@ impl crate::IStyleCascadeEngine for FixtureCascade {
         let (document, element) = context.target.Element().unwrap();
         let root = document.RootHandle();
         assert!(!self.0.detached.borrow().contains(&root));
-        let node = document.Node(element.Index(document).unwrap());
+        let node = document.Query(element.StyleIndex(document).unwrap()).node;
         if node.FindAttribute("id").is_some_and(|id| id.value == "cascade") {
             let mut opacity = false;
             context.ForEachDeclaration(|_, name, _| {
@@ -562,7 +569,7 @@ impl crate::IControlAppearanceEngine for FixtureAppearance {
         assert!(!self.0.detached.borrow().contains(&document.RootHandle()));
         assert_ne!(context.builder.Appearance(), AppearanceValue::kNone);
         let element = context.GetElement();
-        let node = document.Node(element.Index(document).unwrap());
+        let node = document.Query(element.StyleIndex(document).unwrap()).node;
         if node.FindAttribute("id").is_some_and(|id| id.value == "control") {
             self.0.controls.borrow_mut().push(element);
             context.builder.SetEffectiveAppearance(AppearanceValue::kNone);
@@ -591,7 +598,7 @@ impl crate::IStyleAdjusterEngine for FixtureAdjuster {
     ) -> Result<(), &'static str> {
         assert!(!self.detached.borrow().contains(&context.document.RootHandle()));
         if let Some(element) = context.GetElement() {
-            let node = context.document.Node(element.Index(context.document).unwrap());
+            let node = context.document.Query(element.StyleIndex(context.document).unwrap()).node;
             if node.FindAttribute("id").is_some_and(|id| id.value == "cascade") {
                 assert_eq!(context.builder.Opacity(), 0.375);
                 context.builder.SetPosition(style_values::EPosition::kRelative);
@@ -606,7 +613,7 @@ impl crate::IStyleAdjusterEngine for FixtureAdjuster {
         context: &mut crate::UncacheableStyleContext<'_>,
     ) -> Result<(), &'static str> {
         if let Some(element) = context.ElementOrPseudoElement() {
-            let node = context.document.Node(element.Index(context.document).unwrap());
+            let node = context.document.Query(element.StyleIndex(context.document).unwrap()).node;
             if node.FindAttribute("id").is_some_and(|id| id.value == "cascade") {
                 assert_eq!(context.builder.GetPosition(), style_values::EPosition::kRelative);
                 context.builder.SetPosition(style_values::EPosition::kSticky);
@@ -673,8 +680,8 @@ impl crate::IStyleResolverEngine for FixtureResolver {
         let document = request.GetDocument();
         let root = document.RootHandle();
         assert!(!self.detached.borrow().contains(&root));
-        let index = request.GetElement().Index(document).unwrap();
-        let id = document.Node(index).FindAttribute("id");
+        let index = request.GetElement().StyleIndex(document).unwrap();
+        let id = document.Query(index).node.FindAttribute("id");
         let ordinary = request.PseudoId() == PseudoId::kPseudoIdNone;
         if ordinary && id.is_some_and(|id| id.value == "unrelated") {
             assert!(request.ParentStyle().is_some());
@@ -952,7 +959,7 @@ fn injected_engines_drive_updates_after_navigation() {
         });
         let css = Rc::new(Calls::default());
         let style = traced_style(
-            &document.borrow(),
+            document.arena(),
             crate::StyleComponents {
                 fonts: Default::default(),
                 style_sheets: Rc::new(crate::StyleSheetEngine::new(sheets.clone(), sync.clone())),
@@ -1101,9 +1108,9 @@ fn injected_engines_drive_updates_after_navigation() {
             for (calls, previous) in [&css, &geometry, &recording].into_iter().zip(before) {
                 assert!(calls.updated.get() > previous);
             }
-            for calls in [&css, &geometry] {
-                assert!(calls.applied.get() > 0 && calls.queried.get() > 0);
-            }
+            assert!(css.queried.get() > 0);
+            assert_eq!(css.applied.get(), 0, "style pulls its inputs");
+            assert!(geometry.applied.get() > 0 && geometry.queried.get() > 0);
             let root = page.Document().GetDocument().RootHandle();
             assert!(sheets.filtered.borrow().contains(&root));
             let collections = sheets.filtered.borrow().len();
@@ -1252,7 +1259,7 @@ fn style_font_components_survive_document_replacement() {
             if enabled {
                 components.invalidation = invalidation.clone();
             }
-            let style = traced_style(&rendering.initial.document.borrow(), components, calls.clone());
+            let style = traced_style(rendering.initial.document.arena(), components, calls.clone());
             rendering.initial.SetTestStyle(style);
             let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
             for kind in ["date", "time"] {
@@ -1323,16 +1330,83 @@ fn style_change_set_keeps_disjoint_animation_changes_on_font_retry() {
 }
 
 #[test]
-fn style_tree_attachment_does_not_keep_the_arena_alive() {
+fn style_constructor_does_not_keep_the_arena_alive() {
     crate::test_thread::run(|| {
         let owner = Rc::new(RefCell::new(DOM::new_in(Default::default())));
-        let (engine, _) = crate::style_instances(&owner.borrow(), Default::default());
+        let (engine, _, _) = crate::style_instances(&owner, Default::default());
         let weak = Rc::downgrade(&owner);
         let mut engine = engine.borrow_mut();
-        engine.UpdateTree(StyleTreeUpdate::Attach(&owner));
         drop(owner);
         assert!(weak.upgrade().is_none());
         assert!(matches!(engine.RecalcStyle(), Err(DocumentStyleError::DetachedDocument)));
+    });
+}
+
+#[test]
+fn style_pulls_media_changes_without_a_document_edit() {
+    use style::embedder::IStyleEnvironment;
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., styled_engines())).unwrap();
+        page.ParseDocumentSource(
+            "<!doctype html><style>body{width:7px}@media(min-width:500px){body{width:41px}}</style><body></body>",
+        ).unwrap();
+        page.UpdateStyle().unwrap();
+        let frame = main_document(&page.state);
+        let inputs = frame.StyleInputs();
+        for (width, expected) in [(600., 41.), (320., 7.), (600., 41.)] {
+            let mut media = (*inputs.Media()).clone();
+            media.viewport_width = width;
+            assert!(!frame.Style().borrow().Query().NeedsStyleUpdate(page.Document().GetDocument()));
+            assert!(inputs.SetMedia(media.clone()));
+            assert!(inputs.GetDirty().media);
+            assert!(frame.Style().borrow().Query().NeedsStyleUpdate(page.Document().GetDocument()));
+            page.UpdateStyle().unwrap();
+            assert!(inputs.GetDirty().IsEmpty());
+            assert!(!inputs.SetMedia(media));
+            let mut engine = frame.Style().borrow_mut();
+            let reader = page.Document();
+            let tree = reader.GetDocument();
+            let body = tree.BodyElement().unwrap();
+            let style = tree.ResolvedStyleFor(body).unwrap().ComputedStyle().unwrap();
+            assert_eq!(style.Width().Pixels(), expected);
+            assert!(!engine.Query().NeedsStyleUpdate(tree));
+            assert!(engine.RecalcStyle().unwrap().impact.IsEmpty());
+        }
+    });
+}
+
+#[test]
+fn style_document_access_is_per_pass_and_rejects_a_replaced_document() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        for count in [1, 256] {
+            let mut page = Page::new(PageConfig::new(&context, 320., 200., styled_engines())).unwrap();
+            let children = "<div><span></span></div>".repeat(count);
+            page.ParseDocumentSource(&format!(
+                "<!doctype html><style>body > div span {{ width: 7px }}</style>{children}"
+            )).unwrap();
+            page.UpdateStyle().unwrap();
+            let frame = main_document(&page.state);
+            let mut engine = frame.Style().borrow_mut();
+            let reader = page.Document();
+            assert!(engine.RecalcStyle().unwrap().impact.IsEmpty());
+            drop(reader);
+
+            let _heap = foundation::LayoutHeapScope::new();
+            let source = frame.document.arena();
+            source.borrow_mut().GetDocumentMut().InvalidateAllStyles();
+            let replacement = RefCell::new(DOM::new_in(Default::default()));
+            use style::embedder::IStyleEnvironment;
+            frame.StyleInputs().FontsChanged();
+            source.swap(&replacement);
+            assert!(matches!(engine.RecalcStyle(), Err(DocumentStyleError::WrongDocument)));
+            assert!(frame.StyleInputs().GetDirty().fonts);
+            source.swap(&replacement);
+            assert!(engine.Query().NeedsStyleUpdate(page.Document().GetDocument()));
+            engine.RecalcStyle().unwrap();
+            assert!(!engine.Query().NeedsStyleUpdate(page.Document().GetDocument()));
+        }
     });
 }
 
@@ -1357,11 +1431,8 @@ fn style_container_inputs_recalc_only_when_observations_change() {
             (None, true, 7.),
             (None, false, 7.),
         ] {
-            let mut sizes = size.into_iter().map(|width| (container, width, 50.));
-            let invalidation = frame.Style().borrow_mut().UpdateTree(
-                StyleTreeUpdate::ContainerSizesChangedForNodes(&mut sizes),
-            );
-            assert_eq!(invalidation.style, changed);
+            let sizes = size.into_iter().map(|width| (container, width, 50.));
+            assert_eq!(frame.StyleInputs().SetContainers(sizes), changed);
             assert_eq!(
                 frame.Style().borrow().Query().NeedsStyleUpdate(page.Document().GetDocument()),
                 changed,
@@ -1373,5 +1444,32 @@ fn style_container_inputs_recalc_only_when_observations_change() {
             let computed = tree.ResolvedStyleFor(tree.FindNodeById(target).unwrap()).unwrap();
             assert_eq!(computed.ComputedStyle().unwrap().Width().Pixels(), expected);
         }
+    });
+}
+
+#[test]
+fn cssom_sheet_edits_reach_style_through_the_document() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., styled_engines())).unwrap();
+        page.ParseDocumentSource("<!doctype html><style>body{width:7px}</style><body></body>").unwrap();
+        page.UpdateStyle().unwrap();
+        let frame = main_document(&page.state);
+        let sheet_id = page.Document().GetDocument().StyleSheets(None)[0].Identity();
+        assert!(frame.document.EditStyleSheetRule(sheet_id, &mut |_| Err("rejected")).is_err());
+        assert!(!page.Document().GetDocument().HasPendingCSSOMEdits());
+        let edited = frame.document.EditStyleSheetRule(sheet_id, &mut |sheet| {
+            let edit = style::cssom_rules::SetDeclarations(sheet, &[0], "width: 41px")
+                .map_err(|_| "declaration edit failed")?;
+            Ok((0, edit.changed))
+        }).unwrap();
+        assert_eq!(edited, (0, 0));
+        assert!(page.Document().GetDocument().HasPendingCSSOMEdits());
+        page.UpdateStyle().unwrap();
+        let reader = page.Document();
+        let tree = reader.GetDocument();
+        assert!(!tree.HasPendingCSSOMEdits());
+        let body = tree.BodyElement().unwrap();
+        assert_eq!(tree.ResolvedStyleFor(body).unwrap().ComputedStyle().unwrap().Width().Pixels(), 41.);
     });
 }

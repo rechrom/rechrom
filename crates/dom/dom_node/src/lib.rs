@@ -68,6 +68,7 @@ pub mod popup_state;
 pub mod range;
 pub use range::{DOMBoundaryPoint, DOMRangeError, DOMRangeHandle, DOMStaticRange};
 pub mod style_state;
+pub mod style_document;
 pub mod svg_element_layout;
 pub mod svg_path_parser;
 pub mod svg_path_query;

@@ -68,7 +68,7 @@ fn svg_presentation_attributes_enter_author_hint_cascade() {
     owner
         .GetDocumentMut()
         .AppendStyleSheet(style::ParseCSS("#path{fill:#123456}"));
-    let mut engine = StyleEngine::new(&owner, Default::default());
+    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -150,7 +150,7 @@ fn production_svg_values_inheritance_and_initial_reach_computed_style_fields() {
     );
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS(
         "#parent{color:blue;fill:currentColor;stroke:#123456;stroke-width:3;stroke-dashoffset:-2;stroke-dasharray:1,2 3%;cx:-4;cy:5%;r:6;rx:auto;ry:7px;x:8;y:-9px;path-length:10px;paint-order:stroke markers fill} #child{cx:inherit;cy:inherit;r:inherit;rx:inherit;ry:inherit;x:inherit;y:inherit;path-length:inherit} #reset{fill:initial;stroke:initial;stroke-width:initial;stroke-dasharray:initial;stroke-dashoffset:initial;paint-order:initial;cx:initial;cy:initial;r:initial;rx:initial;ry:initial;x:initial;y:initial;path-length:initial} #invalid{stroke-width:4;stroke-width:-1;r:5;r:-1;paint-order:markers stroke;paint-order:fill fill}"));
-    let mut engine = StyleEngine::new(&owner, Default::default());
+    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),

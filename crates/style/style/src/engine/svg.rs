@@ -6,11 +6,11 @@ use super::*;
 // substitution/parse at Style's existing SVG resource publication point; the
 // authored SVGLength retains the resulting compiled value owner.
 fn ResolveSVGMarkerLengthValues(
-    document: &Document,
+    document: &StyleDocument,
     node: usize,
     context: &ContainerQueryEvaluator<'_>,
 ) -> Result<Arc<layout_style::css::svg_length_value::SVGMarkerLengthValues>, DocumentStyleError> {
-    let inputs = document.Node(node).SVGMarkerLengthInputs();
+    let inputs = document.Query(node).node.SVGMarkerLengthInputs();
     if !inputs.HasUnparsed() {
         return Ok(inputs.Fallback());
     }
@@ -33,14 +33,14 @@ fn ResolveSVGMarkerLengthValues(
 // (LayoutSVGResourceContainer::ResolveRectangle reads them through
 // SVGLength::ConvertToLength, svg_length.cc:140-150).
 fn ResolveSVGRegionLengthValues(
-    document: &Document,
+    document: &StyleDocument,
     node: usize,
     context: &ContainerQueryEvaluator<'_>,
 ) -> Result<
     Option<Arc<layout_style::css::svg_length_value::SVGRegionLengthValues>>,
     DocumentStyleError,
 > {
-    let Some(inputs) = document.Node(node).SVGRegionLengthInputs() else {
+    let Some(inputs) = document.Query(node).node.SVGRegionLengthInputs() else {
         return Ok(None);
     };
     if !inputs.HasUnparsed() {
@@ -67,7 +67,7 @@ fn ResolveSVGRegionLengthValues(
 }
 
 fn ResolveSVGLengthInputs(
-    document: &Document,
+    document: &StyleDocument,
     node: usize,
     context: &ContainerQueryEvaluator<'_>,
     inputs: &[&style_parser::svg_length_parser::SVGLengthInput],
@@ -88,7 +88,7 @@ fn ResolveSVGLengthInputs(
     let attribute_source = PersistentAttributeSource::new(
         document,
         node,
-        document.Node(node).Namespace() == DOMNamespace::kHTML,
+        document.Query(node).node.Namespace() == DOMNamespace::kHTML,
     );
     let attribute_state = AttributeResolutionState::new();
     // Fixed revision's ordinary branch: CSSArgumentGrammar is a test-only
@@ -123,7 +123,7 @@ fn ResolveSVGLengthInputs(
 // patterns are not resolved here: their clients read the live
 // LayoutSVGResource* containers.
 fn ResolveSVGMarkerLengths(
-    document: &Document,
+    document: &StyleDocument,
     resident_svg_styles: &HashSet<usize>,
     changed_style_nodes: &HashSet<usize>,
     containers: &ContainerQueryEvaluator<'_>,
@@ -136,11 +136,11 @@ fn ResolveSVGMarkerLengths(
     for node in resident_svg_styles.iter().copied() {
         // SVGMarkerElement's lengths, and the x/y/width/height of a <filter>
         // element or filter primitive.
-        let is_marker = document.Node(node).IsElement("marker", DOMNamespace::kSVG);
-        if !is_marker && document.Node(node).SVGRegionLengthInputs().is_none() {
+        let is_marker = document.Query(node).node.IsElement("marker", DOMNamespace::kSVG);
+        if !is_marker && document.Query(node).node.SVGRegionLengthInputs().is_none() {
             continue;
         }
-        let Some(current) = document.ResolvedStyleFor(node) else {
+        let Some(current) = document.Query(node).style else {
             continue;
         };
         markers += 1;
@@ -231,7 +231,7 @@ fn ResolveSVGMarkerLengths(
             depth += 1;
             current = document.FlatTreeParentElement(index);
         }
-        (depth, document.Node(*node).Id())
+        (depth, document.Query(*node).node.Id())
     });
     Ok(updates)
 }
@@ -239,7 +239,7 @@ fn ResolveSVGMarkerLengths(
 impl DocumentStyleEngine {
     pub(super) fn PublishSVGResourceStyles(
         &mut self,
-        document_owner: &mut Document,
+        document_owner: &mut StyleDocument,
         media: &MediaValuesCachedData,
         environment_variables: Option<&dyn EnvironmentVariableResolver>,
         changed_style_nodes: &HashSet<usize>,
@@ -249,11 +249,11 @@ impl DocumentStyleEngine {
     ) -> Result<(), DocumentStyleError> {
         let document = &*document_owner;
         self.svg_style_elements.retain(|index| {
-            document.ResolvedStyleFor(*index).is_some()
-                && document.Node(*index).Namespace() == DOMNamespace::kSVG
+            document.Query(*index).style.is_some()
+                && document.Query(*index).node.Namespace() == DOMNamespace::kSVG
         });
         for &index in changed_style_nodes {
-            if document.Node(index).Namespace() == DOMNamespace::kSVG {
+            if document.Query(index).node.Namespace() == DOMNamespace::kSVG {
                 self.svg_style_elements.insert(index);
             } else {
                 self.svg_style_elements.remove(&index);

@@ -3,7 +3,8 @@
 //! state and lends it to its selected services for each update.
 #![allow(non_snake_case)]
 use container_query::{ContainerQueryEngine, ContainerQueryEvaluator, IContainerQueryEngine, NodeComputedStyleMap, NodeCustomPropertiesMap};
-use crate::mutation::StyleMutation;
+mod environment;
+pub use environment::{IStyleEnvironment, StyleEnvironment, StyleEnvironmentDirty};
 use crate::{
     css_property_name::CSSPropertyName,
     css_selector::{MatchType, PseudoType, RelationType},
@@ -45,9 +46,8 @@ use dom::{
         ResolvedNodeStyle, ResolvedStyleResources,
     },
     style_state::{StyleChange, StyleUpdateImpact, StyleUpdateStats},
-    Document, UserInteractionState, DOM,
+    style_document::StyleDocument, UserInteractionState,
 };
-use foundation::LifecycleInvalidation;
 use foundation::{AtomicString, DisplayAdjustmentContext, Persistent, TrustedIdentityHashMap};
 use layout_style::style::{
     computed_style::{ComputedStyle, ComputedStyleBuilder, ComputedStyleDifference},
@@ -88,7 +88,10 @@ mod custom_properties_test;
 pub use crate::document_style_error::DocumentStyleError;
 
 mod lifecycle;
-pub use lifecycle::IStyleEngine;
+use dom::style_document::{IStyleDocument, StyleRelation};
+#[cfg(test)]
+use dom::DOM;
+pub use lifecycle::{IStyleEngine, IStyleDocumentObserver};
 
 /// Per-update evidence from the retained translated
 /// stylesheet/RuleSet/SelectorChecker path. Ordinary standards-mode author
@@ -175,10 +178,8 @@ pub struct DocumentStyleEngine {
     detached: bool,
     pub(crate) cssom_document: Rc<crate::cssom_execution_context::DocumentCSSOMSource>,
     document: dom::Node,
-    arena: std::rc::Weak<RefCell<DOM>>,
-    // Frame and selector inputs need not dirty a DOM node. Consume the
-    // outstanding work only when a complete document pass succeeds.
-    pending_style_update: bool,
+    source: Option<std::rc::Weak<RefCell<StyleDocument>>>,
+    inputs: Rc<dyn IStyleEnvironment>,
     selectors: Rc<RefCell<SelectorDocumentState>>,
     style_sheets: Rc<dyn IStyleSheetEngine>,
     invalidation: Rc<dyn IStyleInvalidationEngine>,
@@ -311,7 +312,7 @@ pub struct DocumentStyleEngine {
     /// from the frame's media facts.
     system_colors: ::resolver::layout_theme::SystemColorContext,
     /// The media environment last applied through
-    /// `StyleMutation::MediaChanged` (StyleEngine's MediaValues owner); each
+    /// `IStyleEnvironment::Media` (StyleEngine's MediaValues owner); each
     /// Update compares it against the RuleSets' media results.
     media_values: Rc<MediaValuesCachedData>,
     /// CSSDefaultStyleSheets, created on first Update.
@@ -386,7 +387,23 @@ impl DocumentStyleEngine {
     /// Bind the selected algorithms to fresh document-local state.
     /// Use StyleComponents::default() for the complete built-in assembly.
     /// Leave measurement absent to omit the UA date/time editor's intrinsic size.
-    pub fn new(owner: &DOM, components: StyleComponents) -> Self {
+    pub fn new(
+        document: std::rc::Weak<RefCell<StyleDocument>>,
+        inputs: Rc<dyn IStyleEnvironment>,
+        components: StyleComponents,
+    ) -> Self {
+        let owner = document.upgrade().expect("construct style for a live document");
+        let mut engine = Self::build(&*owner.borrow(), inputs, components);
+        engine.source = Some(document);
+        engine
+    }
+
+    /// Stack-owned SVG and editing documents lend the tree on each pass.
+    pub fn for_document(owner: &StyleDocument, inputs: Rc<StyleEnvironment>, components: StyleComponents) -> Self {
+        Self::build(owner, inputs, components)
+    }
+
+    fn build(owner: &StyleDocument, inputs: Rc<dyn IStyleEnvironment>, components: StyleComponents) -> Self {
         let StyleComponents {
             fonts,
             style_sheets,
@@ -399,9 +416,9 @@ impl DocumentStyleEngine {
         let cssom_document =
             Rc::new(crate::cssom_execution_context::DocumentCSSOMSource::default());
         Self {
-            document: owner.GetDocument().RootHandle(),
-            arena: Default::default(),
-            pending_style_update: false,
+            document: owner.RootHandle(),
+            source: None,
+            inputs,
             detached: false,
             resolver_state: ::resolver::style_resolver::DocumentResolverState::new(
                 cssom_document.clone(),
@@ -466,7 +483,7 @@ impl DocumentStyleEngine {
     /// sheets and script property registrations still belong to the detached
     /// Document; this operation never mutates those original owners.
     pub(crate) fn DidDetach(&mut self) {
-        self.arena = Default::default();
+        self.source = None;
         if self.detached {
             return;
         }

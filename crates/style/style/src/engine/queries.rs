@@ -2,26 +2,71 @@
 //! Read-only flat-tree and connectivity helpers over the live document.
 #![allow(non_snake_case)]
 use super::*;
+use cssom::editing_style::{
+    EditingStyleError, ReplacementStyleOperation, ReplacementStyleResult,
+    SerializationStyleOperation,
+};
+use foundation::scrollbar_part::{ScrollbarPart, ScrollbarPartStyleState};
+use layout_style::style::page_style::IPageStyleResolver;
 
-pub(super) fn OrdinarySignatureElement(document: &Document, index: usize) -> bool {
-    document.Node(index).Namespace() == DOMNamespace::kHTML
+pub type ResolvedStyle = Result<Option<Persistent<ComputedStyle>>, DocumentStyleError>;
+#[cfg(feature = "inspector")]
+pub type InspectorRules = Vec<(
+    String,
+    Vec<cssom::CSSDeclaration>,
+    Option<(u64, [u32; 4], String)>,
+)>;
+
+pub(super) fn OrdinarySignatureElement(document: &StyleDocument, index: usize) -> bool {
+    document.Query(index).node.Namespace() == DOMNamespace::kHTML
         && document.TreeScopeRoot(index) == document.Root()
         && document.CorrespondingSVGElement(index).is_none()
 }
 
-/// The Style engine's read door: a borrowed, read-only view over the live
-/// StyleEngine owner (Blink callers read `GetDocument().GetStyleEngine()`
-/// directly). Nothing here mutates or snapshots engine state.
+/// Shared queries borrow the live engine. Cache-filling operations require an exclusive borrow.
 pub type StyleQuery<'a> = &'a dyn StyleQueries;
 
 // Kept: embedders implement this query surface for their own resident state.
 pub trait StyleQueries {
+    // Synchronous lookups can populate caches. A shared view only exposes reads.
+    fn EnsureElement(&mut self, element: dom::Element) -> Result<(), DocumentStyleError>;
+    fn FirstLine(
+        &mut self,
+        document: &StyleDocument,
+        request: crate::FirstLineStyleRequest<'_>,
+    ) -> ResolvedStyle;
+    fn Scrollbar(
+        &mut self,
+        node: u64,
+        part: Option<(ScrollbarPart, ScrollbarPartStyleState)>,
+    ) -> ResolvedStyle;
+    fn PrintPageStyles<'a>(
+        &'a mut self,
+        document: &'a StyleDocument,
+    ) -> Option<Box<dyn IPageStyleResolver + 'a>>;
+    fn Serialization(
+        &mut self,
+        document: &StyleDocument,
+        operation: SerializationStyleOperation,
+    ) -> Result<cssom::CSSInlineStyle, EditingStyleError>;
+    fn Replacement(
+        &mut self,
+        document: &StyleDocument,
+        operation: ReplacementStyleOperation,
+    ) -> Result<ReplacementStyleResult, EditingStyleError>;
+    #[cfg(feature = "inspector")]
+    fn InspectorRules(
+        &mut self,
+        document: &StyleDocument,
+        index: usize,
+    ) -> Result<InspectorRules, DocumentStyleError>;
+
     /// A StyleEngine can only be attached to its original Document.
-    fn BelongsTo(&self, document: &Document) -> bool;
+    fn BelongsTo(&self, document: &StyleDocument) -> bool;
 
     /// Document::NeedsLayoutTreeUpdate (document.cc). A replacement engine
     /// may additionally have work that is not represented on a DOM node.
-    fn NeedsStyleUpdate(&self, document: &Document) -> bool {
+    fn NeedsStyleUpdate(&self, document: &StyleDocument) -> bool {
         DocumentNeedsStyleUpdate(document)
     }
 
@@ -30,7 +75,7 @@ pub trait StyleQueries {
     /// A detached document or a missing node has no declaration to edit.
     fn InlineStyleWithPixelValue(
         &self,
-        document: &Document,
+        document: &StyleDocument,
         node_id: u64,
         property: CSSPropertyID,
         pixels: f64,
@@ -54,7 +99,7 @@ pub trait StyleQueries {
 
     /// Source Element flags read by touch_adjustment.cc:112-114. The same
     /// compiled selector owner records these flags during element matching.
-    fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, document: &Document, id: u64) -> bool;
+    fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, document: &StyleDocument, id: u64) -> bool;
 
     // Source: StyleEngine::UsesWindowInactiveSelector, style_engine.h:381-385.
     // The active production RuleSets retain this metadata; no CSSOM projection
@@ -93,7 +138,7 @@ pub trait StyleQueries {
     /// owner per element beside the style, with the inherited values shared.
     fn ComputedCustomPropertyValue(
         &self,
-        document: &Document,
+        document: &StyleDocument,
         id: u64,
         name: &str,
     ) -> Option<std::string::String>;
@@ -104,32 +149,84 @@ pub trait StyleQueries {
 // The SVG use instance tree is prepared by the frame before matching.
 // A CSSOM edit can be pending before the sheet revision advances.
 #[inline]
-fn DocumentNeedsStyleUpdate(document: &Document) -> bool {
-    use dom::document_lifecycle::LifecycleState;
-    let state = document.StyleState();
-    document.Lifecycle().GetState() < LifecycleState::StyleClean
-        || state.all_dirty
-        || !state.changes.is_empty()
-        || state.fonts_need_update
+fn DocumentNeedsStyleUpdate(document: &StyleDocument) -> bool {
+    let state = document.GetDirtyTraverser();
+    document.NeedsLifecycleStyleUpdate()
+        || state.GlobalInputsChanged()
+        || state.HasNodeChanges()
+        || state.FontsNeedUpdate()
         || (CSS_REGISTRY.Contains(CSSModule::CSSOMEditing) && document.HasPendingCSSOMEdits())
         || document.NeedsSVGUseInstanceUpdate()
 }
 
 impl StyleQueries for DocumentStyleEngine {
-    #[inline]
-    fn NeedsStyleUpdate(&self, document: &Document) -> bool {
-        self.pending_style_update
-            || DocumentNeedsStyleUpdate(document)
-            || self.sheet_revision != Some(document.StyleState().sheet_revision)
+    fn EnsureElement(&mut self, element: dom::Element) -> Result<(), DocumentStyleError> {
+        let doc = self.AttachedDocument()?;
+        let mut document = self.BorrowForUpdate(&doc)?;
+        self.EnsureElementStyle(&mut *document, element)
+    }
+    fn FirstLine(
+        &mut self,
+        document: &StyleDocument,
+        request: crate::FirstLineStyleRequest<'_>,
+    ) -> ResolvedStyle {
+        self.ResolveFirstLineStyle(document, request)
+    }
+    fn Scrollbar(
+        &mut self,
+        node: u64,
+        part: Option<(ScrollbarPart, ScrollbarPartStyleState)>,
+    ) -> ResolvedStyle {
+        let doc = self.AttachedDocument()?;
+        let mut document = self.BorrowForUpdate(&doc)?;
+        match part {
+            Some((part, state)) => self.ResolveScrollbarPart(&mut *document, node, part, state),
+            None => self.ResolveScrollCorner(&mut *document, node),
+        }
+    }
+    fn PrintPageStyles<'a>(
+        &'a mut self,
+        document: &'a StyleDocument,
+    ) -> Option<Box<dyn IPageStyleResolver + 'a>> {
+        self.BindPrintPageStyles(document)
+    }
+    fn Serialization(
+        &mut self,
+        document: &StyleDocument,
+        operation: SerializationStyleOperation,
+    ) -> Result<cssom::CSSInlineStyle, EditingStyleError> {
+        crate::editing_style::QuerySerializationEditingStyle(self, document, operation, None)
+    }
+    fn Replacement(
+        &mut self,
+        document: &StyleDocument,
+        operation: ReplacementStyleOperation,
+    ) -> Result<ReplacementStyleResult, EditingStyleError> {
+        crate::editing_style::QueryReplacementEditingStyle(self, document, operation, None)
+    }
+    #[cfg(feature = "inspector")]
+    fn InspectorRules(
+        &mut self,
+        document: &StyleDocument,
+        index: usize,
+    ) -> Result<InspectorRules, DocumentStyleError> {
+        self.InspectorRulesForElement(document, index)
     }
 
     #[inline]
-    fn BelongsTo(&self, document: &Document) -> bool {
+    fn NeedsStyleUpdate(&self, document: &StyleDocument) -> bool {
+        !self.inputs.GetDirty().IsEmpty()
+            || DocumentNeedsStyleUpdate(document)
+            || self.sheet_revision != Some(document.GetDirtyTraverser().SheetRevision())
+    }
+
+    #[inline]
+    fn BelongsTo(&self, document: &StyleDocument) -> bool {
         self.document == document.RootHandle() && !self.detached
     }
     fn InlineStyleWithPixelValue(
         &self,
-        document: &Document,
+        document: &StyleDocument,
         node_id: u64,
         property: CSSPropertyID,
         pixels: f64,
@@ -138,12 +235,14 @@ impl StyleQueries for DocumentStyleEngine {
             return None;
         }
         let index = document.FindNodeById(node_id)?;
-        let value = crate::css_values::numeric(pixels, crate::css_primitive_value::UnitType::kPixels);
+        let value =
+            crate::css_values::numeric(pixels, crate::css_primitive_value::UnitType::kPixels);
         Some(crate::SetInlineCSSPropertyValue(
-            &document.Node(index).InlineStyle(),
+            &document.Query(index).node.InlineStyle(),
             property,
             value,
-            document.GetCompatibilityMode() == dom::persistent_document::CompatibilityMode::kNoQuirks,
+            document.GetCompatibilityMode()
+                == dom::persistent_document::CompatibilityMode::kNoQuirks,
         ))
     }
     #[inline]
@@ -163,7 +262,7 @@ impl StyleQueries for DocumentStyleEngine {
         &self.property_registry
     }
     #[inline]
-    fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, document: &Document, id: u64) -> bool {
+    fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, document: &StyleDocument, id: u64) -> bool {
         use crate::selector_checker::ElementInvalidationFlag as F;
         let Some(index) = document.FindNodeById(id) else {
             return false;
@@ -181,7 +280,12 @@ impl StyleQueries for DocumentStyleEngine {
     }
     #[inline]
     fn FontEngine(&self) -> Option<&font_engine::FontEngineHandle> {
-        self.font_selector.FontEngine()
+        if self.detached {
+            return None;
+        }
+        self.font_selector
+            .FontEngine()
+            .or_else(|| self.inputs.FontEngine())
     }
     #[inline]
     fn HasContainerQueries(&self) -> bool {
@@ -213,7 +317,7 @@ impl StyleQueries for DocumentStyleEngine {
     #[inline]
     fn ComputedCustomPropertyValue(
         &self,
-        document: &Document,
+        document: &StyleDocument,
         id: u64,
         name: &str,
     ) -> Option<std::string::String> {

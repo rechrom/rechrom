@@ -11,12 +11,12 @@ impl DocumentStyleEngine {
     /// StyleRequest(PseudoForScrollbarPart(part), scrollbar, part,
     /// &source_style)). `scrollbar` carries the live Scrollbar facts the
     /// scrollbar pseudo-classes match; :window-inactive reads the page
-    /// activity `StyleMutation::PageFocusChanged` stored. Like
-    /// `UpdateForElement`, a synchronous request made after `Update`. None
+    /// activity `IStyleEnvironment::PageFocus` stored. Like
+    /// `EnsureElementStyle`, a synchronous request made after style recalc. None
     /// when no rule styles the part or the node has no element style.
-    pub fn StyleForScrollbarPart(
+    pub(super) fn ResolveScrollbarPart(
         &mut self,
-        document: &mut DOM,
+        document: &mut StyleDocument,
         source_node_id: u64,
         part: foundation::scrollbar_part::ScrollbarPart,
         scrollbar: foundation::scrollbar_part::ScrollbarPartStyleState,
@@ -29,7 +29,7 @@ impl DocumentStyleEngine {
         let Some(pseudo_id) = style_part.PseudoId() else {
             return Ok(None);
         };
-        let Some(source) = document.GetDocument().FindNodeById(source_node_id) else {
+        let Some(source) = document.FindNodeById(source_node_id) else {
             return Ok(None);
         };
         let state = ScrollbarStyleState {
@@ -43,7 +43,7 @@ impl DocumentStyleEngine {
         };
         let media = self.media_values.clone();
         self.ResolveUncachedScrollbarStyle(
-            document.GetDocumentMut(),
+            document,
             &media,
             source,
             pseudo_id,
@@ -57,17 +57,17 @@ impl DocumentStyleEngine {
     /// style of the style source `source_node_id`, StyleRequest(
     /// kPseudoIdScrollbarCorner, &source_style) without a scrollbar. Only
     /// :window-inactive applies, from the stored page activity.
-    pub fn StyleForScrollCorner(
+    pub(crate) fn ResolveScrollCorner(
         &mut self,
-        document: &mut DOM,
+        document: &mut StyleDocument,
         source_node_id: u64,
     ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError> {
-        let Some(source) = document.GetDocument().FindNodeById(source_node_id) else {
+        let Some(source) = document.FindNodeById(source_node_id) else {
             return Ok(None);
         };
         let media = self.media_values.clone();
         self.ResolveUncachedScrollbarStyle(
-            document.GetDocumentMut(),
+            document,
             &media,
             source,
             PseudoId::kPseudoIdScrollbarCorner,
@@ -93,7 +93,7 @@ impl DocumentStyleEngine {
     /// PaintLayerScrollableArea does inside the lifecycle.
     fn ResolveUncachedScrollbarStyle(
         &mut self,
-        document_owner: &mut Document,
+        document_owner: &mut StyleDocument,
         media: &MediaValuesCachedData,
         source_node: usize,
         pseudo_id: PseudoId,
@@ -111,10 +111,10 @@ impl DocumentStyleEngine {
         // ancestor-or-self of the style source's node.
         let mut element = (source_node < document_owner.NodeCount()).then_some(source_node);
         while let Some(index) = element {
-            if document_owner.Node(index).Type() == DOMNodeType::kElement {
+            if document_owner.Query(index).node.Type() == DOMNodeType::kElement {
                 break;
             }
-            element = document_owner.Node(index).Parent();
+            element = document_owner.Traverse(index, StyleRelation::Parent).First();
         }
         let Some(element) = element else {
             return Ok(None);
@@ -122,7 +122,7 @@ impl DocumentStyleEngine {
         // The originating style is the live element's own owner, the one its
         // LayoutObject shares (layout_object->StyleRef()).
         let Some(source_style) = document_owner
-            .ResolvedStyleFor(element)
+            .Query(element).style
             .map(|style| style.computed_style_owner.clone())
         else {
             return Ok(None);

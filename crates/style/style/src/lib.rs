@@ -71,6 +71,7 @@ pub mod engine;
 pub use engine as document_style_engine;
 /// Instances and scoped inputs for assembling the built-in StyleEngine.
 pub mod embedder {
+    pub use crate::engine::{IStyleEnvironment, StyleEnvironment, StyleEnvironmentDirty, IStyleDocumentObserver};
     pub use layout_style::style::page_style::{IPageStyleResolver, PageMarginSlot, PageMarginsStyle};
     pub use style_model::kleene_value::KleeneValue as ContainerConditionValue;
     pub use ::resolver::style_cascade::engine::{
@@ -88,6 +89,7 @@ pub mod embedder {
         IContainerQueryEngine, IContainerSelectionEngine,
     };
     pub use crate::document_style_engine::assembly::StyleComponents;
+    pub use dom::style_document::*;
     pub use ::recalc::{
         IStyleRecalcEngine, RecalcChildrenContext, RecalcTraversal, StyleRecalcContext,
         StyleRecalcEngine,
@@ -129,11 +131,11 @@ pub mod embedder {
     pub use style_parser::css_value::ValueRef as CSSValueRef;
 }
 pub use document_style_engine::{DocumentStyleEngine as StyleEngine, DocumentStyleError};
-/// The style half of a lifecycle update: what `StyleEngine::Update` reports to
+/// The style half of a lifecycle update: what `IStyleEngine::RecalcStyle` reports to
 /// Layout and Paint (reattach / relayout / repaint). The value is the DOM's
 /// `style_state::StyleUpdateImpact`, which Document mutations also accumulate.
 pub use dom::style_state::StyleUpdateImpact as StyleUpdateResult;
-/// `StyleEngine::Apply`'s input.
+/// Style changes published to the frame.
 pub mod mutation;
 /// `StyleEngine::Query`'s borrowed read view.
 pub mod queries;

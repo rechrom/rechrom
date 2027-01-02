@@ -560,6 +560,14 @@ impl PersistentDocument {
         }
         result
     }
+    // HTMLSelectElement::SetRecalcListItems and ResetToDefaultSelection
+    // (html_select_element.cc:688,778). Option callbacks run before the
+    // general children-changed notification advances the collection revision.
+    pub(super) fn InvalidateSelectCollection(&mut self, select: usize) {
+        let id = self.Node(select).Id();
+        self.form_collection_state.get_mut().selects.remove(&id);
+    }
+
     // Source: html_select_element.cc:709-776,2339-2364.
     pub fn SelectCollection(&self, select: usize) -> Rc<DOMSelectCollection> {
         let id = self.Node(select).Id();

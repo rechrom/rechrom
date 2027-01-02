@@ -17,11 +17,12 @@
 // cpp: third_party/blink/renderer/core/css/invalidation/style_invalidator.cc
 // Recursive checkpoints restore the source's vector size and flags. Rc retains
 // sets while the queue is traversed; tracing and platform scaffolding are omitted.
-// The traversal walks the live dom::Document (node = arena index); the Node
+// The traversal walks the live dom::style_document::StyleDocument (node = arena index); the Node
 // style bits it reads and writes are Node bits on dom (Document::SetNeedsStyleRecalc, ...).
 
+use dom::style_document::{StyleNodeState, StyleRelation};
 use dom::persistent_document::StyleChangeType;
-use dom::Document;
+use dom::style_document::StyleDocument;
 use style_invalidation::invalidation_flags::InvalidationFlags;
 use style_invalidation::invalidation_set::InvalidationSetRef;
 use style_invalidation::pending_invalidations::PendingInvalidationMap;
@@ -79,7 +80,7 @@ impl SiblingData {
         &mut self,
         element: usize,
         invalidator: &mut StyleInvalidator<'_>,
-        document: &Document,
+        document: &StyleDocument,
     ) -> bool {
         let mut needs_recalc = false;
         debug_assert!(!invalidator.WholeSubtreeInvalid());
@@ -124,7 +125,7 @@ impl<'a> StyleInvalidator<'a> {
 
     // cpp: style_invalidator.cc:24-50. The Document node is `document.Root()`;
     // `root_element` is Document::documentElement().
-    pub fn Invalidate(&mut self, document: &Document, root_element: Option<usize>) {
+    pub fn Invalidate(&mut self, document: &StyleDocument, root_element: Option<usize>) {
         let mut trace = browser_tracing::span("style_invalidation", "StyleInvalidator.Invalidate");
         trace.set("pending_nodes", self.pending_invalidation_map_.len() as f64);
         trace.set("has_root", root_element.is_some() as u8 as f64);
@@ -214,19 +215,19 @@ impl<'a> StyleInvalidator<'a> {
     }
 
     // cpp: style_invalidator.cc:78-117
-    fn MatchesCurrentInvalidationSets(&self, element: usize, document: &Document) -> bool {
+    fn MatchesCurrentInvalidationSets(&self, element: usize, document: &StyleDocument) -> bool {
         self.invalidation_sets_
             .iter()
             .any(|set| set.borrow().InvalidatesElement(document, element))
     }
-    fn MatchesCurrentInvalidationSetsAsSlotted(&self, element: usize, document: &Document) -> bool {
+    fn MatchesCurrentInvalidationSetsAsSlotted(&self, element: usize, document: &StyleDocument) -> bool {
         debug_assert!(self.InvalidatesSlotted());
         self.invalidation_sets_.iter().any(|set| {
             let value = set.borrow();
             value.InvalidatesSlotted() && value.InvalidatesElement(document, element)
         })
     }
-    fn MatchesCurrentInvalidationSetsAsParts(&self, element: usize, document: &Document) -> bool {
+    fn MatchesCurrentInvalidationSetsAsParts(&self, element: usize, document: &StyleDocument) -> bool {
         debug_assert!(self.InvalidatesParts());
         self.invalidation_sets_.iter().any(|set| {
             let value = set.borrow();
@@ -239,7 +240,7 @@ impl<'a> StyleInvalidator<'a> {
         &mut self,
         node: usize,
         siblings: &mut SiblingData,
-        document: &Document,
+        document: &StyleDocument,
     ) {
         let Some(pending) = self.pending_invalidation_map_.get(&node) else {
             // Blink emits a diagnostic, then returns; retain its recovery branch.
@@ -269,7 +270,7 @@ impl<'a> StyleInvalidator<'a> {
         &mut self,
         element: usize,
         siblings: &mut SiblingData,
-        document: &Document,
+        document: &StyleDocument,
     ) -> bool {
         let current = self.MatchesCurrentInvalidationSets(element, document);
         let sibling =
@@ -290,8 +291,8 @@ impl<'a> StyleInvalidator<'a> {
     }
 
     // cpp: style_invalidator.cc:236-268
-    fn InvalidateShadowRootChildren(&mut self, element: usize, document: &Document) {
-        let Some(root) = document.ShadowRoot(element) else {
+    fn InvalidateShadowRootChildren(&mut self, element: usize, document: &StyleDocument) {
+        let Some(root) = document.Traverse(element, StyleRelation::ShadowRoot).First() else {
             return;
         };
         if !self.TreeBoundaryCrossing()
@@ -314,8 +315,8 @@ impl<'a> StyleInvalidator<'a> {
     }
 
     // cpp: style_invalidator.cc:270-284
-    fn InvalidateChildren(&mut self, element: usize, document: &Document) {
-        if document.ShadowRoot(element).is_some() {
+    fn InvalidateChildren(&mut self, element: usize, document: &StyleDocument) {
+        if document.Traverse(element, StyleRelation::ShadowRoot).First().is_some() {
             self.InvalidateShadowRootChildren(element, document);
         }
         let mut siblings = SiblingData::default();
@@ -332,7 +333,7 @@ impl<'a> StyleInvalidator<'a> {
         &mut self,
         node: usize,
         siblings: &mut SiblingData,
-        document: &Document,
+        document: &StyleDocument,
     ) {
         let mut child = FirstElementChild(document, node);
         while let Some(element) = child {
@@ -346,7 +347,7 @@ impl<'a> StyleInvalidator<'a> {
         &mut self,
         element: usize,
         siblings: &mut SiblingData,
-        document: &Document,
+        document: &StyleDocument,
     ) {
         siblings.Advance();
         let checkpoint = self.Checkpoint();
@@ -359,7 +360,7 @@ impl<'a> StyleInvalidator<'a> {
             if document.NeedsStyleInvalidation(element) {
                 self.PushInvalidationSetsForContainerNode(element, siblings, document);
             }
-            if document.IsSlotSupportingAssignment(element) && self.InvalidatesSlotted() {
+            if document.Query(element).Has(StyleNodeState::Slot) && self.InvalidatesSlotted() {
                 self.InvalidateSlotDistributedElements(element, document);
             }
         }
@@ -378,9 +379,11 @@ impl<'a> StyleInvalidator<'a> {
     }
 
     // cpp: style_invalidator.cc:331-347
-    fn InvalidateSlotDistributedElements(&self, slot: usize, document: &Document) {
-        for node in document.FlattenedAssignedNodes(slot) {
-            if document.NeedsStyleRecalc(node) || !IsElementNode(document, node) {
+    fn InvalidateSlotDistributedElements(&self, slot: usize, document: &StyleDocument) {
+        for &node in document.Traverse(slot, StyleRelation::FlattenedAssignedNodes).AsSlice() {
+            if document.GetStyleChangeType(node) != StyleChangeType::NoStyleChange
+                || !IsElementNode(document, node)
+            {
                 continue;
             }
             if self.MatchesCurrentInvalidationSetsAsSlotted(node, document) {

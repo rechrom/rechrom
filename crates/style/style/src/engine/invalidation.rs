@@ -70,11 +70,11 @@ impl RuleCandidateIndex {
     /// cloned and sorted again for each pseudo target.
     pub(super) fn CandidatesForElement(
         &self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         quirks: bool,
     ) -> Vec<usize> {
-        let node = document.Node(index);
+        let node = document.Query(index).node;
         let mut result = Vec::new();
         for target in &self.targets {
             result.extend_from_slice(&target.universal);
@@ -284,7 +284,7 @@ pub(super) fn MergePseudoVariableDependencies(
 // An immutable typed projection is evaluated against the closest eligible live
 // ancestor. Current traversal values take precedence over last-commit caches.
 pub(super) fn ContainerConditionsMatch(
-    document: &Document,
+    document: &StyleDocument,
     subject: usize,
     media: &MediaValuesCachedData,
     conditions: &[cssom::CSSContainerQuerySet],
@@ -300,11 +300,11 @@ pub(super) fn ContainerConditionsMatch(
     conditions.iter().all(|set| {
         let mut result = KleeneValue::kFalse;
         for query in &set.queries {
-            let mut ancestor = document.Node(subject).Parent();
+            let mut ancestor = document.Traverse(subject, StyleRelation::Parent).First();
             let mut matched = KleeneValue::kFalse;
             while let Some(index) = ancestor {
-                let node = document.Node(index);
-                ancestor = node.Parent();
+                let node = document.Query(index).node;
+                ancestor = document.Traverse(index, StyleRelation::Parent).First();
                 if node.Type() != DOMNodeType::kElement {
                     continue;
                 }
@@ -313,7 +313,7 @@ pub(super) fn ContainerConditionsMatch(
                     .and_then(|s| unsafe { s.Get().as_ref() })
                     .or_else(|| {
                         document
-                            .ResolvedStyleFor(index)
+                            .Query(index).style
                             .and_then(|s| unsafe { s.computed_style_owner.Get().as_ref() })
                     });
                 let Some(style) = style else { continue };
@@ -353,10 +353,10 @@ pub(super) fn ContainerConditionsMatch(
                     states.get(&index),
                 );
                 let mut root_index = index;
-                let mut parent = node.Parent();
+                let mut parent = ancestor;
                 while let Some(index) = parent {
-                    parent = document.Node(index).Parent();
-                    if document.Node(index).Type() == DOMNodeType::kElement {
+                    parent = document.Traverse(index, StyleRelation::Parent).First();
+                    if document.Query(index).node.Type() == DOMNodeType::kElement {
                         root_index = index;
                     }
                 }
@@ -365,7 +365,7 @@ pub(super) fn ContainerConditionsMatch(
                     .and_then(|s| unsafe { s.Get().as_ref() })
                     .or_else(|| {
                         document
-                            .ResolvedStyleFor(root_index)
+                            .Query(root_index).style
                             .and_then(|s| unsafe { s.computed_style_owner.Get().as_ref() })
                     })
                     .unwrap_or(style);
@@ -379,8 +379,7 @@ pub(super) fn ContainerConditionsMatch(
                 let attribute_state = AttributeResolutionState::new();
                 let attributes = AttributeResolver::new(&attribute_source, &attribute_state, false);
                 let unsupported = Cell::new(None);
-                let parent_custom = node
-                    .Parent()
+                let parent_custom = ancestor
                     .and_then(|parent| {
                         current_custom
                             .and_then(|c| c.get(&parent))
@@ -417,7 +416,7 @@ pub(super) fn ContainerConditionsMatch(
 impl DocumentStyleEngine {
     pub(super) fn BuildRuleCandidateIndex(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         sheets: &[(&CSSStyleSheet, CascadeOrigin)],
     ) -> RuleCandidateIndex {
         let mut trace = browser_tracing::span("style_rules", "StyleEngine.BuildRuleCandidateIndex");
@@ -466,7 +465,7 @@ impl DocumentStyleEngine {
     #[cfg(test)]
     pub(super) fn CandidateRequiresRecalc(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         media: &MediaValuesCachedData,
         sheets: &[(&CSSStyleSheet, CascadeOrigin)],
@@ -475,7 +474,7 @@ impl DocumentStyleEngine {
         non_rule_context_unchanged: bool,
         ordinary_complete: bool,
     ) -> bool {
-        if document.ResolvedStyleFor(index).is_none_or(|resolved| {
+        if document.Query(index).style.is_none_or(|resolved| {
             unsafe { resolved.computed_style_owner.Get().as_ref() }
                 .is_some_and(|style| style.IsEnsuredInDisplayNone())
         }) {
@@ -533,7 +532,7 @@ impl DocumentStyleEngine {
 
     pub(super) fn MatchingRules(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         media: &MediaValuesCachedData,
         sheets: &[(&CSSStyleSheet, CascadeOrigin)],
@@ -593,7 +592,7 @@ impl DocumentStyleEngine {
                     sheet,
                     document,
                     media,
-                    document.Node(index).Namespace(),
+                    document.Query(index).node.Namespace(),
                 )
             {
                 continue;
@@ -816,7 +815,7 @@ impl DocumentStyleEngine {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn BestSelectorSpecificity(
     selector_state: &RefCell<SelectorDocumentState>,
-    document: &Document,
+    document: &StyleDocument,
     index: usize,
     selectors: &[StyleSelector],
     pseudo: Option<PseudoStyleKind>,

@@ -54,6 +54,13 @@ impl Node {
     }
     /// The node's arena index in its live owner, or None when `document` is
     /// another arena or the node is gone.
+    pub fn StyleIndex(self, document: &crate::style_document::StyleDocument) -> Option<usize> {
+        if document.ArenaId() != self.ArenaId() {
+            return None;
+        }
+        document.FindNodeById(self.Id())
+    }
+
     pub fn Index(self, document: &PersistentDocument) -> Option<usize> {
         if document.ArenaId() != self.arena_id {
             return None;
@@ -73,7 +80,7 @@ impl Node {
 
 /// Blink's `Element*`: a [`Node`] checked to be an element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Element(Node);
+pub struct Element(pub(crate) Node);
 
 impl Element {
     /// The element as its Node base (an implicit upcast in Blink).
@@ -91,6 +98,10 @@ impl Element {
     }
     /// The element's arena index in its live owner, or None when `document`
     /// is another arena or the element is gone.
+    pub fn StyleIndex(self, document: &crate::style_document::StyleDocument) -> Option<usize> {
+        self.0.StyleIndex(document)
+    }
+
     pub fn Index(self, document: &PersistentDocument) -> Option<usize> {
         self.0.Index(document)
     }

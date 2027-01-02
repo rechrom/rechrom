@@ -2,6 +2,8 @@
 //! Private Style/Layout assembly for serialization.cc:783-824's nonordinary staging
 //! document. This lifecycle has a fixed viewport and no resource/script loader,
 //! Paint, Compositor, render target, scheduler, or Page presentation owner.
+use style::embedder::{IStyleDocumentObserver as _, StyleEnvironment};
+use std::rc::Rc;
 use dom::{DOMLayoutMutations, Document, DOM};
 use interaction::embedder::editing::{MarkupSanitizationHost, MarkupSanitizationLifecycle};
 use interaction::embedder::editing::{FragmentError, MarkupStyleQueries, MarkupWriter};
@@ -39,9 +41,11 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
             font_engine: Some(fonts),
             ..environment
         });
-        let style = style::StyleEngine::new(document, Default::default());
+        let inputs = Rc::new(StyleEnvironment::default());
+        let style = style::StyleEngine::for_document(document, inputs.clone(), Default::default());
         Box::new(StagingLifecycle {
             style: RefCell::new(style),
+            inputs,
             layout: LayoutEngine::new(&crate::CreateLayoutRegistry()),
             environment,
             layout_size: Size { width: width.into(), height: height.into() },
@@ -52,6 +56,7 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
 }
 struct StagingLifecycle {
     style: RefCell<style::StyleEngine>,
+    inputs: Rc<StyleEnvironment>,
     layout: LayoutEngine,
     /// The staging frame's fixed environment and LocalFrameView size.
     environment: Arc<FrameEnvironment>,
@@ -74,11 +79,8 @@ impl MarkupStyleQueries for MarkupStyles<'_> {
         operation: cssom::editing_style::SerializationStyleOperation,
     ) -> Result<cssom::CSSInlineStyle, cssom::editing_style::EditingStyleError> {
         style::editing_style::RequireEnabled()?;
-        let mut result = None;
-        self.style.borrow_mut().UpdateTree(style::mutation::StyleTreeUpdate::Serialization {
-            document: self.document, operation, result: &mut result,
-        });
-        result.expect("style engine must answer a serialization request")
+        self.style.borrow_mut().as_mut()
+            .Serialization(self.document, operation)
     }
 }
 impl MarkupSanitizationLifecycle for StagingLifecycle {
@@ -108,29 +110,18 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
                 // The staging Page's default Settings (no pointer devices).
                 style::media_queries::web_preferences::PointerDeviceSettings::default(),
             );
-            let mut style = self.style.borrow_mut();
-            // First mutable access to this staging document. Attach its own
-            // FontCache before the first style query, as in the Page lifecycle.
             if let Some(fonts) = &self.environment.font_engine {
-                let _ = style.Apply(
-                    document,
-                    style::mutation::StyleMutation::AttachFontEngine(fonts.clone()),
-                );
+                self.inputs.SetFontEngine(fonts.clone());
             }
-            // LayoutTheme's metrics and the frame's MediaValues; the staging
-            // document runs no script (MediaValues::CalculateScripting).
-            let _ = style.Apply(
-                document,
-                style::mutation::StyleMutation::FrameMediaChanged(&facts),
-            );
+            self.inputs.SetFrameMedia(&facts);
             let mut media =
                 style::media_queries::media_values_cached::MediaValuesCachedData::FromFrame(&facts);
             media.scripting = style::media_queries::scripting::Scripting::kNone;
-            let _ = style.Apply(document, style::mutation::StyleMutation::MediaChanged(media));
+            self.inputs.SetMedia(media);
         }
         let mut style = self.style.borrow_mut();
         style
-            .Update(document)
+            .RecalcStyleForDocument(document)
             .map_err(|_| FragmentError::RequiresStyleSanitization)?;
         drop(style);
         // Document::UpdateStyleAndLayout's layout half to kLayoutClean: the
@@ -156,9 +147,6 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
         let mut heap = foundation::LayoutHeapScope::new();
         heap.DeferCollection();
         document.DetachLayoutTreeFromEngine(&mut self.layout);
-        let _ = self
-            .style
-            .borrow_mut()
-            .Apply(document, style::mutation::StyleMutation::Detach);
+        self.style.borrow_mut().DidDetach();
     }
 }

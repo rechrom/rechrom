@@ -1,6 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Shared preconditions for ordinary collection and changed-rule probes.
-use dom::{persistent_document::DOMNamespace, Document};
+use dom::{persistent_document::DOMNamespace, style_document::StyleDocument};
 use style_model::css_selector::{CSSSelector, MatchType, PseudoType, RelationType};
 
 /// RuleSet's strongest subject-compound key. Both normal collection and
@@ -61,8 +61,8 @@ pub fn SelectorBucketForComplexSubject(
 }
 
 impl SelectorBucket {
-    pub fn Matches(&self, document: &Document, index: usize, quirks: bool) -> bool {
-        let node = document.Node(index);
+    pub fn Matches(&self, document: &StyleDocument, index: usize, quirks: bool) -> bool {
+        let node = document.Query(index).node;
         match self {
             Self::CustomPseudo(expected) => document
                 .ShadowPseudoId(index)

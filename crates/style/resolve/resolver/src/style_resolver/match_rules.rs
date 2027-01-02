@@ -8,6 +8,7 @@
 // MatchRequest (RuleSetGroup, scope, ScopedStyleResolver).
 #![allow(non_snake_case)]
 
+use dom::style_document::{StyleNodeState, StyleRelation};
 use super::*;
 use style_parser::css_property_value_set::RulePropertySetRef;
 
@@ -393,7 +394,7 @@ impl<'d> StyleResolver<'d, '_> {
     // cpp: TreeScope::ParentTreeScope.
     fn ParentTreeScope(&self, scope: usize) -> Option<usize> {
         self.document
-            .ShadowHost(scope)
+            .Traverse(scope, StyleRelation::ShadowHost).First()
             .map(|host| self.document.TreeScopeRoot(host))
     }
 
@@ -426,21 +427,21 @@ impl<'d> StyleResolver<'d, '_> {
     // cpp: ShadowRoot::host.
     fn ShadowRootHost(&self, root: usize) -> usize {
         self.document
-            .ShadowHost(root)
+            .Traverse(root, StyleRelation::ShadowHost).First()
             .expect("retained ShadowRoot must have a host")
     }
 
     pub(super) fn IsHTMLElement(&self, element: usize) -> bool {
-        self.document.Node(element).Namespace() == DOMNamespace::kHTML
+        self.document.Query(element).node.Namespace() == DOMNamespace::kHTML
     }
 
     pub(super) fn IsSVGElement(&self, element: usize) -> bool {
-        self.document.Node(element).Namespace() == DOMNamespace::kSVG
+        self.document.Query(element).node.Namespace() == DOMNamespace::kSVG
     }
 
     // cpp: Node::IsStyledElement.
     pub(super) fn IsStyledElement(&self, element: usize) -> bool {
-        self.document.Node(element).Type() == DOMNodeType::kElement
+        self.document.Query(element).node.Type() == DOMNodeType::kElement
     }
 
     // cpp: Node::IsInShadowTree.
@@ -457,7 +458,7 @@ impl<'d> StyleResolver<'d, '_> {
     // is split on ASCII whitespace.
     fn GetPart(&self, element: usize) -> Option<PartNames> {
         self.document
-            .Node(element)
+            .Query(element).node
             .FindAttribute("part")
             .filter(|attribute| attribute.namespace_uri.is_empty())
             .map(|attribute| {
@@ -537,7 +538,7 @@ impl<'d> StyleResolver<'d, '_> {
     // standard mode only for HTML elements outside quirks mode.
     pub(super) fn InlineStyle(&self, element: usize) -> Option<RulePropertySetRef> {
         self.document
-            .Node(element)
+            .Query(element).node
             .FindAttributeWithoutUpdate("style")?;
         let mode = if self.IsHTMLElement(element)
             && self.document.GetCompatibilityMode() != CompatibilityMode::kQuirks
@@ -691,7 +692,7 @@ impl<'d> StyleResolver<'d, '_> {
             }
         }
         if let Some(resolver) = self.ScopedStyleResolverFor(tree_scope) {
-            debug_assert!(!self.document.IsVTTElement(element));
+            debug_assert!(!self.document.Query(element).Has(StyleNodeState::Vtt));
             return Some(resolver);
         }
         None
@@ -706,7 +707,7 @@ impl<'d> StyleResolver<'d, '_> {
             };
         };
         let shadow_pseudo_id = self.ShadowPseudoId(element);
-        let is_vtt = self.document.IsVTTElement(element);
+        let is_vtt = self.document.Query(element).Has(StyleNodeState::Vtt);
         if shadow_pseudo_id.is_empty() && !is_vtt {
             return UAShadowPseudoResult {
                 use_parent_resolver: false,
@@ -737,7 +738,7 @@ impl<'d> StyleResolver<'d, '_> {
     fn MatchHostRules(&self, element: usize, collector: &mut ElementRuleCollector<'_, 'd>) {
         let resolver = self
             .document
-            .ShadowRoot(element)
+            .Traverse(element, StyleRelation::ShadowRoot).First()
             .and_then(|root| self.ShadowRootScopedStyleResolver(root));
         let Some(resolver) = resolver else {
             return;
@@ -768,14 +769,14 @@ impl<'d> StyleResolver<'d, '_> {
     fn MatchSlottedRules(&self, element: usize, collector: &mut ElementRuleCollector<'_, 'd>) {
         self.MatchSlottedRulesForUAHost(element, collector);
         let mut resolvers = Vec::new();
-        let Some(mut slot) = self.document.AssignedSlot(element) else {
+        let Some(mut slot) = self.document.Traverse(element, StyleRelation::AssignedSlot).First() else {
             return;
         };
         loop {
             if let Some(resolver) = self.ScopedStyleResolverFor(self.TreeScopeOf(slot)) {
                 resolvers.push((slot, resolver));
             }
-            let Some(next_slot) = self.document.AssignedSlot(slot) else {
+            let Some(next_slot) = self.document.Traverse(slot, StyleRelation::AssignedSlot).First() else {
                 break;
             };
             slot = next_slot;
@@ -795,8 +796,9 @@ impl<'d> StyleResolver<'d, '_> {
     // cpp: style_resolver.cc:804-812. The VTT element itself is the handle on
     // its retained TextTrack.
     fn GetTextTrackFromElement(&self, element: usize) -> Option<usize> {
-        if self.document.IsVTTElement(element) || self.document.IsVTTCueBackgroundBox(element) {
-            return self.document.VTTHasTrack(element).then_some(element);
+        let view = self.document.Query(element);
+        if view.Has(StyleNodeState::Vtt) || view.Has(StyleNodeState::CueBackground) {
+            return view.Has(StyleNodeState::HasTrack).then_some(element);
         }
         None
     }
@@ -1027,7 +1029,7 @@ impl<'d> StyleResolver<'d, '_> {
                 }
             } else {
                 assert!(current_part_names.is_some());
-                if self.document.HasPartNamesMap(element) {
+                if self.document.PartNamesMap(element).is_some_and(|map| !map.IsEmpty()) {
                     current_part_names
                         .as_mut()
                         .expect("part state requires part names")
@@ -1092,7 +1094,7 @@ impl<'d> StyleResolver<'d, '_> {
             }
         };
         self.document
-            .IsMediaElement(self.ShadowRootHost(outer_root))
+            .Query(self.ShadowRootHost(outer_root)).Has(StyleNodeState::Media)
     }
 
     // cpp: CSSDefaultStyleSheets::DefaultSVGStyle etc. Supplemental UA sheets
@@ -1115,7 +1117,7 @@ impl<'d> StyleResolver<'d, '_> {
     {
         if self.IsHTMLElement(element)
             || self.IsPseudoElement(element)
-            || self.document.IsVTTElement(element)
+            || self.document.Query(element).Has(StyleNodeState::Vtt)
         {
             func(
                 self.html_user_agent_rules.rule_set.clone(),
@@ -1126,7 +1128,7 @@ impl<'d> StyleResolver<'d, '_> {
                 self.DefaultStyleOrEmpty(self.svg_user_agent_rules.as_ref()),
                 UASheetCacheKeyIndex::kSVGUASheet,
             );
-        } else if self.document.Node(element).Namespace() == DOMNamespace::kMathML {
+        } else if self.document.Query(element).node.Namespace() == DOMNamespace::kMathML {
             func(
                 self.DefaultStyleOrEmpty(self.mathml_user_agent_rules.as_ref()),
                 UASheetCacheKeyIndex::kMathMLUASheet,
@@ -1296,7 +1298,7 @@ impl<'d> StyleResolver<'d, '_> {
             );
             if const { CSS_REGISTRY.HasCanonical(CSSPropertyID::kDirection) }
                 && self.IsHTMLElement(element)
-                && self.document.HasDirectionAuto(element)
+                && self.document.Query(element).Has(StyleNodeState::DirectionAuto)
             {
                 let direction =
                     if self.document.CachedDirectionality(element) == TextDirection::kLtr {

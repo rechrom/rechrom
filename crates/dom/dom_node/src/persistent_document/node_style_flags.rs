@@ -10,14 +10,9 @@
 // (style_invalidation) set and clear them through the shared `&Document` they
 // already walk, exactly where Blink does.
 //
-// Rechrom gap: Blink's SetNeedsStyleRecalc also marks ChildNeedsStyleRecalc
-// on the ancestors and updates the StyleEngine style recalc root, and
-// RecalcStyle finds the dirty nodes by walking those bits. Rechrom's style
-// recalc instead takes the invalidated elements as candidates right after
-// StyleInvalidator::Invalidate. The Document lists every node whose style
-// bits became non-zero, and TakeStyleChanges hands the StyleChangeType nodes
-// to the style engine and clears every bit (Element::ClearNeedsStyleRecalc),
-// so no bit outlives the invalidation pass that set it.
+// Invalidation batches are consumed by TakeStyleChanges. Once the final
+// targets are known, the same node byte carries the local and ancestor flags
+// through RecalcStyle, independently of the next invalidation batch.
 
 use super::PersistentDocument;
 
@@ -39,6 +34,45 @@ const STYLE_CHANGE_MASK: u8 = 0b11;
 const NEEDS_STYLE_INVALIDATION: u8 = 1 << 2;
 const CHILD_NEEDS_STYLE_INVALIDATION: u8 = 1 << 3;
 
+// Node::MarkAncestorsWithChildNeedsStyleRecalc, node.cc:1568-1616.
+// Keep the in-flight pass separate from new invalidation requests. These
+// marks belong to live nodes, including those supplied by standalone hosts.
+const RECALC_SELF: u8 = 1 << 4;
+const RECALC_CHILD: u8 = 1 << 5;
+const RECALC_MASK: u8 = RECALC_SELF | RECALC_CHILD;
+
+impl super::DOMNode {
+    #[inline]
+    pub fn MarkStyleRecalc(&self) {
+        self.style_flags.set(self.style_flags.get() | RECALC_SELF);
+    }
+
+    #[inline]
+    pub fn MarkChildNeedsStyleRecalc(&self) {
+        self.style_flags.set(self.style_flags.get() | RECALC_CHILD);
+    }
+
+    #[inline]
+    pub fn NeedsStyleRecalc(&self) -> bool {
+        self.style_flags.get() & RECALC_SELF != 0
+    }
+
+    #[inline]
+    pub fn ChildNeedsStyleRecalc(&self) -> bool {
+        self.style_flags.get() & RECALC_CHILD != 0
+    }
+
+    #[inline]
+    pub fn IsDirtyForStyleRecalc(&self) -> bool {
+        self.style_flags.get() & RECALC_MASK != 0
+    }
+
+    #[inline]
+    pub fn ClearStyleRecalcFlags(&self) {
+        self.style_flags.set(self.style_flags.get() & !RECALC_MASK);
+    }
+}
+
 impl StyleChangeType {
     fn FromFlags(flags: u8) -> Self {
         match flags & STYLE_CHANGE_MASK {
@@ -56,7 +90,7 @@ impl PersistentDocument {
     }
     fn SetNodeStyleFlags(&self, node: usize, flags: u8) {
         let cell = &self.arena[node].style_flags;
-        if cell.get() == 0 && flags != 0 {
+        if cell.get() & !RECALC_MASK == 0 && flags & !RECALC_MASK != 0 {
             self.style_flag_nodes.borrow_mut().push(node);
         }
         cell.set(flags);
@@ -127,13 +161,14 @@ impl PersistentDocument {
     }
 
     /// Hands every node an invalidation pass marked with SetNeedsStyleRecalc
-    /// to `visit`, with its change type, and clears all style bits of every
+    /// to `visit`, with its change type, and clears invalidation bits of every
     /// node the pass touched (cpp: Element::ClearNeedsStyleRecalc and
     /// StyleInvalidator's ClearNeedsStyleInvalidation, see the file comment).
     pub fn TakeStyleChanges(&self, mut visit: impl FnMut(usize, StyleChangeType)) {
         let mut nodes = std::mem::take(&mut *self.style_flag_nodes.borrow_mut());
         for &node in &nodes {
-            let change = StyleChangeType::FromFlags(self.arena[node].style_flags.replace(0));
+            let flags = &self.arena[node].style_flags;
+            let change = StyleChangeType::FromFlags(flags.replace(flags.get() & RECALC_MASK));
             if change != StyleChangeType::NoStyleChange {
                 visit(node, change);
             }

@@ -24,7 +24,7 @@ fn objects_body() {
     owner
         .GetDocumentMut()
         .AppendStyleSheet(style::ParseCSS(&crate::test_thread::reference("table-source-tree.css")));
-    let mut style_engine = style::StyleEngine::new(&owner, Default::default());
+    let mut style_engine = style::StyleEngine::for_document(&owner, Default::default(), Default::default());
     style_engine
         .UpdateWith(
             &mut owner,

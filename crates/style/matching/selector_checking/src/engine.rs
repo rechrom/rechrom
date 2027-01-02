@@ -28,7 +28,7 @@ impl<'a, 'd> SelectorCheckContext<'a, 'd> {
     pub fn Selector(&self) -> CSSSelectorComplex<'a> {
         self.checking.selector.expect("bound rule selector")
     }
-    pub fn GetDocument(&self) -> &dom::Document {
+    pub fn GetDocument(&self) -> &dom::style_document::StyleDocument {
         self.checker.SelectorDocument().document()
     }
     pub fn GetElement(&self) -> dom::Element {

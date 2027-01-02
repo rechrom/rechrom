@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Schedule attribute, sibling and :has() invalidations into the selected
 //! traversal. Blink StyleEngine::ClassChangedForElement and related changes.
+use dom::style_document::{StyleNodeState, StyleRelation};
 use super::*;
 
 impl StyleInvalidationEngine {
@@ -14,17 +15,17 @@ impl StyleInvalidationEngine {
     // StyleEngine::AttributeChangedForElement (style_engine.cc:1889-1939)
     // can still invalidate the host when CSS observes alt or title.
     pub(super) fn UnobservedAttributeChange(
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         dependencies: &SelectorDependencies,
     ) -> bool {
-        let node = document.Node(index);
-        let fallback = node.HTMLImageUsesFallbackContent();
-        if !fallback && !node.IsElement("mpadded", dom::persistent_document::DOMNamespace::kMathML)
+        let view = document.Query(index);
+        let fallback = view.Has(StyleNodeState::ImageFallback);
+        if !fallback && !view.node.IsElement("mpadded", dom::persistent_document::DOMNamespace::kMathML)
         {
             return false;
         }
-        let Some(change) = document.StyleState().attribute_changes.get(&index) else {
+        let Some(change) = document.GetDirtyTraverser().AttributeChanges().get(&index) else {
             return false;
         };
         !change.names.is_empty()
@@ -35,8 +36,7 @@ impl StyleInvalidationEngine {
                 "title" if fallback => !dependencies.title_selector,
                 _ => false,
             })
-            && document
-                .ResolvedStyleFor(index)
+            && view.style
                 .and_then(|node| node.ComputedStyle())
                 .is_some_and(|style| !style.HasAttrFunction() && !style.HasAnyPseudoElementStyles())
     }
@@ -50,14 +50,14 @@ impl StyleInvalidationEngine {
     // cross-tree changes keep the existing conservative route.
     pub(super) fn InvalidateAttributeRelations(
         &self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         rule_sets: Option<&[RetainedRuleSet]>,
         candidates: &mut HashSet<usize>,
     ) -> bool {
         use style_invalidation::invalidation_set::InvalidationLists;
         use style_sheets::rule_feature_set::AttributeInvalidationKey as Key;
-        let Some(change) = document.StyleState().attribute_changes.get(&index) else {
+        let Some(change) = document.GetDirtyTraverser().AttributeChanges().get(&index) else {
             return false;
         };
         // Quirks mode keeps the precise route: Blink only folds id and class
@@ -194,7 +194,7 @@ impl StyleInvalidationEngine {
     /// write (Element::InvalidateStyleAttribute ->
     /// AttributeChangedForElement(kStyleAttr)).
     pub(super) fn NeedsHasInvalidationForChange(
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         style: bool,
         rule_sets: Option<&[RetainedRuleSet]>,
@@ -207,7 +207,7 @@ impl StyleInvalidationEngine {
         if style {
             keys.push(Key::Attribute(AtomicString::from_str("style")));
         }
-        if let Some(change) = document.StyleState().attribute_changes.get(&index) {
+        if let Some(change) = document.GetDirtyTraverser().AttributeChanges().get(&index) {
             keys.extend(
                 change
                     .names
@@ -243,15 +243,15 @@ impl StyleInvalidationEngine {
         candidates: &mut HashSet<usize>,
     ) {
         let document = context.document;
-        let state = document.StyleState();
+        let state = document.GetDirtyTraverser();
         let before = candidates.len();
-        if dependencies.descendant && state.descendant_sensitive_nodes.contains(&index) {
+        if dependencies.descendant && state.DescendantSensitiveNodes().contains(&index) {
             AddSubtree(document, index, candidates);
         }
         if (dependencies.sibling || dependencies.positional)
-            && state.sibling_sensitive_nodes.contains(&index)
+            && state.SiblingSensitiveNodes().contains(&index)
         {
-            if let Some(parent) = document.Node(index).Parent() {
+            if let Some(parent) = document.Traverse(index, StyleRelation::Parent).First() {
                 AddSubtree(document, parent, candidates);
             }
         }
@@ -259,15 +259,14 @@ impl StyleInvalidationEngine {
             browser_tracing::instant_with_text(
                 "style_invalidation",
                 "StyleRelationInvalidation",
-                document.Node(index).Name(),
+                document.Query(index).node.Name(),
                 &[
-                    ("node_id", document.Node(index).Id() as f64),
+                    ("node_id", document.Query(index).node.Id() as f64),
                     (
                         "parent_id",
                         document
-                            .Node(index)
-                            .Parent()
-                            .map_or(0, |p| document.Node(p).Id()) as f64,
+                            .Traverse(index, StyleRelation::Parent).First()
+                            .map_or(0, |p| document.Query(p).node.Id()) as f64,
                     ),
                     ("added", candidates.len().saturating_sub(before) as f64),
                     ("descendant_rules", dependencies.descendant as u8 as f64),
@@ -275,7 +274,7 @@ impl StyleInvalidationEngine {
                     ("positional_rules", dependencies.positional as u8 as f64),
                     (
                         "sibling_sensitive",
-                        state.sibling_sensitive_nodes.contains(&index) as u8 as f64,
+                        state.SiblingSensitiveNodes().contains(&index) as u8 as f64,
                     ),
                 ],
             );
@@ -324,21 +323,18 @@ impl StyleInvalidationEngine {
         };
         let has_sibling_flags =
             |index| context.selectors.borrow().SiblingsAffectedByHasFlags(index) != 0;
-        let previous = |index| {
-            let parent = document.Node(index).Parent()?;
-            let siblings = document.Node(parent).Children();
-            let position = siblings.iter().position(|&i| i == index)?;
-            siblings[..position]
-                .iter()
-                .rev()
-                .copied()
-                .find(|&i| document.Node(i).Type() == DOMNodeType::kElement)
+        let previous = |mut index| {
+            loop {
+                index = document.Traverse(index, StyleRelation::PreviousSibling).First()?;
+                if document.Query(index).node.Type() == DOMNodeType::kElement {
+                    return Some(index);
+                }
+            }
         };
         let mut to_parent = flag(changed, F::AncestorsOrAncestorSiblingsAffectedByHas);
         let parent = document
-            .Node(changed)
-            .Parent()
-            .filter(|&i| document.Node(i).Type() == DOMNodeType::kElement);
+            .Traverse(changed, StyleRelation::Parent).First()
+            .filter(|&i| document.Query(i).node.Type() == DOMNodeType::kElement);
         let mut shadow_host = if to_parent && parent.is_none() {
             document.ParentOrShadowHostElement(changed)
         } else {
@@ -379,9 +375,8 @@ impl StyleInvalidationEngine {
                 return;
             }
             current = document
-                .Node(index)
-                .Parent()
-                .filter(|&i| document.Node(i).Type() == DOMNodeType::kElement);
+                .Traverse(index, StyleRelation::Parent).First()
+                .filter(|&i| document.Query(i).node.Type() == DOMNodeType::kElement);
             if current.is_none() {
                 shadow_host = document.ParentOrShadowHostElement(index);
             }
@@ -420,7 +415,7 @@ impl StyleInvalidationEngine {
         // facts by parent, so the children carrying sibling flags stand in
         // for the unknown previous sibling of each change.
         use matching::selector_checker::ElementInvalidationFlag as F;
-        if document.Node(index).Type() != DOMNodeType::kElement {
+        if document.Query(index).node.Type() != DOMNodeType::kElement {
             return;
         }
         let selectors = context.selectors.borrow();
@@ -431,12 +426,11 @@ impl StyleInvalidationEngine {
         let non_subject =
             !skip_self && selectors.ElementHasInvalidationFlag(index, F::AffectedByNonSubjectHas);
         let sibling_sources = document
-            .Node(index)
-            .Children()
+            .Traverse(index, StyleRelation::Children).AsSlice()
             .iter()
             .copied()
             .filter(|&child| {
-                document.Node(child).Type() == DOMNodeType::kElement
+                document.Query(child).node.Type() == DOMNodeType::kElement
                     && selectors.SiblingsAffectedByHasFlags(child) != 0
             })
             .collect::<Vec<_>>();
@@ -471,12 +465,12 @@ impl StyleInvalidationEngine {
     /// :not(), its id, a class, an attribute (when some argument names one),
     /// its tag name or a universal argument compound.
     pub(super) fn NeedsHasInvalidationForInsertedOrRemovedElement(
-        document: &Document,
+        document: &StyleDocument,
         element: usize,
         rule_sets: &[RetainedRuleSet],
     ) -> bool {
         use style_sheets::rule_feature_set::AttributeInvalidationKey as Key;
-        let node = document.Node(element);
+        let node = document.Query(element).node;
         if node.Type() != DOMNodeType::kElement {
             return false;
         }
@@ -552,7 +546,7 @@ impl StyleInvalidationEngine {
         let (Some(Some(children)), Some(rule_sets)) = (changed, rule_sets) else {
             return Some(false);
         };
-        if document.Node(parent).Type() != DOMNodeType::kElement {
+        if document.Query(parent).node.Type() != DOMNodeType::kElement {
             return Some(false);
         }
         let selectors = context.selectors.borrow();
@@ -567,12 +561,12 @@ impl StyleInvalidationEngine {
         let direct_adjacent = selectors
             .ContainerHasInvalidationFlag(parent, C::ChildrenAffectedByDirectAdjacentRules);
         let previous_element = |index: usize| {
-            let mut sibling = document.Node(index).PreviousSibling();
+            let mut sibling = document.Traverse(index, StyleRelation::PreviousSibling).First();
             while let Some(current) = sibling {
-                if document.Node(current).Type() == DOMNodeType::kElement {
+                if document.Query(current).node.Type() == DOMNodeType::kElement {
                     return Some(current);
                 }
-                sibling = document.Node(current).PreviousSibling();
+                sibling = document.Traverse(current, StyleRelation::PreviousSibling).First();
             }
             None
         };
@@ -580,14 +574,14 @@ impl StyleInvalidationEngine {
         // retained (nor that of an element removed and reinserted in this
         // batch); the current children carrying sibling :has() flags stand
         // in for it, as InvalidateHasAncestors visits them.
-        let any_child_sibling_flags = document.Node(parent).Children().iter().any(|&child| {
-            document.Node(child).Type() == DOMNodeType::kElement
+        let any_child_sibling_flags = document.Traverse(parent, StyleRelation::Children).AsSlice().iter().any(|&child| {
+            document.Query(child).node.Type() == DOMNodeType::kElement
                 && selectors.SiblingsAffectedByHasFlags(child) != 0
         });
         let mut possibly_affecting = false;
         let mut needs_full = false;
         for &child in children {
-            let inserted = document.Node(child).Parent() == Some(parent)
+            let inserted = document.Traverse(child, StyleRelation::Parent).First() == Some(parent)
                 && document.IsConnectedToDocument(child);
             let mut descendants_affect = false;
             let child_affects = if inserted {
@@ -621,7 +615,7 @@ impl StyleInvalidationEngine {
             let traverse_descendants = !inserted || descendants_affect;
             let mut stack = vec![child];
             while let Some(element) = stack.pop() {
-                if document.Node(element).Type() != DOMNodeType::kElement {
+                if document.Query(element).node.Type() != DOMNodeType::kElement {
                     continue;
                 }
                 if element != child && inserted {
@@ -644,7 +638,7 @@ impl StyleInvalidationEngine {
                     break;
                 }
                 if traverse_descendants {
-                    stack.extend(document.Node(element).Children().iter().copied());
+                    stack.extend(document.Traverse(element, StyleRelation::Children).AsSlice().iter().copied());
                 }
             }
         }
@@ -684,7 +678,7 @@ impl StyleInvalidationEngine {
                     "style_invalidation",
                     "StyleHasInvalidationFallback",
                     &[
-                        ("anchor_id", document.Node(anchor).Id() as f64),
+                        ("anchor_id", document.Query(anchor).node.Id() as f64),
                         ("sheet", sheet_index as f64),
                         ("reason", 1.0),
                     ],
@@ -702,7 +696,7 @@ impl StyleInvalidationEngine {
                     "style_invalidation",
                     "StyleHasInvalidationFallback",
                     &[
-                        ("anchor_id", document.Node(anchor).Id() as f64),
+                        ("anchor_id", document.Query(anchor).node.Id() as f64),
                         ("sheet", sheet_index as f64),
                         (
                             "reason",
@@ -748,19 +742,19 @@ impl StyleInvalidationEngine {
     }
 }
 
-fn ShadowTreeHasSlot(document: &Document, shadow_root: usize) -> bool {
+fn ShadowTreeHasSlot(document: &StyleDocument, shadow_root: usize) -> bool {
     let mut stack = vec![shadow_root];
     while let Some(index) = stack.pop() {
-        if document.IsSlotSupportingAssignment(index) {
+        if document.Query(index).Has(StyleNodeState::Slot) {
             return true;
         }
-        stack.extend_from_slice(document.Node(index).Children());
+        stack.extend_from_slice(document.Traverse(index, StyleRelation::Children).AsSlice());
     }
     false
 }
 
-fn DirtyDistributedHost(document: &Document, host: usize, dirty: &mut HashSet<usize>) {
-    let Some(shadow_root) = document.ShadowRoot(host) else {
+fn DirtyDistributedHost(document: &StyleDocument, host: usize, dirty: &mut HashSet<usize>) {
+    let Some(shadow_root) = document.Traverse(host, StyleRelation::ShadowRoot).First() else {
         return;
     };
     // A shadow tree without slots has no SlotAssignment to recalc
@@ -776,36 +770,36 @@ fn DirtyDistributedHost(document: &Document, host: usize, dirty: &mut HashSet<us
         return;
     }
     AddSubtree(document, shadow_root, dirty);
-    for &child in document.Node(host).Children() {
+    for &child in document.Traverse(host, StyleRelation::Children).AsSlice() {
         AddSubtree(document, child, dirty);
     }
 }
 
 pub(super) fn InvalidateSlotAssignmentForNode(
-    document: &Document,
+    document: &StyleDocument,
     index: usize,
     dirty: &mut HashSet<usize>,
 ) {
-    if document.IsSlotSupportingAssignment(index) {
+    if document.Query(index).Has(StyleNodeState::Slot) {
         if let Some(host) = document.OwnerShadowHost(index) {
             DirtyDistributedHost(document, host, dirty);
         }
         return;
     }
-    let Some(parent) = document.Node(index).Parent() else {
+    let Some(parent) = document.Traverse(index, StyleRelation::Parent).First() else {
         return;
     };
-    if document.ShadowRoot(parent).is_some() {
+    if document.Traverse(parent, StyleRelation::ShadowRoot).First().is_some() {
         DirtyDistributedHost(document, parent, dirty);
     }
 }
 
 pub(super) fn InvalidateSlotAssignmentForChildren(
-    document: &Document,
+    document: &StyleDocument,
     parent: usize,
     dirty: &mut HashSet<usize>,
 ) {
-    if document.ShadowRoot(parent).is_some() {
+    if document.Traverse(parent, StyleRelation::ShadowRoot).First().is_some() {
         DirtyDistributedHost(document, parent, dirty);
         return;
     }
@@ -822,15 +816,15 @@ pub(super) fn InvalidateSlotAssignmentForChildren(
 /// through the set's descendant features, stay candidates. Returns
 /// 1 when the subject was newly marked.
 pub(super) fn AddSubjectAndDescendants(
-    document: &Document,
+    document: &StyleDocument,
     subject: usize,
     dirty: &mut HashSet<usize>,
     candidates: &mut HashSet<usize>,
 ) -> usize {
-    for &child in document.Node(subject).Children() {
+    for &child in document.Traverse(subject, StyleRelation::Children).AsSlice() {
         AddSubtree(document, child, candidates);
     }
-    if let Some(shadow_root) = document.ShadowRoot(subject) {
+    if let Some(shadow_root) = document.Traverse(subject, StyleRelation::ShadowRoot).First() {
         AddSubtree(document, shadow_root, candidates);
     }
     usize::from(dirty.insert(subject))

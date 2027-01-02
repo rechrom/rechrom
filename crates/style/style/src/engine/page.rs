@@ -11,12 +11,12 @@ use layout_style::style::page_style::{IPageStyleResolver, PageMarginSlot, PageMa
 impl DocumentStyleEngine {
     pub(super) fn BindPrintPageStyles<'a>(
         &'a mut self,
-        document: &'a Document,
+        document: &'a StyleDocument,
     ) -> Option<Box<dyn IPageStyleResolver + 'a>> {
         assert!(!self.detached && self.document == document.RootHandle());
         let root = document.DocumentElement()?;
         let parent = document
-            .ResolvedStyleFor(root)?
+            .Query(root).style?
             .computed_style_owner
             .clone();
         // As for uncached scrollbar parts, resolve against the active
@@ -85,7 +85,7 @@ impl DocumentStyleEngine {
 // This is an input to the selected resolver, scoped to one call. It has
 // no reference to the StyleEngine or its lifecycle and never mutates DOM.
 struct PrintPageStyles<'a> {
-    document: &'a Document,
+    document: &'a StyleDocument,
     root: usize,
     parent: Persistent<ComputedStyle>,
     rules: Rc<ResolverRuleSets>,
@@ -166,7 +166,7 @@ impl PrintPageStyles<'_> {
         let source = PersistentAttributeSource::new(
             self.document,
             self.root,
-            self.document.Node(self.root).Namespace() == DOMNamespace::kHTML,
+            self.document.Query(self.root).node.Namespace() == DOMNamespace::kHTML,
         );
         let state = AttributeResolutionState::new();
         let attributes = AttributeResolver::new(&source, &state, false);

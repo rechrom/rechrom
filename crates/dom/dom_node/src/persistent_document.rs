@@ -176,7 +176,7 @@ pub use node_child_removal_tracker::NodeChildRemovalTracker;
 use user_action_elements::UserActionElements;
 pub use user_action_elements::UserActionStateUpdate;
 
-static NEXT_ARENA_ID: AtomicU64 = AtomicU64::new(1);
+pub(crate) static NEXT_ARENA_ID: AtomicU64 = AtomicU64::new(1);
 // Process-wide, so a replacement Document never repeats a style-image
 // reference revision its Page already consumed for the previous Document.
 static NEXT_STYLE_IMAGE_REFERENCE_REVISION: AtomicU64 = AtomicU64::new(1);
@@ -824,6 +824,173 @@ impl std::fmt::Debug for DOMNode {
             .field("name", &self.name)
             .field("has_edit_context", &self.edit_context.is_some())
             .finish_non_exhaustive()
+    }
+}
+
+impl DOMNode {
+    pub fn IsFinishedParsingChildren(&self) -> bool {
+        self.is_finished_parsing_children
+    }
+
+    pub fn InputType(&self) -> Option<DOMInputType> {
+        self
+            .IsElement("input", DOMNamespace::kHTML)
+            .then(|| {
+                DOMInputType::FromTypeAttribute(
+                    self
+                        .attributes
+                        .iter()
+                        .find(|attribute| {
+                            attribute.local_name == "type" && attribute.namespace_uri.is_empty()
+                        })
+                        .map(|attribute| attribute.value.as_str()),
+                )
+            })
+    }
+
+    /// Allocate a detached node for a style host with its own tree storage.
+    /// Relationships come from IStyleDocument::Traverse, never an arena pointer.
+    pub fn ForStyle(
+        id: u64,
+        node_type: DOMNodeType,
+        namespace: DOMNamespace,
+        name: String,
+        data: String,
+        attributes: Vec<DOMAttribute>,
+    ) -> Self {
+        let class = match node_type {
+            DOMNodeType::kDocument => DOMNodeClass::Document,
+            DOMNodeType::kDocumentFragment => DOMNodeClass::DocumentFragment,
+            DOMNodeType::kText => DOMNodeClass::Text,
+            DOMNodeType::kElement => DOMNodeClass::ForElement(namespace, &name),
+            _ => DOMNodeClass::Node,
+        };
+        let svg_element_kind = (namespace == DOMNamespace::kSVG)
+            .then(|| svg_element_kind::SVGElementKind::FromFactoryName(&name));
+        let allocator = MemoryAllocator::default();
+        Self::NewIn(
+            NodeKind {
+                node_type,
+                namespace,
+                class,
+                svg_element_kind,
+            },
+            id,
+            0,
+            0,
+            None,
+            name,
+            data,
+            attributes,
+            false,
+            1,
+            &allocator,
+            &allocator,
+            &allocator,
+        )
+    }
+
+    fn NewIn(
+        kind: NodeKind,
+        id: u64,
+        index: usize,
+        root: usize,
+        owner_document_handle: Option<crate::Node>,
+        name: String,
+        data: String,
+        attributes: Vec<DOMAttribute>,
+        text_content_child: bool,
+        revision: u64,
+        attribute_allocator: &MemoryAllocator,
+        character_data_allocator: &MemoryAllocator,
+        arena_allocator: &MemoryAllocator,
+    ) -> Self {
+        let NodeKind {
+            node_type,
+            namespace,
+            class,
+            svg_element_kind,
+        } = kind;
+        let namespace_uri = match namespace {
+            DOMNamespace::kHTML => "http://www.w3.org/1999/xhtml",
+            DOMNamespace::kSVG => "http://www.w3.org/2000/svg",
+            DOMNamespace::kMathML => "http://www.w3.org/1998/Math/MathML",
+            DOMNamespace::kNone => "",
+        };
+        let tag_qname = foundation::QualifiedName::new(
+            foundation::AtomicString::default(),
+            foundation::AtomicString::from_str(&name),
+            if namespace_uri.is_empty() {
+                foundation::AtomicString::default()
+            } else {
+                foundation::AtomicString::from_str(namespace_uri)
+            },
+        );
+        let attributes = attribute_allocator.adopt_vec(attributes);
+        let mut attribute_utf16 =
+            Vec::with_capacity_in(attributes.len(), attribute_allocator.clone());
+        attribute_utf16.extend(
+            attributes
+                .iter()
+                .map(|attr| DOMAttributeUTF16::new(attr, None, None, attribute_allocator)),
+        );
+        Self {
+            id,
+            node_type,
+            class,
+            svg_element_kind,
+            supplements: Default::default(),
+            select_related_parts: None,
+            content_frame: None,
+            frame_element_loading: None,
+            lazy_frame_observer: None,
+            connected_subframe_count: 0,
+            has_custom_style_callbacks: false,
+            is_in_canvas_subtree: false,
+            select_owner: None,
+            edit_context: None,
+            display_lock_context: Default::default(),
+            scroll_marker_group_data: None,
+            scroll_marker_group_owner: None,
+            scroll_marker_is_selected: false,
+            focusgroup: None,
+            overscroll: None,
+            has_undo_stack: std::cell::Cell::new(false),
+            namespace,
+            tag_qname,
+            attribute_utf16,
+            is_value: None,
+            name,
+            data: AllocatedString::new_in(data, character_data_allocator),
+            attributes,
+            html_image_is_lcp_element: Cell::new(false),
+            style_flags: Cell::new(0),
+            html_image_layout_disposition: Cell::new(
+                html_image_element::HTMLImageLayoutDisposition::Primary,
+            ),
+            inline_style: RefCell::new(None),
+            style_attribute_needs_sync: false,
+            synchronized_attributes: std::cell::OnceCell::new(),
+            resolved_style: Default::default(),
+            tracking: None,
+            owner_document_handle,
+            tree_scope_root: if node_type == DOMNodeType::kDocument {
+                index
+            } else {
+                root
+            },
+            parent: None,
+            previous_sibling: None,
+            next_sibling: None,
+            children: Vec::new_in(arena_allocator.clone()),
+            selector_attribute_revision: revision,
+            selector_identifier_revision: revision,
+            selector_subtree_revision: revision,
+            is_finished_parsing_children: true,
+            text_content_child,
+            layout_object: Default::default(),
+            element_rare_data: std::cell::OnceCell::new(),
+        }
     }
 }
 
@@ -2930,19 +3097,7 @@ impl PersistentDocument {
     }
     // cpp: html_input_element.h:305; html_input_element.cc:1150-1152.
     pub fn InputType(&self, element: usize) -> Option<DOMInputType> {
-        self.arena[element]
-            .IsElement("input", DOMNamespace::kHTML)
-            .then(|| {
-                DOMInputType::FromTypeAttribute(
-                    self.arena[element]
-                        .attributes
-                        .iter()
-                        .find(|attribute| {
-                            attribute.local_name == "type" && attribute.namespace_uri.is_empty()
-                        })
-                        .map(|attribute| attribute.value.as_str()),
-                )
-            })
+        self.arena[element].InputType()
     }
 
     // cpp: html_select_element.cc:219-235. HTMLSelectElement retains this
@@ -3505,85 +3660,13 @@ impl PersistentDocument {
             arena_id: self.arena_id,
             node_id: self.arena[self.root].id,
         });
-        let namespace_uri = match namespace {
-            DOMNamespace::kHTML => "http://www.w3.org/1999/xhtml",
-            DOMNamespace::kSVG => "http://www.w3.org/2000/svg",
-            DOMNamespace::kMathML => "http://www.w3.org/1998/Math/MathML",
-            DOMNamespace::kNone => "",
-        };
-        let tag_qname = foundation::QualifiedName::new(
-            foundation::AtomicString::default(),
-            foundation::AtomicString::from_str(&name),
-            if namespace_uri.is_empty() {
-                foundation::AtomicString::default()
-            } else {
-                foundation::AtomicString::from_str(namespace_uri)
-            },
-        );
-        let attributes = self.attribute_allocator.adopt_vec(attributes);
-        let mut attribute_utf16 =
-            Vec::with_capacity_in(attributes.len(), self.attribute_allocator.clone());
-        attribute_utf16.extend(attributes.iter().map(|attr| {
-            DOMAttributeUTF16::new(attr, None, None, &self.attribute_allocator)
-        }));
         self.character_data_utf16.insert(id, units);
-        let node = DOMNode {
-            id,
-            node_type,
-            class,
-            svg_element_kind,
-            supplements: Default::default(),
-            select_related_parts: None,
-            content_frame: None,
-            frame_element_loading: None,
-            lazy_frame_observer: None,
-            connected_subframe_count: 0,
-            has_custom_style_callbacks: false,
-            is_in_canvas_subtree: false,
-            select_owner: None,
-            edit_context: None,
-            display_lock_context: Default::default(),
-            scroll_marker_group_data: None,
-            scroll_marker_group_owner: None,
-            scroll_marker_is_selected: false,
-            focusgroup: None,
-            overscroll: None,
-            has_undo_stack: std::cell::Cell::new(false),
-            namespace,
-            tag_qname,
-            attribute_utf16,
-            is_value: None,
-            name,
-            data: AllocatedString::new_in(data, &self.character_data_allocator),
-            attributes,
-            html_image_is_lcp_element: Cell::new(false),
-            style_flags: Cell::new(0),
-            html_image_layout_disposition: Cell::new(
-                html_image_element::HTMLImageLayoutDisposition::Primary,
-            ),
-            inline_style: RefCell::new(None),
-            style_attribute_needs_sync: false,
-            synchronized_attributes: std::cell::OnceCell::new(),
-            resolved_style: Default::default(),
-            tracking: None,
-            owner_document_handle,
-            tree_scope_root: if node_type == DOMNodeType::kDocument {
-                index
-            } else {
-                self.root
-            },
-            parent: None,
-            previous_sibling: None,
-            next_sibling: None,
-            children: Vec::new_in(self.arena.allocator().clone()),
-            selector_attribute_revision: self.collection_membership_revision,
-            selector_identifier_revision: self.collection_membership_revision,
-            selector_subtree_revision: self.collection_membership_revision,
-            is_finished_parsing_children: true,
-            text_content_child,
-            layout_object: Default::default(),
-            element_rare_data: std::cell::OnceCell::new(),
-        };
+        let node = DOMNode::NewIn(
+            NodeKind { node_type, namespace, class, svg_element_kind },
+            id, index, self.root, owner_document_handle, name, data, attributes,
+            text_content_child, self.collection_membership_revision,
+            &self.attribute_allocator, &self.character_data_allocator, self.arena.allocator(),
+        );
         if index == self.arena.len() {
             self.arena.push(node);
         } else {
@@ -7263,9 +7346,6 @@ impl PersistentDocument {
         for &select in &selected_selects {
             self.SetAutofillState(select, DOMAutofillState::kNotFilled);
         }
-        for select in affected_selects {
-            self.ResetSelectToDefaultSelection(select);
-        }
         self.StyleSheetConnectivityChanged(child);
         let mut detached = vec![child];
         while let Some(node) = detached.pop() {
@@ -7393,6 +7473,11 @@ impl PersistentDocument {
         }
         self.UpdateDirectionalitySubtree(child);
         self.RecordNonAppendChildrenChange(parent, Some(boundary), Some(child));
+        // Reset reads the live options collection. Publish the membership
+        // change first so a removed selected option cannot win the reset.
+        for select in affected_selects {
+            self.ResetSelectToDefaultSelection(select);
+        }
     }
 
     /// Installs Document's script-free EventHandler removal endpoint. The
@@ -7420,7 +7505,7 @@ impl PersistentDocument {
     /// false between Element::BeginParsingChildren and
     /// Element::FinishParsingChildren while a parser builds this element.
     pub fn IsFinishedParsingChildren(&self, node: usize) -> bool {
-        self.arena[node].is_finished_parsing_children
+        self.arena[node].IsFinishedParsingChildren()
     }
 
     // cpp: ContainerNode::ParserAppendChild (container_node.cc). The parser's

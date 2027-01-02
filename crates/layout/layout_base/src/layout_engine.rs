@@ -217,8 +217,7 @@ pub enum LayoutMutation<'a> {
     Pointer(crate::engine::pointer::pointer_scroll_controls::PointerMutation<'a>),
     /// CustomScrollbar::UpdateScrollbarParts (core/layout/custom_scrollbar.cc:
     /// 173-215) and PaintLayerScrollableArea::UpdateScrollCornerStyle: the
-    /// uncached part styles Style resolved (StyleEngine::StyleForScrollbarPart /
-    /// StyleForScrollCorner) for one entry of
+    /// uncached part styles Style resolved (StyleQueries::Scrollbar) for one entry of
     /// `LayoutQuery::PendingCustomScrollbarStyleRequests`, each `(part,
     /// style)` as CustomScrollbar::UpdateScrollbarPart receives it from
     /// GetScrollbarPseudoElementStyle (None: no rule styles the part). The

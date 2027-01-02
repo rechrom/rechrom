@@ -2,7 +2,8 @@
 //! CustomStyleForLayoutObject for the UA shadow elements of text controls.
 //! One lookup identifies the host for inheritance and the custom style to
 //! apply after resolution. The indices live only for this recalc step.
-use dom::{persistent_document::DOMNamespace, Document};
+use dom::style_document::{StyleNodeState, StyleRelation};
+use dom::{persistent_document::DOMNamespace, style_document::StyleDocument};
 use layout_style::{css::white_space::EWhiteSpace, style::computed_style::ComputedStyleBuilder};
 use style_values::{EDisplay, EOverflow, EOverflowWrap, EScrollbarWidth, EUserModify, EUserSelect};
 
@@ -12,15 +13,15 @@ pub(super) enum TextControlInnerElement {
 }
 
 impl TextControlInnerElement {
-    pub(super) fn ForElement(document: &Document, element: usize) -> Option<Self> {
-        if let Some(host) = document.TextControlInnerEditorHost(element) {
+    pub(super) fn ForElement(document: &StyleDocument, element: usize) -> Option<Self> {
+        if let Some(host) = document.Traverse(element, StyleRelation::TextControlInnerEditorHost).First() {
             return Some(Self::Editor {
                 host,
                 editor: element,
             });
         }
         document
-            .TextControlEditingViewportHost(element)
+            .Traverse(element, StyleRelation::TextControlEditingViewportHost).First()
             .map(|host| Self::EditingViewPort { host })
     }
 
@@ -34,7 +35,7 @@ impl TextControlInnerElement {
 
     pub(super) fn CustomStyleForLayoutObject(
         self,
-        document: &Document,
+        document: &StyleDocument,
         builder: &mut ComputedStyleBuilder,
     ) {
         match self {
@@ -46,12 +47,12 @@ impl TextControlInnerElement {
 
 // cpp: text_control_inner_elements.cc:133-219.
 fn ApplyEditorStyle(
-    document: &Document,
+    document: &StyleDocument,
     host: usize,
     element: usize,
     builder: &mut ComputedStyleBuilder,
 ) {
-    let host_node = document.Node(host);
+    let host_node = document.Query(host).node;
     let read_only = host_node.FindAttribute("disabled").is_some()
         || host_node.FindAttribute("readonly").is_some();
     builder.SetUserSelect(EUserSelect::kText);
@@ -75,7 +76,7 @@ fn ApplyEditorStyle(
     // custom style installs user-modify after normal resolver adjustment, so
     // Chromium explicitly reapplies its editing-only white-space adjustment.
     AdjustStyleForEditingValues(builder);
-    builder.SetOpacity(if document.TextControlInnerEditorIsVisible(element) {
+    builder.SetOpacity(if document.Query(element).Has(StyleNodeState::InnerEditorVisible) {
         1.0
     } else {
         0.0

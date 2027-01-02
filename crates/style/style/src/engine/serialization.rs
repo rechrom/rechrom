@@ -8,14 +8,14 @@ impl DocumentStyleEngine {
     #[cfg(feature = "inspector")]
     pub fn InspectorRulesForElement(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
     ) -> Result<Vec<(String, Vec<cssom::CSSDeclaration>, Option<(u64,[u32;4],String)>)>, DocumentStyleError> {
         let matches = self.SerializationStyleQuery(document, index, SerializationRuleScope::Author, None)?;
         // Key by StyleRule identity. Equal selector text does not imply the
         // same sheet or source position. Only expose ranges we can edit.
         let mut sources = std::collections::HashMap::new();
-        for sheet in document.StyleSheets(None) {
+        for sheet in document.AllStyleSheets(None) {
             let Some(parsed)=sheet.ParsedBacking::<crate::parsed_style_sheet::ParsedStyleSheet>() else {continue};
             for i in 0..parsed.contents.RuleCount() {
                 let rule=parsed.contents.RuleAt(i);
@@ -37,7 +37,7 @@ impl DocumentStyleEngine {
     /// text projection, and no document/layout tree is materialized.
     pub(crate) fn SerializationStyleQuery<'d>(
         &mut self,
-        document: &'d Document,
+        document: &'d StyleDocument,
         index: usize,
         scope: SerializationRuleScope,
         environment: Option<&dyn EnvironmentVariableResolver>,
@@ -46,7 +46,7 @@ impl DocumentStyleEngine {
         if document.RootHandle() != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
-        if document.StyleState().all_dirty || !document.StyleState().changes.is_empty() {
+        if document.GetDirtyTraverser().GlobalInputsChanged() || document.GetDirtyTraverser().HasNodeChanges() {
             return Err(DocumentStyleError::Unsupported(
                 "serialization requires the source style-clean lifecycle",
             ));
@@ -77,7 +77,7 @@ impl DocumentStyleEngine {
             .serialization_declarations
             .retain(|declaration| scope.Includes(declaration.origin));
         let computed = document
-            .ResolvedStyleFor(index)
+            .Query(index).style
             .and_then(|style| style.ComputedStyle());
         Ok(SerializationStyleQuery {
             computed,
@@ -92,7 +92,7 @@ impl DocumentStyleEngine {
     /// temporary style is never published onto the element.
     pub(crate) fn ResolveSerializationValue(
         &self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         name: &CSSPropertyName,
         value: ValueRef,
@@ -106,14 +106,14 @@ impl DocumentStyleEngine {
         if document.RootHandle() != self.document {
             return Err(DocumentStyleError::WrongDocument.into());
         }
-        if document.StyleState().all_dirty || !document.StyleState().changes.is_empty() {
+        if document.GetDirtyTraverser().GlobalInputsChanged() || document.GetDirtyTraverser().HasNodeChanges() {
             return Err(DocumentStyleError::Unsupported(
                 "serialization requires the source style-clean lifecycle",
             )
             .into());
         }
         let Some(base) = document
-            .ResolvedStyleFor(index)
+            .Query(index).style
             .map(|style| style.computed_style_owner.clone())
         else {
             return Ok(None);
@@ -130,11 +130,11 @@ impl DocumentStyleEngine {
             .clone();
         let parent_index = document.FlatTreeParentElement(index);
         let parent = parent_index
-            .and_then(|parent| document.ResolvedStyleFor(parent))
+            .and_then(|parent| document.Query(parent).style)
             .map(|style| style.computed_style_owner.clone());
         let root_style = document
             .DocumentElement()
-            .and_then(|root| document.ResolvedStyleFor(root))
+            .and_then(|root| document.Query(root).style)
             .map(|style| style.computed_style_owner.clone());
         let root_font_size = unsafe { &*root_style.as_ref().unwrap_or(&base).Get() }
             .GetFontDescription()
@@ -143,7 +143,7 @@ impl DocumentStyleEngine {
         let attribute_source = PersistentAttributeSource::new(
             document,
             index,
-            document.Node(index).Namespace() == DOMNamespace::kHTML,
+            document.Query(index).node.Namespace() == DOMNamespace::kHTML,
         );
         let attribute_state = AttributeResolutionState::new();
         let attributes = AttributeResolver::new(&attribute_source, &attribute_state, false);
@@ -191,7 +191,7 @@ impl DocumentStyleEngine {
     /// retained compiled backing. No CSSOM string projection is involved.
     pub(crate) fn InlineSerializationStyle(
         &self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
     ) -> Result<
         Option<RulePropertySetRef>,
@@ -201,7 +201,7 @@ impl DocumentStyleEngine {
         if document.RootHandle() != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
-        let node = document.Node(index);
+        let node = document.Query(index).node;
         if node.FindAttributeWithoutUpdate("style").is_none() {
             return Ok(None);
         }

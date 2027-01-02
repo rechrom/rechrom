@@ -384,16 +384,15 @@ impl Page {
         self.RequireStyle().map_err(|e| e.to_string())?;
         let doc = self.MainDocument();
         let frame = doc.Frame().ok_or("Detached frame")?;
-        let mut result = Err("Style engine does not support declaration edits");
-        let invalidation = doc.Style().borrow_mut().UpdateTree(
-            style::mutation::StyleTreeUpdate::InspectorDeclarations {
-                sheet_id: id,
-                range,
-                text,
-                result: &mut result,
-            },
-        );
-        let (position, index) = result?;
+        let (position, index) = doc.document.EditStyleSheetRule(id, &mut |sheet| {
+            let index = style::queries::InspectorDeclarationIndex(sheet, range)?;
+            let edit = style::cssom_rules::SetDeclarations(sheet, &[index as u32], text)
+                .map_err(|_| "Could not edit declarations")?;
+            Ok((index, edit.changed))
+        })?;
+        let invalidation = foundation::LifecycleInvalidation {
+            style: true, active_style_sheets: true, ..foundation::LifecycleInvalidation::NONE
+        };
         let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
         lifecycle.ScheduleVisualUpdate();
         frame.ApplyInvalidation(invalidation);
@@ -418,11 +417,8 @@ impl Page {
         let owner = doc.document.borrow();
         let tree = owner.GetDocument();
         let inline = style::queries::InspectorInlineDeclarations(tree, index);
-        let mut rules = Err(style::DocumentStyleError::Unsupported("inspector rules"));
-        doc.style.as_ref().ok_or("Page has no style engine")?.borrow_mut()
-            .UpdateTree(style::mutation::StyleTreeUpdate::InspectorRules {
-                document: tree, index, result: &mut rules,
-            });
+        let rules = doc.style.as_ref().ok_or("Page has no style engine")?.borrow_mut()
+            .as_mut().InspectorRules(tree, index);
         let rules = rules.map_err(|e| format!("Matching author styles failed: {e:?}"))?;
         Ok(MatchedStyles {
             inline,

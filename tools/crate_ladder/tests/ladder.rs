@@ -2138,13 +2138,12 @@ fn check_facade_names(file: &Path, krate: &str, allowed: &dyn Fn(&str, bool) -> 
 }
 
 /// Root items of the `style` facade other engines may name (AGENTS.md 1.3
-/// Style): the engine (its doors `new`, `Apply`, `Update`,
-/// `UpdateForElement` and `Query` are methods on it) and the values those
-/// doors carry.
+/// Style) cover construction, frame inputs, tree requests,
+/// recalculation, queries and the values those operations carry.
 const STYLE_DOORS: &[&str] = &["StyleEngine", "StyleUpdateResult", "DocumentStyleError", "PreferredColorScheme"];
 
 /// Topic modules of the `style` facade other engines may name: the
-/// assembly, the `StyleMutation` input, the `StyleQuery` read view and value topics.
+/// assembly, frame and tree inputs, the `StyleQuery` read view and value topics.
 const STYLE_TOPICS: &[&str] =
     &["embedder", "mutation", "queries", "media_queries", "editing_style", "responsive_image", "cssom_rules"];
 

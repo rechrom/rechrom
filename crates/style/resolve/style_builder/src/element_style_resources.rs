@@ -6,7 +6,7 @@
 
 use crate::longhand_dispatch::LonghandApplicationError;
 use crate::style_builder::FetchedImageBinding;
-use dom::Document;
+use dom::style_document::StyleDocument;
 use layout_style::style::style_fetched_image::StyleFetchedImage;
 use layout_style::style::style_image::StyleImage;
 
@@ -28,12 +28,12 @@ pub fn LoadMaskSourceBranch<T>(
 /// and SVG resources a style references, for the element whose style is
 /// being resolved (the originating element of a pseudo-element).
 pub struct ElementStyleResources<'a> {
-    document: &'a Document,
+    document: &'a StyleDocument,
     originating_index: usize,
 }
 
 impl<'a> ElementStyleResources<'a> {
-    pub fn new(document: &'a Document, originating_index: usize) -> Self {
+    pub fn new(document: &'a StyleDocument, originating_index: usize) -> Self {
         Self {
             document,
             originating_index,

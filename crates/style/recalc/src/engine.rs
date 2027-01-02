@@ -3,13 +3,19 @@
 //! StyleRecalcChange::TraverseChild / ShouldRecalcStyleFor
 //! (style_recalc_change.cc:33-67). Resolution and commit stay with the document.
 
-use dom::{Document, Element, Node};
+use dom::{style_document::StyleDocument, Element, Node};
 
 /// Schedule work for a normal style update. The document supplies live
 /// inheritance and invalidation facts. An EnsureComputedStyle request is
 /// restricted to its missing ancestor chain by the caller.
 // Kept: Element::RecalcStyle scheduling embedder service, default impl in recalc.
 pub trait IStyleRecalcEngine {
+    /// A scheduler may select an otherwise clean ancestor or widen its
+    /// children. Preserve those callbacks for injected schedulers.
+    fn NeedsAncestorTraversal(&self) -> bool {
+        true
+    }
+
     fn ShouldRecalcStyleFor(&self, context: &StyleRecalcContext<'_>) -> bool;
 
     fn TraverseChildren(&self, context: &RecalcChildrenContext<'_>) -> RecalcTraversal;
@@ -21,7 +27,7 @@ pub trait IStyleRecalcEngine {
 /// Reasons remaining after custom-property pass-through and the check
 /// for an explicit inheritance dependency on this element.
 pub struct StyleRecalcContext<'a> {
-    pub document: &'a Document,
+    pub document: &'a StyleDocument,
     pub element: Element,
     pub dirty: bool,
     pub inherited: bool,
@@ -35,7 +41,7 @@ pub struct StyleRecalcContext<'a> {
 /// One group of siblings with the same style parent and propagation.
 /// An inactive fallback or an unassigned light-DOM root has no style parent.
 pub struct RecalcChildrenContext<'a> {
-    pub document: &'a Document,
+    pub document: &'a StyleDocument,
     pub container: Node,
     pub style_parent: Option<Element>,
     pub inherited: bool,
@@ -57,6 +63,10 @@ pub enum RecalcTraversal {
 pub struct StyleRecalcEngine;
 
 impl IStyleRecalcEngine for StyleRecalcEngine {
+    fn NeedsAncestorTraversal(&self) -> bool {
+        false
+    }
+
     #[inline]
     fn ShouldRecalcStyleFor(&self, context: &StyleRecalcContext<'_>) -> bool {
         context.dirty

@@ -25,7 +25,7 @@ impl DocumentURLValue {
             parsed: Some(url),
         })
     }
-    fn Absolute(value: &str) -> Rc<Self> {
+    pub(crate) fn Absolute(value: &str) -> Rc<Self> {
         match url::Url::parse(value) {
             Ok(url) => Self::Parsed(url),
             Err(_) => Rc::new(Self {

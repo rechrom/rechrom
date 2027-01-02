@@ -23,6 +23,7 @@
 //! StyleAdjuster::AdjustComputedStyle and RunUncacheableStyleAdjustment.
 //! cpp: third_party/blink/renderer/core/css/resolver/style_adjuster.cc:1135-1458.
 //! The resolver selects the parents and orders both passes around the cache.
+use dom::style_document::{StyleNodeState, StyleRelation};
 use super::appearance::{
     ControlAppearanceContext, ControlAppearanceEngine, IControlAppearanceEngine,
 };
@@ -55,7 +56,7 @@ pub trait IStyleAdjusterEngine {
 /// Pseudo requests have no element in the computed adjustment pass.
 /// The inheritance and layout parents may differ, e.g. for display:contents.
 pub struct StyleAdjustmentContext<'a> {
-    pub document: &'a dom::Document,
+    pub document: &'a dom::style_document::StyleDocument,
     element: Option<usize>,
     pub pseudo_id: PseudoId,
     pub is_document_element: bool,
@@ -68,7 +69,7 @@ pub struct StyleAdjustmentContext<'a> {
 
 impl<'a> StyleAdjustmentContext<'a> {
     pub fn new(
-        document: &'a dom::Document,
+        document: &'a dom::style_document::StyleDocument,
         element: Option<usize>,
         pseudo_id: PseudoId,
         is_document_element: bool,
@@ -98,7 +99,7 @@ impl<'a> StyleAdjustmentContext<'a> {
 
 /// The theme needs a concrete element. Generated styles can lack one.
 pub struct UncacheableStyleContext<'a> {
-    pub document: &'a dom::Document,
+    pub document: &'a dom::style_document::StyleDocument,
     element: Option<usize>,
     pub pseudo_id: PseudoId,
     pub inner_spin_button_width_dip: i32,
@@ -107,7 +108,7 @@ pub struct UncacheableStyleContext<'a> {
 
 impl<'a> UncacheableStyleContext<'a> {
     pub fn new(
-        document: &'a dom::Document,
+        document: &'a dom::style_document::StyleDocument,
         element: Option<usize>,
         pseudo_id: PseudoId,
         inner_spin_button_width_dip: i32,
@@ -157,7 +158,7 @@ impl IStyleAdjusterEngine for StyleAdjusterEngine {
         if let Some(element) = element_if_not_pseudo {
             if builder.Display() != EDisplay::kNone
                 && document
-                    .Node(element)
+                    .Query(element).node
                     .IsElement("textarea", DOMNamespace::kHTML)
             {
                 super::AdjustStyleForHTMLElement(builder, ElementType::kHTMLTextAreaElement);
@@ -199,9 +200,9 @@ impl IStyleAdjusterEngine for StyleAdjusterEngine {
                 PseudoId::kPseudoIdBackdrop | PseudoId::kPseudoIdViewTransition
             )
             || element_if_not_pseudo.is_some_and(|element| {
-                document.IsInTopLayer(element)
+                document.Query(element).Has(StyleNodeState::TopLayer)
                     || document
-                        .Node(element)
+                        .Query(element).node
                         .IsElement("foreignObject", DOMNamespace::kSVG)
             })
         {
@@ -226,7 +227,7 @@ impl IStyleAdjusterEngine for StyleAdjusterEngine {
             || builder.IsFloating()
             || builder.HasOutOfFlowPosition()
             || element_if_not_pseudo.is_some_and(|element| {
-                document.Node(element).IsElement("svg", DOMNamespace::kSVG)
+                document.Query(element).node.IsElement("svg", DOMNamespace::kSVG)
                     && style_computed::element::IsOutermostSVG(document, element)
             })
             || builder.Display() == EDisplay::kRubyText;
@@ -276,13 +277,13 @@ impl IStyleAdjusterEngine for StyleAdjusterEngine {
 
 // cpp: style_adjuster.cc:376-386. The element's parent must be a
 // ShadowRoot whose host is an HTMLMediaElement.
-fn IsAtMediaUAShadowBoundary(document: &dom::Document, element: usize) -> bool {
+fn IsAtMediaUAShadowBoundary(document: &dom::style_document::StyleDocument, element: usize) -> bool {
     document
         .ContainingShadowRoot(element)
-        .filter(|&root| document.Node(element).Parent() == Some(root))
-        .and_then(|root| document.ShadowHost(root))
+        .filter(|&root| document.Traverse(element, StyleRelation::Parent).First() == Some(root))
+        .and_then(|root| document.Traverse(root, StyleRelation::ShadowHost).First())
         .is_some_and(|host| {
-            let host = document.Node(host);
+            let host = document.Query(host).node;
             host.IsHTMLElement("video") || host.IsHTMLElement("audio")
         })
 }

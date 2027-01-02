@@ -16,18 +16,18 @@ use layout_style::style::visual_invalidation_diff::{
     LayoutWorkletDefinition, PaintInvalidationProperties, VisualInvalidationDiffContext,
 };
 
-fn Mode(document: &dom::Document) -> crate::parser::css_parser_mode::CSSParserMode {
+fn Mode(document: &dom::style_document::StyleDocument) -> crate::parser::css_parser_mode::CSSParserMode {
     if document.GetCompatibilityMode() == dom::persistent_document::CompatibilityMode::kQuirks {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLQuirksMode
     } else {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode
     }
 }
-fn Node(document: &dom::Document, id: u64) -> Result<usize, Error> {
+fn Node(document: &dom::style_document::StyleDocument, id: u64) -> Result<usize, Error> {
     document.FindNodeById(id).ok_or(Error::MissingStyle)
 }
-fn IsStyleSpan(document: &dom::Document, node: usize) -> bool {
-    let n = document.Node(node);
+fn IsStyleSpan(document: &dom::style_document::StyleDocument, node: usize) -> bool {
+    let n = document.Query(node).node;
     n.IsHTMLElement("span")
         && (n.Attributes().is_empty()
             || n.Attributes().len() == 1 && n.FindAttribute("style").is_some())
@@ -91,7 +91,7 @@ fn DiffDecorations(result: &mut ComputedPropertySet, property: P, base: Option<&
 /// Source GetPropertiesNotIn preserves author shorthand grouping before the
 /// editing-specific equivalences for decoration, weight, italics, color/align.
 pub(super) fn PropertiesNotIn(
-    document: &dom::Document,
+    document: &dom::style_document::StyleDocument,
     node: usize,
     source: &CSSPropertyValueSet,
     base: &CSSPropertyValueSet,
@@ -142,7 +142,7 @@ pub(super) fn PropertiesNotIn(
 }
 fn RemoveContext(
     engine: &mut DocumentStyleEngine,
-    document: &dom::Document,
+    document: &dom::style_document::StyleDocument,
     node: usize,
     context: Option<usize>,
     declaration: &CSSInlineStyle,
@@ -195,11 +195,11 @@ fn RemoveContext(
     Ok(Retain(result, Mode(document)))
 }
 fn ImplicitConflicts(
-    document: &dom::Document,
+    document: &dom::style_document::StyleDocument,
     node: usize,
     declaration: &CSSInlineStyle,
 ) -> Result<Out, Error> {
-    let n = document.Node(node);
+    let n = document.Query(node).node;
     let set = Properties(declaration)?;
     let equivalent = match n.Name() {
         "b" | "strong" => Some((P::kFontWeight, V::kBold)),
@@ -289,7 +289,7 @@ impl VisualInvalidationDiffContext for InvalidationContext {
 }
 pub fn QueryReplacementEditingStyle(
     engine: &mut DocumentStyleEngine,
-    document: &dom::Document,
+    document: &dom::style_document::StyleDocument,
     operation: Op,
     environment: Option<&dyn EnvironmentVariableResolver>,
 ) -> Result<Out, Error> {
@@ -299,9 +299,9 @@ pub fn QueryReplacementEditingStyle(
             let node = Node(document, node_id)?;
             Ok(Out::Inline(
                 document
-                    .Node(node)
+                    .Query(node).node
                     .FindAttribute("style")
-                    .map(|_| document.Node(node).InlineStyle()),
+                    .map(|_| document.Query(node).node.InlineStyle()),
             ))
         }
         Op::PropertyCount { declaration } => {
@@ -367,7 +367,7 @@ pub fn QueryReplacementEditingStyle(
         Op::InsertionStyleMatchesAttribute { node_id, span_id } => {
             let node = StyledNode(document, node_id).ok_or(Error::MissingStyle)?;
             let style = Capture(document, node, false, false)?;
-            let span = document.Node(Node(document, span_id)?);
+            let span = document.Query(Node(document, span_id)?).node;
             Ok(Out::Bool(
                 style.AsText() == *span.InlineStyle().SourceTextValue(),
             ))

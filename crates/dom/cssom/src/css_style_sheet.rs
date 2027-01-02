@@ -184,8 +184,7 @@ pub struct CSSKeyframesRule {
 /// Browser-owned user-agent stylesheet role. Blink keeps these as distinct
 /// `CSSDefaultStyleSheets` owners and `StyleResolver::MatchUARules` selects one
 /// from the element namespace. The role lives on the CSSOM owner so the
-/// existing `StyleEngine::Update(..., &[CSSStyleSheet])` package boundary can
-/// carry that distinction without exposing Style's RuleSet type.
+/// style engine can carry that distinction without exposing its RuleSet type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CSSUserAgentStyleSheetRole {
     kHTML,
@@ -199,7 +198,7 @@ pub enum CSSUserAgentStyleSheetRole {
     /// Default rules for generated `::marker` pseudos. Chromium loads this as
     /// its own `CSSDefaultStyleSheets::marker_style_sheet_` on first marker
     /// request; keeping the role on the CSSOM owner preserves that RuleSet
-    /// boundary across `StyleEngine::Update`.
+    /// boundary during style recalculation.
     kMarker,
     /// Source CSSDefaultStyleSheets::overscroll_style_sheet_.
     kOverscroll,

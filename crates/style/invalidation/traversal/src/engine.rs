@@ -1,6 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 use dom::persistent_document::StyleChangeType;
-use dom::Document;
+use dom::style_document::StyleDocument;
 use style_invalidation::pending_invalidations::{PendingInvalidationMap, PendingInvalidations};
 use style_invalidation::tree::ConnectedElement;
 
@@ -28,13 +28,13 @@ impl IInvalidationTraversalEngine for InvalidationTraversalEngine {
 /// The live root and pending sets for a single traversal. A scheduled node
 /// can be the document or a shadow root as well as an element.
 pub struct InvalidationTraversalContext<'a> {
-    document: &'a Document,
+    document: &'a StyleDocument,
     root: Option<usize>,
     pending: &'a mut PendingInvalidationMap,
 }
 
 impl<'a> InvalidationTraversalContext<'a> {
-    pub fn new(document: &'a Document, pending: &'a mut PendingInvalidations) -> Self {
+    pub fn new(document: &'a StyleDocument, pending: &'a mut PendingInvalidations) -> Self {
         Self {
             document,
             root: document.DocumentElement(),
@@ -42,7 +42,7 @@ impl<'a> InvalidationTraversalContext<'a> {
         }
     }
 
-    pub fn GetDocument(&self) -> &'a Document {
+    pub fn GetDocument(&self) -> &'a StyleDocument {
         self.document
     }
 
@@ -59,7 +59,7 @@ impl<'a> InvalidationTraversalContext<'a> {
     }
 
     pub fn HasSiblingInvalidations(&self, node: dom::Node) -> bool {
-        node.Index(self.document)
+        node.StyleIndex(self.document)
             .and_then(|index| self.pending.get(&index))
             .is_some_and(|sets| !sets.Siblings().is_empty())
     }
@@ -67,10 +67,10 @@ impl<'a> InvalidationTraversalContext<'a> {
     /// Match a candidate against the compiled descendant sets scheduled on
     /// this node. The traversal chooses the candidate and its tree scope.
     pub fn MatchesDescendant(&self, node: dom::Node, candidate: dom::Element) -> bool {
-        let Some(element) = candidate.Index(self.document) else {
+        let Some(element) = candidate.StyleIndex(self.document) else {
             return false;
         };
-        node.Index(self.document)
+        node.StyleIndex(self.document)
             .and_then(|index| self.pending.get(&index))
             .is_some_and(|sets| {
                 sets.Descendants()
@@ -89,7 +89,7 @@ impl<'a> InvalidationTraversalContext<'a> {
 
     fn Mark(&self, element: dom::Element, change: StyleChangeType) {
         if let Some(index) = element
-            .Index(self.document)
+            .StyleIndex(self.document)
             .filter(|&i| ConnectedElement(self.document, i))
         {
             self.document.SetNeedsStyleRecalc(index, change);

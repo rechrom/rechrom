@@ -24,7 +24,7 @@
 // cpp: third_party/blink/renderer/core/css/resolver/style_resolver.cc
 // Chromium commit 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
 //
-// StyleResolver over the live DOM (dom::Document and its node indices), the
+// StyleResolver over the live DOM (dom::style_document::StyleDocument and its node indices), the
 // document's active RuleSets, the ElementRuleCollector and the
 // selected cascade engine. Blink's StyleResolver is owned by StyleEngine for the
 // document lifetime; StyleEngine keeps its document-lifetime members (the
@@ -53,6 +53,7 @@ pub use viewport::{PropagateStyleToViewport, ViewportStyleForDocument, ViewportS
 #[cfg(test)]
 mod tests;
 
+use dom::style_document::{StyleNodeState, StyleRelation};
 use style_parser::css_property_value_set::RulePropertySetRef;
 use style_parser::css_value::ValueRef;
 pub use match_rules::{
@@ -66,7 +67,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use dom::persistent_document::{CompatibilityMode, DOMNamespace, DOMNodeType, DOMShadowRootMode};
-use dom::{Document, UserInteractionState};
+use dom::{style_document::StyleDocument, UserInteractionState};
 use text_break::layout_locale::LayoutLocale;
 use foundation::{AtomicString, HashFloat, HashInt, Persistent, TextDirection};
 use style_values::{CSSBitset, CSSPropertyID, CSSValueID, EDisplay, EInsideLink, EInteractivity, EOrder, EOverflow, EUserModify};
@@ -272,11 +273,11 @@ impl StyleResolverDeclarationCache {
     // ParseInlineStyleDeclarationForElement.
     fn Resolve(
         &self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         mode: CSSParserMode,
     ) -> RulePropertySetRef {
-        let inline = document.Node(index).InlineStyle();
+        let inline = document.Query(index).node.InlineStyle();
         // Element::InlineStyle() returns the retained parsed set; the
         // ElementSheet parser context is only needed for its first parse.
         if let Some(parsed) =
@@ -439,7 +440,7 @@ impl StyleResolverInputs<'_> {
 /// The live document, the element and the active RuleSets one resolution
 /// matches against.
 pub struct RuleMatchingInputs<'a> {
-    pub document: &'a Document,
+    pub document: &'a StyleDocument,
     pub element_index: usize,
     pub media: &'a MediaValuesCachedData,
     pub html_user_agent_rules: ActiveStyleSheetRuleSet,
@@ -760,7 +761,7 @@ pub struct StyleResolver<'d, 'services> {
     was_viewport_resized_: Cell<bool>,
     // cpp: style_resolver.h:429 document_, and the Document / LocalFrame /
     // StyleEngine facts StyleResolver reads through it.
-    document: &'d Document,
+    document: &'d StyleDocument,
     media: &'d MediaValuesCachedData,
     locale: Option<Arc<LayoutLocale>>,
     // StyleEngine's active author RuleSets (ScopedStyleResolver per TreeScope)
@@ -983,7 +984,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
     // cpp: Element::GetComputedStyle.
     fn ElementComputedStyle(&self, element: usize) -> Option<Persistent<ComputedStyle>> {
         self.document
-            .ResolvedStyleFor(element)
+            .Query(element).style
             .map(|resolved| resolved.computed_style_owner.clone())
     }
 
@@ -991,7 +992,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
     // The tag-name test compares in place, as Blink's HasTagName compares
     // QualifiedNames, instead of lowercasing a copy per call.
     fn IsLink(&self, element: usize) -> bool {
-        let node = self.document.Node(element);
+        let node = self.document.Query(element).node;
         let name = node.Name();
         (name.eq_ignore_ascii_case("a")
             || name.eq_ignore_ascii_case("area")
@@ -1001,14 +1002,14 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
 
     fn IsBodyElement(&self, element: usize) -> bool {
         self.document
-            .Node(element)
+            .Query(element).node
             .Name()
             .eq_ignore_ascii_case("body")
     }
 
     // cpp: IsA<HTMLAnchorElementBase>.
     fn IsAnchorOrAreaElement(&self, element: usize) -> bool {
-        let node = self.document.Node(element);
+        let node = self.document.Query(element).node;
         let name = node.Name();
         name.eq_ignore_ascii_case("a") || name.eq_ignore_ascii_case("area")
     }
@@ -1018,7 +1019,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
     fn IsAtShadowBoundary(&self, element: usize) -> bool {
         self.document
             .ContainingShadowRoot(element)
-            .is_some_and(|root| self.document.Node(element).Parent() == Some(root))
+            .is_some_and(|root| self.document.Traverse(element, StyleRelation::Parent).First() == Some(root))
     }
 
     // cpp: Element::HasCustomStyleCallbacks. SVGElement, HTMLFormControlElement,
@@ -1026,9 +1027,9 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
     // constructors set this bit; UA implementation elements and image failure
     // also have callbacks.
     fn HasCustomStyleCallbacks(&self, element: usize) -> bool {
-        let node = self.document.Node(element);
-        self.document.HasCustomStyleCallbacks(element)
-            || self.document.HasDateTimeEditCustomStyle(element)
+        let view = self.document.Query(element);
+        let node = view.node;
+        view.Has(StyleNodeState::CustomStyleCallbacks)
             || node.Namespace() == DOMNamespace::kSVG
             || self.document.ShadowPseudoId(element).is_some()
             || node.Namespace() == DOMNamespace::kHTML
@@ -1188,13 +1189,13 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
         };
         let (transform, opacity) = self
             .document
-            .AnimationPropertyFlags(self.document.Node(animation_subject).Id());
+            .AnimationPropertyFlags(self.document.Query(animation_subject).node.Id());
         if transform || opacity {
             browser_tracing::instant(
                 "style",
                 "Style.RetainedAnimationOwner",
                 &[
-                    ("node_id", self.document.Node(animation_subject).Id() as f64),
+                    ("node_id", self.document.Query(animation_subject).node.Id() as f64),
                     ("transform", transform as u8 as f64),
                     ("opacity", opacity as u8 as f64),
                 ],
@@ -1212,7 +1213,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
     fn ElementAnimations(&self, element: usize) -> Option<ElementAnimations> {
         let (effect_transform, effect_opacity) = self
             .document
-            .AnimationPropertyFlags(self.document.Node(element).Id());
+            .AnimationPropertyFlags(self.document.Query(element).node.Id());
         let animations = ElementAnimations {
             has_animations: effect_transform
                 || effect_opacity
@@ -1578,7 +1579,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
                     Some(state.builder.GetCurrentColor());
             }
             if CSS_REGISTRY.HasProperties()
-                && self.document.Node(element).Namespace() == DOMNamespace::kMathML
+                && self.document.Query(element).node.Namespace() == DOMNamespace::kMathML
             {
                 self.ApplyMathMLCustomStyleProperties(element, state);
             }
@@ -1601,7 +1602,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
         }
         if state.builder.HasSiblingFunctions() {
             let tree_counting_element = self.UltimateOriginatingElementOrSelf(state.element);
-            if let Some(parent) = self.document.Node(tree_counting_element).Parent() {
+            if let Some(parent) = self.document.Traverse(tree_counting_element, StyleRelation::Parent).First() {
                 // cpp: ContainerNode::SetChildrenAffectedBy{Forward,Backward}
                 // PositionalRules and StyleEngine::SetUsesTreeCountingFunctions.
                 metrics.forward_positional_parents.insert(parent);
@@ -1676,7 +1677,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
     // cpp: style_resolver.cc:1566-1595; h:346
     fn ApplyMathMLCustomStyleProperties(&self, element: usize, state: &mut StyleResolverState) {
         use MathMLProperty::*;
-        let properties: &[MathMLProperty] = match self.document.Node(element).Name() {
+        let properties: &[MathMLProperty] = match self.document.Query(element).node.Name() {
             "mspace" => &[Baseline],
             "mpadded" => &[Baseline, PaddedDepth, PaddedLSpace, PaddedVOffset],
             "mfrac" => &[FractionBarThickness],
@@ -2143,7 +2144,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
         let affects = |property| maps.iter().flatten().any(|map| map.Affects(property));
         let (effect_transform, effect_opacity) = self
             .document
-            .AnimationPropertyFlags(self.document.Node(animating).Id());
+            .AnimationPropertyFlags(self.document.Query(animating).node.Id());
         let opacity = effect_opacity || affects(Id::kOpacity);
         let transform = effect_transform || affects(Id::kTransform);
         let rotate = affects(Id::kRotate);
@@ -2169,7 +2170,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
                 "style",
                 "Style.AnimationFlags",
                 &[
-                    ("node_id", self.document.Node(animating).Id() as f64),
+                    ("node_id", self.document.Query(animating).node.Id() as f64),
                     ("opacity", opacity as u8 as f64),
                     ("transform", transform as u8 as f64),
                     ("rotate", rotate as u8 as f64),
@@ -2558,9 +2559,9 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
             }
             self.ExpandInheritedVisitedProperties(state);
             if !self.IsForPseudoElement(element, request)
-                && self.document.AssignedSlot(element).is_some()
+                && self.document.Traverse(element, StyleRelation::AssignedSlot).First().is_some()
             {
-                if let Some(parent_element) = self.document.Node(element).Parent() {
+                if let Some(parent_element) = self.document.Traverse(element, StyleRelation::Parent).First() {
                     if let Some(host_style) = self.ElementComputedStyle(parent_element) {
                         state
                             .builder

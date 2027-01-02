@@ -3,6 +3,7 @@
 //! StyleRecalcContext and container-query re-entry).
 #![allow(non_snake_case)]
 use super::controls::TextControlInnerElement;
+use dom::style_document::StyleNodeState;
 use super::*;
 use ::recalc::{
     engine::StyleRecalcContext,
@@ -66,20 +67,19 @@ impl DocumentStyleEngine {
     /// RecalcOwnStyle / RecalcDescendantStyles (element.cc:5248-5509,
     /// 5619-6056; container_node.cc:1588-1621) over the marked paths, then the
     /// SVG resource publication and the reattach handoff to Layout.
-    pub(super) fn RecalcStyle(
+    pub(super) fn RecalcElements(
         &mut self,
-        document_owner: &mut Document,
+        document_owner: &mut StyleDocument,
         media: &MediaValuesCachedData,
         environment_variables: Option<&dyn EnvironmentVariableResolver>,
         ensure_target: Option<usize>,
         active: &ActiveStyleUpdate,
-        invalidation: StyleInvalidation,
+        invalidation: &StyleInvalidation,
         invalidation_trace: browser_tracing::Span,
         update_trace: &mut browser_tracing::Span,
     ) -> Result<StyleUpdateImpact, DocumentStyleError> {
         let StyleInvalidation {
-            dirty,
-            visit,
+            root,
             ensure_path,
             incremental_style_candidates,
             animation_style_changes,
@@ -102,7 +102,7 @@ impl DocumentStyleEngine {
             ))?;
         drop(invalidation_trace);
         let mut recalc_trace = browser_tracing::span("style", "StyleEngine.RecalcStyle");
-        recalc_trace.set("visit_marks", visit.len() as f64);
+        recalc_trace.set("visit_marks", root.marked as f64);
         let recalc_setup_trace = browser_tracing::span("style", "StyleEngine.RecalcSetup");
         let mut recalc_visited_nodes = 0usize;
         // The cache owns a bounded set of immutable preparation records, each
@@ -160,14 +160,13 @@ impl DocumentStyleEngine {
         // Record only identities needed by the exceptional SVG resource pass.
         // Ordinary styles are installed on their element as soon as recalc for
         // that element finishes.
-        let mut changed_style_nodes = HashSet::with_capacity(dirty.len());
+        let mut changed_style_nodes = HashSet::with_capacity(root.len());
         let mut pending_reattach = HashSet::new();
         let mut cleared = Vec::new();
         let mut computed_style = NodeComputedStyleMap::default();
         // A resolver call can borrow the rest of the engine mutably. Hold
         // the selected scheduler for the pass, never a borrow of the DOM.
         let recalc = self.recalc.clone();
-        let mut walk = RecalcWalk::new(recalc.as_ref(), document, &visit, ensure_target.is_some());
         let mut stats = StyleUpdateStats {
             rule_sets_built,
             ..Default::default()
@@ -188,7 +187,52 @@ impl DocumentStyleEngine {
         // font, never against another parentless style root (inactive slot
         // fallback content starts from the initial style here).
         let mut root_font = media.em_size;
-        let document_element = document_owner.DocumentElement();
+        let document_element = document.DocumentElement();
+        let ensuring = ensure_target.is_some();
+        let mut entry = if ensuring || !recalc.NeedsAncestorTraversal() {
+            root.Root().expect("nonempty invalidation")
+        } else {
+            document.Root()
+        };
+        // Element::EnsureComputedStyle already selected its missing chain.
+        // Normal recalc also needs a usable inheritance boundary. A missing
+        // or ensured parent must be resolved before its child.
+        let mut style_parent = None;
+        if entry != document.Root() {
+            while let Some(i) = document.FlatTreeParentElement(entry) {
+                let style = document.Query(i).style.and_then(|s| s.ComputedStyle());
+                if ensuring || style.is_some_and(|s| !s.IsEnsuredInDisplayNone()) {
+                    style_parent = Some(i);
+                    break;
+                }
+                entry = i;
+            }
+            // Only these owners can be referenced outside this subtree.
+            // Share their retained handles, never copy the styles or CSS maps.
+            let mut seed = |i: usize| {
+                if let Some(style) = document.Query(i).style {
+                    computed_style.insert(i, style.computed_style_owner.clone());
+                    if let Some(custom) = self.custom_properties.get(&i) {
+                        custom_properties.insert(i, custom.clone());
+                    }
+                }
+            };
+            if let Some(i) = style_parent {
+                seed(i);
+            }
+            if let Some(i) = document_element.filter(|&i| i != entry) {
+                if style_parent != Some(i) {
+                    seed(i);
+                }
+                if let Some(style) = document.Query(i).style.and_then(|s| s.ComputedStyle()) {
+                    root_font = style.GetFontDescription().SpecifiedSize();
+                }
+            }
+            if let Some(host) = document.OwnerShadowHost(entry).filter(|&i| Some(i) != style_parent) {
+                seed(host);
+            }
+        }
+        let mut walk = RecalcWalk::new(recalc.as_ref(), document, entry, style_parent, ensuring);
         drop(recalc_setup_trace);
         while let Some((index, parent_change)) = walk.Pop() {
             let RecalcParent {
@@ -204,7 +248,9 @@ impl DocumentStyleEngine {
             let mut resolved_to_commit = None;
             let mut clear_current_style = false;
             let document = &*document_owner;
-            let node = document.Node(index);
+            let view = document.Query(index);
+            let node = view.node;
+            let reason_dirty = node.NeedsStyleRecalc();
             let element = node.Type() == DOMNodeType::kElement;
             let mut next_parent = parent_index;
             let mut none = ancestor_none;
@@ -223,7 +269,7 @@ impl DocumentStyleEngine {
                 .filter(|host| computed_style.contains_key(host))
                 .or(parent_index);
             if element {
-                let old = document.ResolvedStyleFor(index);
+                let old = view.style;
                 // Element::RecalcOwnStyle only resolves with a stored parent
                 // style. A display:none parent normally stores no style; its
                 // descendants lose old/ensured styles without selector matching.
@@ -265,7 +311,7 @@ impl DocumentStyleEngine {
                         false
                     } else {
                         counters.custom_pass_candidates += 1;
-                        if dirty.contains(&index) {
+                        if reason_dirty {
                             counters.custom_pass_rejected_dirty += 1;
                             false
                         } else if inherited {
@@ -387,7 +433,6 @@ impl DocumentStyleEngine {
                         })
                         .flatten();
                     let pass_through_custom = pass_through_custom_properties.is_some();
-                    let reason_dirty = dirty.contains(&index);
                     let reason_inherited_custom = inherited_custom && !pass_through_custom;
                     let reason_missing = old.is_none() && !pass_through_custom;
                     let reason_ensured = old.is_some()
@@ -474,14 +519,7 @@ impl DocumentStyleEngine {
                         let parent_handle =
                             parent_index.and_then(|p| computed_style.get(&p)).cloned();
                         let parent = parent_handle.as_ref().map(|style| unsafe { &*style.Get() });
-                        let root_handle = document
-                            .Node(document.Root())
-                            .Children()
-                            .iter()
-                            .copied()
-                            .find(|&candidate| {
-                                document.Node(candidate).Type() == DOMNodeType::kElement
-                            })
+                        let root_handle = document_element
                             .and_then(|root_index| computed_style.get(&root_index))
                             .cloned();
                         let root_style = root_handle.as_ref().map(|style| unsafe { &*style.Get() });
@@ -570,7 +608,7 @@ impl DocumentStyleEngine {
                         collaborators.property_registry = Some(&self.property_registry);
                         collaborators.function_registry = function_registry;
                         collaborators.font_metrics = self.font_selector.Resolver();
-                        let animation_samples = document.AnimationStyles(document.Node(index).Id());
+                        let animation_samples = document.AnimationStyles(node.Id());
                         let animation_interpolations = if animation_samples.is_empty() {
                             Ok(None)
                         } else {
@@ -602,7 +640,7 @@ impl DocumentStyleEngine {
                             }
                         };
                         let transition_samples =
-                            document.TransitionStyles(document.Node(index).Id());
+                            document.TransitionStyles(node.Id());
                         let transition_interpolations = if transition_samples.is_empty() {
                             Ok(None)
                         } else {
@@ -879,7 +917,7 @@ impl DocumentStyleEngine {
                         }
                         // HTMLInputElement::AdjustStyle -> RangeInputType::AdjustStyle,
                         // html_input_element.cc:2571-2573; range_input_type.cc:296-299.
-                        if document.InputType(index)
+                        if node.InputType()
                             == Some(dom::persistent_document::DOMInputType::kRange)
                         {
                             layout_style::style::range_input_style::AdjustRangeInputStyle(
@@ -955,7 +993,7 @@ impl DocumentStyleEngine {
                         )) = document.SelectUAPart(index)
                         {
                             let parent = document
-                                .ResolvedStyleFor(select)
+                                .Query(select).style
                                 .and_then(|s| s.ComputedStyle())
                                 .expect("select styled before its UA inner");
                             if !parent.HasBaseEffectiveAppearance() {
@@ -970,7 +1008,10 @@ impl DocumentStyleEngine {
                                     .map(|m| m.Height() as f32);
                                 let custom = layout_style::style::menu_list_inner_style::MenuListInnerCustomStyle(
                                     parent, unsafe { option_style.Get().as_ref() },
-                                    document.AutofillState(select) != dom::persistent_document::DOMAutofillState::kNotFilled,
+                                    {
+                                        let option = document.Query(select);
+                                        option.Has(StyleNodeState::Autofilled) || option.Has(StyleNodeState::AutofillPreview)
+                                    },
                                     height, document.SelectRemoveOverflowHiddenEnabled(),
                                     &layout_style::style::menu_list_inner_style::MenuListPopupTheme::default(), self.menu_list_native_theme_metrics.expect("native select styling requires actual Theme popup metrics"),
                                 );
@@ -1490,7 +1531,7 @@ impl DocumentStyleEngine {
                         let style = unsafe { &*owner.Get() };
                         !style.ScrollMarkerGroupNone()
                             && (style.IsScrollContainer()
-                                || document.DocumentElement() == Some(index))
+                                || document_element == Some(index))
                     });
             walk.RecalcDescendantStyles(
                 document,
@@ -1510,9 +1551,9 @@ impl DocumentStyleEngine {
                 if let Some(animations) = self.css_animations.first_mut().filter(|_| ensure_target.is_none())
                 {
                     // CSSAnimations::CalculateAnimationUpdate with no style.
-                    animations.StyleCleared(index, document_owner.Node(index).Id());
+                    animations.StyleCleared(index, document_owner.Query(index).node.Id());
                 }
-                document_owner.ClearResolvedStyle(index);
+                document_owner.SetComputedStyle(index, None, None);
                 if document_owner
                     .GeneratedPseudoElement(index, PseudoId::kPseudoIdOverscrollAreaParent)
                     .is_some()
@@ -1541,7 +1582,7 @@ impl DocumentStyleEngine {
                     animations.TransitionStyleChanged(
                         document_owner,
                         index,
-                        document_owner.ResolvedStyleFor(index),
+                        document_owner.Query(index).style,
                         &resolved,
                         animation_style_recalc,
                     );
@@ -1561,21 +1602,21 @@ impl DocumentStyleEngine {
                     // Element::RecalcOwnStyle, element.cc:5725-5752. Target
                     // membership can change while computed style stays equal.
                     document_owner.OverscrollDidStyleSelf(index);
-                    if document_owner.GetOverscrollContainer(index).is_some() {
+                    if document_owner.Traverse(index, StyleRelation::OverscrollContainer).First().is_some() {
                         let parent = document_owner
-                            .ResolvedStyleFor(index)
+                            .Query(index).style
                             .expect("overscroll area style")
                             .computed_style_owner
                             .clone();
                         let pseudo = document_owner
                             .GeneratedPseudoElement(index, PseudoId::kPseudoIdOverscrollAreaParent)
-                            .unwrap_or_else(|| {
+                            .or_else(|| {
                                 document_owner.EnsureGeneratedPseudoElement(
                                     index,
                                     PseudoId::kPseudoIdOverscrollAreaParent,
                                     parent.clone(),
                                 )
-                            });
+                            }).expect("overscroll container provides a parent pseudo");
                         let style = self.ResolveOverscrollAreaParentStyle(
                             document_owner,
                             pseudo,
@@ -1645,11 +1686,7 @@ impl DocumentStyleEngine {
                 document_owner, &production_resolver_rule_sets.author,
             )
         });
-        document_owner.StyleStateMut().counter_styles = counter_styles.clone();
-        document_owner
-            .StyleStateMut()
-            .layout_reattach_nodes
-            .extend(pending_reattach);
+        document_owner.PublishStyleDependencies(counter_styles.clone(), pending_reattach);
         // style_engine.cc:4205 UpdateViewportStyle and 4237
         // PropagateStyleToViewport, after the recalc committed the document
         // element's and body's styles.

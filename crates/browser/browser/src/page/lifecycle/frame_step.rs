@@ -6,7 +6,7 @@ use dom::document_lifecycle::LifecycleState;
 use dom::DOMLayoutMutations;
 use layout::lifecycle::{DocumentLease, ScrollLayoutUpdate, WithPageStyles};
 use layout::mutation::LayoutMutation;
-use style::mutation::{StyleChangeSet, StyleFrameUpdate, StyleTreeUpdate};
+use style::mutation::StyleChangeSet;
 
 /// Check before entering InStyleRecalc or reusing a clean frame. The
 /// installed engine knows both the document's and its own pending inputs.
@@ -135,10 +135,7 @@ impl LocalFrame {
             let mut print_style = self.View().print_params.get()
                 .map(|_| doc.Style().borrow_mut());
             let printing = print_style.is_some();
-            let mut pages = None;
-            if let Some(style) = print_style.as_mut() {
-                style.UpdateFrame(StyleFrameUpdate::PrintPageStyles { document, result: &mut pages });
-            }
+            let mut pages = print_style.as_mut().and_then(|style| style.as_mut().PrintPageStyles(document));
             // Always enter the installed engine. Only Layout knows whether
             // it can reuse the current geometry.
             let run = || self.LayoutEngine().borrow_mut().Layout();
@@ -235,10 +232,7 @@ impl DocumentEngines {
         layout.UpdateTree(document, layout::mutation::LayoutTreeUpdate::ResolveFirstLineStyles(
             &mut |request| {
                 let mut trace = browser_tracing::span("style", "StyleEngine.StyleForFirstLine");
-                let mut result = Ok(None);
-                self.Style().borrow_mut().UpdateTree(StyleTreeUpdate::FirstLine {
-                    document, request, result: &mut result,
-                });
+                let result = self.Style().borrow_mut().as_mut().FirstLine(document, request);
                 result.unwrap_or_else(|_| {
                     trace.set("unresolved", 1.0);
                     None
@@ -305,9 +299,7 @@ impl LocalFrame {
         }
         // Element::PseudoStateChanged; StyleEngine dirties only on change.
         let interaction = *doc.interaction_state.borrow();
-        let _ = doc.Style().borrow_mut().UpdateTree(
-            StyleTreeUpdate::InteractionStateChanged(interaction),
-        );
+        doc.StyleInputs().SetInteraction(interaction);
         if StyleClean(doc, doc.document.borrow().GetDocument()) {
             return None;
         }
@@ -351,7 +343,7 @@ impl LocalFrame {
             if !changes.font_pending && (!font_completion.changed || !changes.font_metrics_pending) {
                 break;
             }
-            doc.Style().borrow_mut().UpdateFrame(StyleFrameUpdate::FontsNeedUpdate);
+            doc.StyleInputs().FontsChanged();
         }
         if self.View().print_params.get().is_some() {
             // @page rules can be inserted or removed without invalidating
@@ -445,10 +437,7 @@ impl LocalFrame {
             window.ResizeViewport(f64::from(width), f64::from(height), environment.device_pixel_ratio);
         }
         let media = self.MediaFacts(&page);
-        let invalidation = doc.Style().borrow_mut().UpdateFrame(
-            StyleFrameUpdate::FrameMediaChanged(&media),
-        );
-        if changed || invalidation.style {
+        if doc.StyleInputs().SetFrameMedia(&media) || changed {
             doc.document.borrow().GetDocument().Lifecycle().ScheduleVisualUpdate();
         }
         Some(changed)
@@ -666,14 +655,8 @@ impl LocalFrame {
             };
             // The cited gap (style_engine.cc:3865): Blink calls
             // UpdateStyleAndLayoutTreeForContainer from layout.
-            let mut published = sizes.iter().map(|size| (size.node_id, size.width, size.height));
-            let changed = !doc
-                .Style()
-                .borrow_mut()
-                .UpdateTree(
-                    StyleTreeUpdate::ContainerSizesChangedForNodes(&mut published),
-                )
-                .is_empty();
+            let published = sizes.iter().map(|size| (size.node_id, size.width, size.height));
+            let changed = doc.StyleInputs().SetContainers(published);
             if !changed {
                 return Some((updated, laid_out));
             }
@@ -791,7 +774,7 @@ impl LocalFrame {
     /// `::-webkit-scrollbar*` part synchronously when a custom scrollbar is
     /// created, restyled, hovered or pressed; here Layout marks those
     /// scrollbars pending, Style resolves each part with the scrollbar's live
-    /// facts (StyleEngine::StyleForScrollbarPart) and the styles return to the
+    /// facts (StyleQueries::Scrollbar) and the styles return to the
     /// same Scrollbar owner (LayoutMutation::CustomScrollbarStyles). Returns
     /// whether a scrollbar thickness changed, so the frame needs layout again
     /// (custom_scrollbar.cc:189-203).
@@ -813,11 +796,7 @@ impl LocalFrame {
             let resolved = {
                 let mut style_engine = doc.Style().borrow_mut();
                 let mut resolve = |part| {
-                    let mut result = Ok(None);
-                    style_engine.UpdateTree(StyleTreeUpdate::Scrollbar {
-                        node: request.style_source_node_id, part, result: &mut result,
-                    });
-                    result
+                    style_engine.as_mut().Scrollbar(request.style_source_node_id, part)
                 };
                 match request.scrollbar {
                     Some(state) => layout::mutation::CUSTOM_SCROLLBAR_PARTS

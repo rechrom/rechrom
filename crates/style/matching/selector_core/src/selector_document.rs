@@ -19,6 +19,7 @@
 //   address.
 #![allow(non_snake_case)]
 
+use dom::style_document::StyleNodeState;
 use crate::css_selector::{
     CSSSelectorComplex, MatchType, PseudoType, QualifiedName, RelationType,
 };
@@ -38,11 +39,12 @@ use crate::selector_filter::{
 use crate::selector_query::{SelectorQuery, SelectorQueryCache, SelectorQuerySyntaxError};
 use crate::style_scope_frame::{StyleScope, StyleScopeFrame};
 use dom::persistent_document::{
-    CompatibilityMode, DOMAttribute, DOMAutofillState, DOMInputType, DOMNamespace, DOMNodeType,
+    CompatibilityMode, DOMAttribute, DOMInputType, DOMNamespace, DOMNodeType,
     DOMShadowRootMode,
 };
 use dom::user_interaction_state::UserInteractionState;
-use dom::Document;
+use dom::style_document::StyleRelation;
+use dom::style_document::StyleDocument;
 use foundation::{AtomicString, TrustedIdentityBuildHasher, TrustedIdentityHashMap};
 use memory_allocator::MemoryAllocator;
 use std::cell::{Cell, RefCell};
@@ -237,7 +239,7 @@ impl InvalidationFlags {
 /// One live dom Document as the selector code reaches it through
 /// `Element::GetDocument()`, bound for one lifecycle pass.
 pub struct SelectorDocument<'d> {
-    document: &'d Document,
+    document: &'d StyleDocument,
     ancestor: Rc<RefCell<SelectorFilter>>,
     element_data: Rc<RefCell<ElementDataCache>>,
     interaction: UserInteractionState,
@@ -253,7 +255,7 @@ pub struct SelectorDocument<'d> {
 }
 impl<'d> SelectorDocument<'d> {
     /// cpp: Node::GetDocument.
-    pub fn document(&self) -> &'d Document {
+    pub fn document(&self) -> &'d StyleDocument {
         self.document
     }
 
@@ -284,42 +286,39 @@ impl<'d> SelectorDocument<'d> {
 
     /// cpp: DynamicTo<Element>(node).
     pub fn AsElement(&self, index: usize) -> Option<usize> {
-        (self.document.Node(index).Type() == DOMNodeType::kElement).then_some(index)
+        (self.document.Query(index).node.Type() == DOMNodeType::kElement).then_some(index)
     }
     /// cpp: Element::FastGetAttribute.
     fn FastGetAttribute(&self, index: usize, name: &str) -> Option<&'d str> {
-        self.document
-            .Node(index)
+        self.document.Query(index).node
             .FindAttribute(name)
             .map(|v| v.value.as_str())
     }
     /// cpp: Node::GetTreeScope().RootNode().
     pub fn TreeScopeRootNode(&self, index: usize) -> usize {
         let mut i = index;
-        while let Some(p) = self.document.Node(i).Parent() {
+        while let Some(p) = self.ParentNode(&i) {
             i = p;
         }
         i
     }
     fn Sibling(&self, index: usize, forward: bool, elements: bool) -> Option<usize> {
-        let siblings = self
-            .document
-            .Node(self.document.Node(index).Parent()?)
-            .Children();
-        let position = siblings.iter().position(|&v| v == index)?;
-        let candidates: Box<dyn Iterator<Item = &usize>> = if forward {
-            Box::new(siblings[position + 1..].iter())
+        let direction = if forward {
+            StyleRelation::NextSibling
         } else {
-            Box::new(siblings[..position].iter().rev())
+            StyleRelation::PreviousSibling
         };
-        candidates
-            .filter(|&&v| !elements || self.document.Node(v).Type() == DOMNodeType::kElement)
-            .next()
-            .copied()
+        let mut current = index;
+        loop {
+            current = self.document.Traverse(current, direction).First()?;
+            if !elements || self.NodeIsElement(&current) {
+                return Some(current);
+            }
+        }
     }
     /// cpp: Node::parentNode.
     pub fn ParentNode(&self, node: &usize) -> Option<usize> {
-        self.document.Node(*node).Parent()
+        self.document.Traverse(*node, StyleRelation::Parent).First()
     }
     /// cpp: Node::previousSibling.
     pub fn PreviousSiblingNode(&self, node: &usize) -> Option<usize> {
@@ -328,14 +327,14 @@ impl<'d> SelectorDocument<'d> {
     /// cpp: ElementTraversal::FirstChild.
     pub fn FirstChildElement(&self, node: &usize) -> Option<usize> {
         self.document
-            .Node(*node)
-            .Children()
+            .Traverse(*node, StyleRelation::Children)
+            .AsSlice()
             .iter()
             .find_map(|&v| self.AsElement(v))
     }
     /// cpp: Node::firstChild.
     pub fn FirstChildNode(&self, node: &usize) -> Option<usize> {
-        self.document.Node(*node).Children().first().copied()
+        self.document.Traverse(*node, StyleRelation::Children).First()
     }
     /// cpp: Node::nextSibling.
     pub fn NextSiblingNode(&self, node: &usize) -> Option<usize> {
@@ -343,18 +342,18 @@ impl<'d> SelectorDocument<'d> {
     }
     /// cpp: Node::IsElementNode.
     pub fn NodeIsElement(&self, node: &usize) -> bool {
-        self.document.Node(*node).Type() == DOMNodeType::kElement
+        self.document.Query(*node).node.Type() == DOMNodeType::kElement
     }
     /// cpp: DynamicTo<Text>(node)->data().
     pub fn TextNodeData(&self, node: &usize) -> Option<AtomicString> {
-        (self.document.Node(*node).Type() == DOMNodeType::kText)
-            .then(|| AtomicString::from_str(self.document.Node(*node).Data()))
+        (self.document.Query(*node).node.Type() == DOMNodeType::kText)
+            .then(|| AtomicString::from_str(self.document.Query(*node).node.Data()))
     }
     /// cpp: Node::IsInTreeScope.
     pub fn IsInTreeScope(&self, node: &usize) -> bool {
         let root = self.TreeScopeRootNode(*node);
-        self.document.Node(root).Type() == DOMNodeType::kDocument
-            || self.document.ShadowHost(root).is_some()
+        self.document.Query(root).node.Type() == DOMNodeType::kDocument
+            || self.document.Traverse(root, StyleRelation::ShadowHost).First().is_some()
     }
     /// cpp: TreeScope::ContainsMultipleElementsWithId.
     pub fn ContainsMultipleElementsWithId(&self, scope: &usize, id: &AtomicString) -> bool {
@@ -402,7 +401,7 @@ impl<'d> SelectorDocument<'d> {
                 atom.clone()
             });
         }
-        for a in self.document.Node(index).AttributesWithoutUpdate() {
+        for a in self.document.Query(index).node.AttributesWithoutUpdate() {
             let name = QualifiedName::new(
                 AtomicString::from_str(&a.prefix),
                 AtomicString::from_str(&a.local_name),
@@ -437,7 +436,7 @@ impl<'d> SelectorDocument<'d> {
         }
         let _trace = browser_tracing::span("style_match", "SelectorFilter.BuildSubtree");
         let mut bits = self.ElementSubjectFilter(index);
-        for &child in self.document.Node(index).Children() {
+        for &child in self.document.Traverse(index, StyleRelation::Children).AsSlice() {
             bits |= self.SubtreeBloomFilter(&child);
         }
         NodeCacheInsert(
@@ -543,7 +542,7 @@ impl<'d> SelectorDocument<'d> {
             };
             hashes.push(atom.Hash().wrapping_mul(kClassSalt));
         }
-        for attribute in self.document.Node(index).AttributesWithoutUpdate() {
+        for attribute in self.document.Query(index).node.AttributesWithoutUpdate() {
             let name = AtomicString::from_str(&attribute.local_name).ToAsciiLower();
             if !matches!(name.Utf8().as_str(), "id" | "class" | "style") {
                 hashes.push(name.Hash().wrapping_mul(kAttributeSalt));
@@ -574,7 +573,7 @@ impl<'d> SelectorDocument<'d> {
                 );
             }
         }
-        for a in self.document.Node(index).AttributesWithoutUpdate() {
+        for a in self.document.Query(index).node.AttributesWithoutUpdate() {
             hashes.insert(
                 AtomicString::from_str(&a.local_name)
                     .ToAsciiLower()
@@ -587,16 +586,16 @@ impl<'d> SelectorDocument<'d> {
     // --- TreeScope -------------------------------------------------------
     /// cpp: TreeScope::RootNode().OwnerShadowHost() for a shadow root.
     pub fn TreeScopeShadowHost(&self, scope: &usize) -> Option<usize> {
-        self.document.ShadowHost(*scope)
+        self.document.Traverse(*scope, StyleRelation::ShadowHost).First()
     }
     /// cpp: TreeScope::RootNode().IsShadowRoot().
     pub fn TreeScopeIsShadowRoot(&self, scope: &usize) -> bool {
-        self.document.ShadowHost(*scope).is_some()
+        self.document.Traverse(*scope, StyleRelation::ShadowHost).First().is_some()
     }
     /// cpp: TreeScope::ParentTreeScope.
     pub fn ParentTreeScope(&self, scope: &usize) -> Option<usize> {
         self.document
-            .ShadowHost(*scope)
+            .Traverse(*scope, StyleRelation::ShadowHost).First()
             .map(|host| self.document.TreeScopeRoot(host))
     }
     /// cpp: Node::GetTreeScope.
@@ -607,10 +606,7 @@ impl<'d> SelectorDocument<'d> {
     // --- Element traversal -------------------------------------------------
     /// cpp: Node::parentElement.
     pub fn ParentElement(&self, e: &usize) -> Option<usize> {
-        self.document
-            .Node(*e)
-            .Parent()
-            .and_then(|v| self.AsElement(v))
+        self.ParentNode(e).and_then(|v| self.AsElement(v))
     }
     /// cpp: ElementTraversal::PreviousSibling.
     pub fn PreviousSibling(&self, e: &usize) -> Option<usize> {
@@ -644,16 +640,16 @@ impl<'d> SelectorDocument<'d> {
     }
     /// cpp: Element::ParentElementOrShadowRoot.
     pub fn ParentElementOrShadowRoot(&self, e: &usize) -> Option<usize> {
-        self.document.Node(*e).Parent().filter(|&p| {
-            self.document.Node(p).Type() == DOMNodeType::kElement
-                || self.document.ShadowHost(p).is_some()
+        self.ParentNode(e).filter(|&p| {
+            self.document.Query(p).node.Type() == DOMNodeType::kElement
+                || self.document.Traverse(p, StyleRelation::ShadowHost).First().is_some()
         })
     }
     /// cpp: Element::ParentElementOrDocumentFragment.
     pub fn ParentElementOrDocumentFragment(&self, e: &usize) -> Option<usize> {
-        self.document.Node(*e).Parent().filter(|&p| {
+        self.ParentNode(e).filter(|&p| {
             matches!(
-                self.document.Node(p).Type(),
+                self.document.Query(p).node.Type(),
                 DOMNodeType::kElement | DOMNodeType::kDocumentFragment
             )
         })
@@ -662,7 +658,7 @@ impl<'d> SelectorDocument<'d> {
     /// is still building this element's children (Element::BeginParsingChildren
     /// until Element::FinishParsingChildren); every other node is finished.
     pub fn IsFinishedParsingChildren(&self, n: &usize) -> bool {
-        self.document.IsFinishedParsingChildren(*n)
+        self.document.Query(*n).node.IsFinishedParsingChildren()
     }
     /// cpp: Document::documentElement.
     pub fn DocumentElement(&self, _e: &usize) -> Option<usize> {
@@ -676,7 +672,7 @@ impl<'d> SelectorDocument<'d> {
     }
     /// cpp: Element::IsLink (node.h:652) via HTMLAnchorElement/link href.
     pub fn IsLink(&self, e: &usize) -> bool {
-        matches!(self.document.Node(*e).Name(), "a" | "area" | "link")
+        matches!(self.document.Query(*e).node.Name(), "a" | "area" | "link")
             && self.FastGetAttribute(*e, "href").is_some()
     }
     /// cpp: Node::IsPseudoElement.
@@ -704,7 +700,7 @@ impl<'d> SelectorDocument<'d> {
         e: usize,
     ) -> Option<foundation::Persistent<layout_style::style::computed_style::ComputedStyle>> {
         self.document
-            .ResolvedStyleFor(e)
+            .Query(e).style
             .map(|style| style.computed_style_owner.clone())
             .filter(|owner| !owner.Get().is_null())
     }
@@ -719,8 +715,8 @@ impl<'d> SelectorDocument<'d> {
         // LayoutTreeBuilderTraversal::ParentElement.
         let parent = self
             .document
-            .LayoutTreeBuilderTraversalParent(*e)
-            .filter(|&p| self.document.Node(p).Type() == DOMNodeType::kElement)?;
+            .Traverse(*e, StyleRelation::LayoutParent).First()
+            .filter(|&p| self.document.Query(p).node.Type() == DOMNodeType::kElement)?;
         let owner = self.ComputedStyleOwner(parent)?;
         let ensured_in_display_none = unsafe { owner.Get().as_ref() }
             .is_some_and(|style| style.IsEnsuredInDisplayNone());
@@ -812,7 +808,7 @@ impl<'d> SelectorDocument<'d> {
     // AttributesWithoutUpdate is read. Every other attribute is committed
     // synchronously by PersistentDocument::SetAttribute.
     pub fn SynchronizeAttribute(&self, e: &usize, name: &AtomicString) {
-        let node = self.document.Node(*e);
+        let node = self.document.Query(*e).node;
         if node.StyleAttributeIsDirty() && name.Utf8().eq_ignore_ascii_case("style") {
             node.SynchronizeAttribute("style");
         }
@@ -821,8 +817,7 @@ impl<'d> SelectorDocument<'d> {
     pub fn CouldHaveAttribute(&self, e: &usize, name: &QualifiedName) -> bool {
         let html_element = self.IsHTMLElement(e);
         let html_document = self.IsInHTMLDocument(e);
-        self.document
-            .Node(*e)
+        self.document.Query(*e).node
             .AttributesWithoutUpdate()
             .iter()
             .any(|attribute| {
@@ -832,7 +827,7 @@ impl<'d> SelectorDocument<'d> {
     }
     /// cpp: Node::IsHTMLElement.
     pub fn IsHTMLElement(&self, e: &usize) -> bool {
-        self.document.Node(*e).Namespace() == DOMNamespace::kHTML
+        self.document.Query(*e).node.Namespace() == DOMNamespace::kHTML
     }
     /// cpp: Node::IsInHTMLDocument / Document::IsHTMLDocument.
     pub fn IsInHTMLDocument(&self, e: &usize) -> bool {
@@ -840,7 +835,7 @@ impl<'d> SelectorDocument<'d> {
     }
     /// cpp: Element::AttributesWithoutUpdate.
     pub fn AttributesWithoutUpdate(&self, e: &usize) -> &'d [DOMAttribute] {
-        self.document.Node(*e).AttributesWithoutUpdate()
+        self.document.Query(*e).node.AttributesWithoutUpdate()
     }
     /// cpp: Attribute::Value, atomized as ElementData stores it.
     pub fn AttributeValue(&self, a: &DOMAttribute) -> AtomicString {
@@ -900,7 +895,7 @@ impl<'d> SelectorDocument<'d> {
     }
     /// The IsA<T>(element) / DynamicTo<T> checks SelectorChecker performs.
     pub fn ElementIs(&self, e: &usize, class: ElementClass) -> bool {
-        let node = self.document.Node(*e);
+        let node = self.document.Query(*e).node;
         let name = node.Name();
         use ElementClass::*;
         match class {
@@ -933,7 +928,7 @@ impl<'d> SelectorDocument<'d> {
             Media => matches!(name, "audio" | "video"),
             Video => node.IsHTMLElement("video"),
             Slot => node.IsHTMLElement("slot"),
-            VTT => self.document.IsVTTElement(*e),
+            VTT => self.document.Query(*e).Has(StyleNodeState::Vtt),
             MenuItem => node.IsHTMLElement("menuitem"),
             // IsA<ScrollMarkerPseudoElement>: the ::scroll-marker pseudo
             // element node (scroll_marker_pseudo_element.h).
@@ -1011,7 +1006,7 @@ impl<'d> SelectorDocument<'d> {
         if let Some(value) = NodeCacheGet(&self.element_data.borrow().local_name_atoms, *e) {
             return value.clone();
         }
-        let value = AtomicString::from_str(self.document.Node(*e).Name());
+        let value = AtomicString::from_str(self.document.Query(*e).node.Name());
         NodeCacheInsert(
             &mut self.element_data.borrow_mut().local_name_atoms,
             *e,
@@ -1021,7 +1016,7 @@ impl<'d> SelectorDocument<'d> {
     }
     /// cpp: Element::namespaceURI.
     pub fn ElementNamespaceURI(&self, e: &usize) -> AtomicString {
-        NamespaceURI(self.document.Node(*e).Namespace())
+        NamespaceURI(self.document.Query(*e).node.Namespace())
     }
     /// cpp: Element::TagQName.
     pub fn ElementTagQName(&self, e: &usize) -> QualifiedName {
@@ -1046,7 +1041,7 @@ impl<'d> SelectorDocument<'d> {
         if !state.menu_elements_enabled {
             return Vec::new();
         }
-        let owner = self.document.Node(*e).Id();
+        let owner = self.document.Query(*e).node.Id();
         state
             .menu_item_owners
             .iter()
@@ -1057,7 +1052,7 @@ impl<'d> SelectorDocument<'d> {
     /// cpp: ShadowRoot::IsUserAgent for the element's own shadow root.
     pub fn ShadowRootIsUserAgent(&self, e: &usize) -> bool {
         self.document
-            .ShadowRoot(*e)
+            .Traverse(*e, StyleRelation::ShadowRoot).First()
             .and_then(|root| self.document.ShadowRootMode(root))
             == Some(DOMShadowRootMode::kUserAgent)
     }
@@ -1078,7 +1073,7 @@ impl<'d> SelectorDocument<'d> {
     /// cpp: InspectorCSSAgent::ForcePseudoState via probe::ForcePseudoState.
     pub fn ProbeForcePseudoState(&self, e: &usize, pseudo: PseudoType) -> bool {
         self.forced
-            .get(&self.document.Node(*e).Id())
+            .get(&self.document.Query(*e).node.Id())
             .is_some_and(|v| v.contains(&pseudo))
     }
     /// cpp: NavigationLocation::CheckSelectorMatch for `:link-to()`
@@ -1100,15 +1095,15 @@ impl<'d> SelectorDocument<'d> {
     /// both ends in a tree scope and a valid invoker class.
     fn InterestForElement(&self, invoker: usize) -> Option<usize> {
         let d = self.document;
-        let element = d.Node(invoker);
+        let element = d.Query(invoker).node;
         let target = d
             .GetElementAttributeResolvingReferenceTarget(invoker, "interestfor")
-            .or_else(|| d.MenuItemInvokedSubmenu(invoker))?;
+            .or_else(|| d.Traverse(invoker, StyleRelation::MenuItemInvokedSubmenu).First())?;
         if !d.IsInTreeScope(invoker) || !d.IsInTreeScope(target) {
             return None;
         }
         let valid = if element.IsHTMLElement("button") {
-            !d.IsDisabledFormControl(invoker)
+            !d.Query(invoker).Has(StyleNodeState::DisabledFormControl)
         } else if element.IsHTMLElement("a") || element.IsHTMLElement("area") {
             element.FindAttribute("href").is_some()
         } else if element.IsHTMLElement("menuitem") {
@@ -1123,7 +1118,7 @@ impl<'d> SelectorDocument<'d> {
     /// InterestInvokerTargetData invoker, if that invoker still has an
     /// InterestForElement.
     pub fn InterestInvoker(&self, e: &usize) -> Option<usize> {
-        let id = self.document.Node(*e).Id();
+        let id = self.document.Query(*e).node.Id();
         let invoker_id = *self
             .document
             .PopupLifecycleState()
@@ -1140,14 +1135,14 @@ impl<'d> SelectorDocument<'d> {
     /// `e` belongs to.
     pub fn ScrollMarkerSelected(&self, e: &usize) -> Option<usize> {
         self.document
-            .ScrollMarkerGroupOwner(*e)
-            .and_then(|owner| self.document.SelectedScrollMarker(owner))
+            .Traverse(*e, StyleRelation::ScrollMarkerGroupOwner).First()
+            .and_then(|owner| self.document.Traverse(owner, StyleRelation::SelectedScrollMarker).First())
     }
     /// cpp: ScrollMarkerPseudoElement::ScrollMarkerGroup() /
     /// HTMLAnchorElement::GetScrollTargetGroupContainerData() non-null: the
     /// marker is in a ScrollMarkerGroupData focus group.
     pub fn HasScrollMarkerGroupData(&self, e: &usize) -> bool {
-        self.document.ScrollMarkerGroupOwner(*e).is_some()
+        self.document.Traverse(*e, StyleRelation::ScrollMarkerGroupOwner).First().is_some()
     }
     /// cpp: LayoutTreeBuilderTraversal::ComparePreorderTreePosition
     /// (layout_tree_builder_traversal.cc:696-766).
@@ -1160,7 +1155,7 @@ impl<'d> SelectorDocument<'d> {
         if !d.IsConnectedToDocument(node1) || !d.IsConnectedToDocument(node2) {
             return 0;
         }
-        let parent = |n: usize| d.LayoutTreeBuilderTraversalParent(n);
+        let parent = |n: usize| d.Traverse(n, StyleRelation::LayoutParent).First();
         let mut anc1 = node1;
         let mut anc2 = node2;
         if parent(anc1) != parent(anc2) {
@@ -1210,13 +1205,13 @@ impl<'d> SelectorDocument<'d> {
         let Some(common) = parent(anc1) else {
             return 0;
         };
-        if d.LayoutTreeBuilderNextSibling(anc2) == Some(anc1)
-            || d.LayoutTreeBuilderFirstChild(common) == Some(anc2)
+        if d.Traverse(anc2, StyleRelation::LayoutNextSibling).First() == Some(anc1)
+            || d.Traverse(common, StyleRelation::LayoutFirstChild).First() == Some(anc2)
         {
             return 1;
         }
-        if d.LayoutTreeBuilderFirstChild(common) == Some(anc1)
-            || d.LayoutTreeBuilderLastChild(common) == Some(anc2)
+        if d.Traverse(common, StyleRelation::LayoutFirstChild).First() == Some(anc1)
+            || d.Traverse(common, StyleRelation::LayoutLastChild).First() == Some(anc2)
         {
             return -1;
         }
@@ -1225,7 +1220,7 @@ impl<'d> SelectorDocument<'d> {
             if n == anc2 {
                 return -1;
             }
-            child = d.LayoutTreeBuilderNextSibling(n);
+            child = d.Traverse(n, StyleRelation::LayoutNextSibling).First();
         }
         1
     }
@@ -1243,14 +1238,14 @@ impl<'d> SelectorDocument<'d> {
             if let Some(lang) = self.FastGetAttribute(v, "lang") {
                 return AtomicString::from_str(lang);
             }
-            current = self.document.Node(v).Parent();
+            current = self.ParentNode(&v);
         }
         AtomicString::default()
     }
     /// cpp: Document::GetSlotAssignmentEngine().HasPendingSlotAssignmentRecalc.
     pub fn SlotAssignmentDirty(&self, e: &usize) -> bool {
         self.slot_assignment_dirty
-            .contains(&self.document.Node(*e).Id())
+            .contains(&self.document.Query(*e).node.Id())
     }
     /// cpp: SlotAssignmentEngine::RecalcSlotAssignments, run by `:dir()` in
     /// kQueryingRules mode when Document::IsSlotAssignmentDirty
@@ -1266,7 +1261,7 @@ impl<'d> SelectorDocument<'d> {
     /// cpp: HTMLElement::GetPopoverData()->invoker(): the PopoverData owner
     /// the DOM retains per popover (popup_state.rs PopoverData::invoker).
     pub fn PopoverInvoker(&self, e: &usize) -> Option<usize> {
-        let id = self.document.Node(*e).Id();
+        let id = self.document.Query(*e).node.Id();
         self.document
             .PopupLifecycleState()
             .popovers
@@ -1280,21 +1275,21 @@ impl<'d> SelectorDocument<'d> {
     /// runtime_enabled_features.json5:4129-4130) is enabled.
     pub fn OwningMenuElement(&self, e: &usize) -> Option<usize> {
         let state = self.document.PopupLifecycleState();
-        if !state.menu_elements_enabled || !self.document.Node(*e).IsHTMLElement("menuitem") {
+        if !state.menu_elements_enabled || !self.document.Query(*e).node.IsHTMLElement("menuitem") {
             return None;
         }
-        if let Some(owner) = state.menu_item_owners.get(&self.document.Node(*e).Id()) {
+        if let Some(owner) = state.menu_item_owners.get(&self.document.Query(*e).node.Id()) {
             return (*owner).and_then(|owner| self.document.FindNodeById(owner));
         }
         // ResetMenuItemAncestorCache's walk, read-only for an item whose
         // insertion has not populated the cache yet.
-        let mut current = self.document.Node(*e).Parent();
+        let mut current = self.ParentNode(e);
         while let Some(ancestor) = current {
-            let node = self.document.Node(ancestor);
+            let node = self.document.Query(ancestor).node;
             if node.IsHTMLElement("menulist") || node.IsHTMLElement("menubar") {
                 return Some(ancestor);
             }
-            current = node.Parent();
+            current = self.ParentNode(&ancestor);
         }
         None
     }
@@ -1321,7 +1316,7 @@ impl<'d> SelectorDocument<'d> {
     pub fn FocusedElement(&self, _e: &usize) -> Option<usize> {
         self.interaction
             .focused_element
-            .and_then(|focused| focused.Index(self.document))
+            .and_then(|focused| focused.StyleIndex(self.document))
             .and_then(|v| self.AsElement(v))
     }
     /// cpp: Document::GetFocusOptions()->focusVisible().
@@ -1347,17 +1342,17 @@ impl<'d> SelectorDocument<'d> {
     pub fn SpatialNavigationFocused(&self, e: &usize) -> bool {
         // The association belongs to DOM; focus is the immutable input
         // supplied by the interaction owner.
-        let Some(select) = self.document.OptionOwnerSelect(*e) else {
+        let Some(select) = self.document.Traverse(*e, StyleRelation::OptionOwnerSelect).First() else {
             return false;
         };
-        if !self.document.IsElementFocused(select) {
+        if !self.document.Query(select).Has(StyleNodeState::Focus) {
             return false;
         }
         // cpp: SelectType::SpatialNavigationFocusedOption (select_type.cc:
         // 2145-2147) returns null for menu lists. ListBoxSelectType's disabled
         // branch (1673-1675) also returns null. Only admitted policies reach
         // this matcher; an enabled request fails before constructing one.
-        if self.document.SelectUsesMenuList(select) {
+        if self.document.Query(select).Has(StyleNodeState::MenuList) {
             return false;
         }
         match self.spatial_navigation_policy {
@@ -1368,10 +1363,10 @@ impl<'d> SelectorDocument<'d> {
     /// 53-59): the invoked submenu menulist is an open popover invoked by
     /// this item. MenuItemInvokedSubmenu is None while MenuElements is off.
     pub fn IsSubmenuOpen(&self, e: &usize) -> bool {
-        let Some(menulist) = self.document.MenuItemInvokedSubmenu(*e) else {
+        let Some(menulist) = self.document.Traverse(*e, StyleRelation::MenuItemInvokedSubmenu).First() else {
             return false;
         };
-        self.document.PopoverOpen(menulist) && self.PopoverInvoker(&menulist) == Some(*e)
+        self.document.Query(menulist).Has(StyleNodeState::PopoverOpen) && self.PopoverInvoker(&menulist) == Some(*e)
     }
     /// cpp: SVGElement::IsResourceTarget.
     pub fn IsResourceTarget(&self, e: &usize) -> bool {
@@ -1417,32 +1412,33 @@ impl<'d> SelectorDocument<'d> {
         self.document
             .PopupLifecycleState()
             .interest_invokers
-            .get(&self.document.Node(*e).Id())
+            .get(&self.document.Query(*e).node.Id())
             .is_some_and(|data| data.state != dom_values::popup_types::InterestState::NoInterest)
     }
     /// cpp: HTMLSlotElement::HasFlattenedAssignedNodesNoRecalc
     /// (html_slot_element.cc:125-154).
     pub fn HasFlattenedAssignedNodes(&self, e: &usize) -> bool {
         let d = self.document;
-        if !d.IsSlotSupportingAssignment(*e) {
+        if !d.Query(*e).Has(StyleNodeState::Slot) {
             return false;
         }
         let has_flattened = |node: usize| {
-            if d.IsSlotSupportingAssignment(node) {
+            if d.Query(node).Has(StyleNodeState::Slot) {
                 self.HasFlattenedAssignedNodes(&node)
             } else {
                 true
             }
         };
-        let assigned = d.AssignedNodes(*e);
+        let assigned = d.Traverse(*e, StyleRelation::AssignedNodes);
+        let assigned = assigned.AsSlice();
         if assigned.is_empty() {
             // Node::IsSlotable: elements and text nodes.
-            return d.Node(*e).Children().iter().copied().any(|child| {
-                matches!(d.Node(child).Type(), DOMNodeType::kElement | DOMNodeType::kText)
+            return d.Traverse(*e, StyleRelation::Children).AsSlice().iter().copied().any(|child| {
+                matches!(d.Query(child).node.Type(), DOMNodeType::kElement | DOMNodeType::kText)
                     && has_flattened(child)
             });
         }
-        assigned.into_iter().any(has_flattened)
+        assigned.iter().copied().any(has_flattened)
     }
     /// cpp: Document::IsMediaDocument. kPseudoFullPageMedia asks the owning
     /// Document class, not the element. PersistentDocument currently
@@ -1458,14 +1454,11 @@ impl<'d> SelectorDocument<'d> {
     }
     /// cpp: Element::MatchesReadWritePseudoClass.
     pub fn MatchesReadWrite(&self, e: &usize) -> bool {
-        if self
-            .document
-            .InputType(*e)
-            .is_some_and(|input_type| input_type.SupportsReadOnly())
-            || self.document.Node(*e).IsHTMLElement("textarea")
+        let view = self.document.Query(*e);
+        if view.node.InputType().is_some_and(|input| input.SupportsReadOnly())
+            || view.node.IsHTMLElement("textarea")
         {
-            !self.document.MatchesDisabledPseudoClass(*e)
-                && self.FastGetAttribute(*e, "readonly").is_none()
+            !view.Has(StyleNodeState::Disabled) && view.node.FindAttribute("readonly").is_none()
         } else {
             let mut current = Some(*e);
             while let Some(v) = current {
@@ -1474,7 +1467,7 @@ impl<'d> SelectorDocument<'d> {
                         || value.eq_ignore_ascii_case("true")
                         || value.eq_ignore_ascii_case("plaintext-only");
                 }
-                current = self.document.Node(v).Parent();
+                current = self.ParentNode(&v);
             }
             false
         }
@@ -1483,12 +1476,12 @@ impl<'d> SelectorDocument<'d> {
     /// ScrollMarkerPseudoElement::SetSelected (scroll_marker_pseudo_element.cc:
     /// 127-133) when ScrollMarkerGroupData applies its pending marker.
     pub fn ScrollMarkerIsSelected(&self, e: &usize) -> bool {
-        self.document.ScrollMarkerIsSelected(*e)
+        self.document.Query(*e).Has(StyleNodeState::SelectedMarker)
     }
     /// cpp: HTMLInputElement::IsTextField.
     pub fn IsTextField(&self, e: &usize) -> bool {
         self.document
-            .InputType(*e)
+            .Query(*e).node.InputType()
             .is_some_and(|input_type| input_type.IsTextFieldInputType())
     }
     /// cpp: Element::MatchesOverscrollOpen (element.cc:9125-9138): false
@@ -1515,7 +1508,7 @@ impl<'d> SelectorDocument<'d> {
     /// IsPickerVisible is the bound browser chooser, color_chooser_ui_
     /// controller.cc:83-85). Rechrom opens no date/time chooser yet.
     pub fn IsPickerVisible(&self, e: &usize) -> bool {
-        self.document.ColorInputHasOpenedPopup(*e)
+        self.document.Query(*e).Has(StyleNodeState::ColorPopupOpen)
     }
     /// cpp: HTMLCapabilityElementBase::granted (selector_checker.cc:
     /// 3030-3039): the permission service's status for the element's
@@ -1553,12 +1546,12 @@ impl<'d> SelectorDocument<'d> {
     /// ListedElement validity pass that completes before Style borrows the
     /// Document.
     pub fn IsInRange(&self, e: &usize) -> bool {
-        self.document.ControlIsInRange(*e)
+        self.document.Query(*e).Has(StyleNodeState::InRange)
     }
     /// cpp: Element::IsOutOfRange (false) / HTMLInputElement::IsOutOfRange
     /// (html_input_element.cc:1865-1867, input_type.cc:523-545).
     pub fn IsOutOfRange(&self, e: &usize) -> bool {
-        self.document.ControlIsOutOfRange(*e)
+        self.document.Query(*e).Has(StyleNodeState::OutOfRange)
     }
     /// cpp: Element::IsDefined (element.h:1203-1209): an element whose
     /// custom element state is "uncustomized" or "custom" is defined.
@@ -1590,17 +1583,19 @@ impl<'d> SelectorDocument<'d> {
     }
     /// cpp: HTMLFormControlElement::GetAutofillState() == kAutofilled.
     pub fn IsAutofilled(&self, e: &usize) -> bool {
-        self.document.AutofillState(*e) == DOMAutofillState::kAutofilled
+        self.document.Query(*e).Has(StyleNodeState::Autofilled)
     }
     /// cpp: HTMLFormControlElement::IsPreviewed.
     pub fn IsPreviewed(&self, e: &usize) -> bool {
-        self.document.AutofillState(*e) == DOMAutofillState::kPreviewed
+        self.document.Query(*e).Has(StyleNodeState::AutofillPreview)
     }
     // Source: Element::MayTriggerVirtualKeyboard (element.cc:11545-11547),
     // HTMLFormControlElement::MayTriggerVirtualKeyboard, text_field_input_type.cc:146,
     // base_temporal_input_type.cc:213, html_select_element.cc:493-495.
     pub fn MayTriggerVirtualKeyboard(&self, e: &usize) -> bool {
-        if let Some(input) = self.document.InputType(*e) {
+        let view = self.document.Query(*e);
+        let node = view.node;
+        if let Some(input) = node.InputType() {
             return input.IsTextFieldInputType()
                 || matches!(
                     input,
@@ -1611,14 +1606,11 @@ impl<'d> SelectorDocument<'d> {
                         | DOMInputType::kWeek
                 );
         }
-        let node = self.document.Node(*e);
         if node.IsHTMLElement("textarea") {
             return true;
         }
         if node.IsHTMLElement("select") {
-            return !self
-                .document
-                .ResolvedStyleFor(*e)
+            return !view.style
                 .and_then(|style| style.ComputedStyle())
                 .is_some_and(|style| style.HasBaseAppearance());
         }
@@ -1627,11 +1619,7 @@ impl<'d> SelectorDocument<'d> {
         {
             return false;
         }
-        dom_values::editable::IsEditable(
-            &dom::persistent_document::DOMEditableFacts(self.document),
-            node.Id(),
-            dom_values::editable::EditableFeatures::default(),
-        )
+        view.Has(StyleNodeState::Editable)
     }
     /// cpp: Document::LastFocusType() == mojom::blink::FocusType::kMouse.
     pub fn LastFocusTypeIsMouse(&self, _e: &usize) -> bool {
@@ -1786,7 +1774,7 @@ impl SelectorDocumentState {
         self.flags.nodes.borrow_mut().clear();
     }
     /// Binds the live `document` for one lifecycle pass.
-    pub fn BindDocument<'d>(&mut self, document: &'d Document) -> Rc<SelectorDocument<'d>> {
+    pub fn BindDocument<'d>(&mut self, document: &'d StyleDocument) -> Rc<SelectorDocument<'d>> {
         let owner = (document.RootHandle(), document.GetCompatibilityMode());
         if self.owner.map(|previous| previous.0) != Some(owner.0) {
             self.flags = Default::default();
@@ -1871,7 +1859,7 @@ impl SelectorDocumentState {
     // cpp: Document::GetSelectorQueryCache().Add(selectors, document, ...).
     fn Prepare<'d>(
         &mut self,
-        document: &'d Document,
+        document: &'d StyleDocument,
         selector: &str,
     ) -> Result<(Rc<SelectorQuery>, Rc<SelectorDocument<'d>>), SelectorQueryError> {
         let bound = self.BindDocument(document);
@@ -1898,7 +1886,7 @@ impl SelectorDocumentState {
     // translated checker; this method supplies the live DOM owners.
     pub fn MatchingScopedSpecificity(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         list: &CSSSelectorList,
         scopes: &[cssom::CSSStyleScope],
@@ -1920,7 +1908,7 @@ impl SelectorDocumentState {
         // implicit activation; documentElement is not an invented fallback.
         let implicit_root = document
             .FindNodeById(owner_node_id)
-            .and_then(|i| document.Node(i).Parent())
+            .and_then(|i| document.Traverse(i, StyleRelation::Parent).First())
             .and_then(|i| b.AsElement(i));
         let mut parent = None;
         for record in scopes {
@@ -2009,7 +1997,7 @@ impl SelectorDocumentState {
     }
     pub fn Specificity(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         selector: &str,
     ) -> Result<u32, SelectorQueryError> {
         let (q, _) = self.Prepare(document, selector)?;
@@ -2017,7 +2005,7 @@ impl SelectorDocumentState {
     }
     pub fn MatchingSpecificity(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         selector: &str,
     ) -> Result<Option<u32>, SelectorQueryError> {
@@ -2031,7 +2019,7 @@ impl SelectorDocumentState {
     // through the querySelector cache for every element/rule pair.
     pub fn MatchingCompiledSpecificity(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         list: &CSSSelectorList,
     ) -> Option<u32> {
@@ -2042,7 +2030,7 @@ impl SelectorDocumentState {
     // cpp: Element::matches (element.cc:11549-11561; selector_query.cc:115-127) -> SelectorQuery::Matches.
     pub fn Matches(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         selector: &str,
     ) -> Result<bool, SelectorQueryError> {
@@ -2052,7 +2040,7 @@ impl SelectorDocumentState {
     // cpp: Element::closest (element.cc:11563-11575; selector_query.cc:129-160) -> SelectorQuery::Closest.
     pub fn Closest(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         selector: &str,
     ) -> Result<Option<usize>, SelectorQueryError> {
@@ -2062,7 +2050,7 @@ impl SelectorDocumentState {
     // cpp: ContainerNode::QuerySelector -> SelectorQuery::QueryFirst.
     pub fn QueryFirst(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         selector: &str,
     ) -> Result<Option<usize>, SelectorQueryError> {
@@ -2072,7 +2060,7 @@ impl SelectorDocumentState {
     // cpp: ContainerNode::QuerySelectorAll -> SelectorQuery::QueryAll.
     pub fn QueryAll(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         selector: &str,
     ) -> Result<Vec<usize>, SelectorQueryError> {
@@ -2086,7 +2074,7 @@ mod tests {
     use super::*;
     use dom::persistent_document::DOMNamespace;
 
-    fn element(d: &mut Document, parent: usize, tag: &str) -> usize {
+    fn element(d: &mut dom::Document, parent: usize, tag: &str) -> usize {
         let i = d.CreateElementDefault(DOMNamespace::kHTML, tag.into());
         d.AppendChild(parent, i);
         i

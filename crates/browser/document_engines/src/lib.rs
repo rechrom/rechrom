@@ -7,6 +7,8 @@ pub use registry::CreateLayoutRegistry;
 
 use ::layout::{lifecycle::ILayoutEngine, LayoutEngine, LayoutRegistry};
 use ::style::{embedder::StyleComponents, queries::IStyleEngine, StyleEngine};
+use document::engine::IDocumentEngine;
+use style::embedder::StyleEnvironment;
 use document::{DocumentComponents, DocumentEngine};
 use dom::DOM;
 use memory_allocator::MemoryAllocator;
@@ -16,14 +18,17 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 /// engine. The initial instance and every replacement own distinct state.
 pub type StyleInstances = (
     Rc<RefCell<dyn IStyleEngine>>,
-    Rc<dyn Fn(&DOM) -> Rc<RefCell<dyn IStyleEngine>>>,
+    Rc<dyn Fn(&Rc<RefCell<DOM>>, Rc<StyleEnvironment>) -> Rc<RefCell<dyn IStyleEngine>>>,
+    Rc<StyleEnvironment>,
 );
 
-pub fn style_instances(owner: &DOM, components: StyleComponents) -> StyleInstances {
-    let create = move |owner: &DOM| -> Rc<RefCell<dyn IStyleEngine>> {
-        Rc::new(RefCell::new(StyleEngine::new(owner, components.clone())))
+pub fn style_instances(owner: &Rc<RefCell<DOM>>, components: StyleComponents) -> StyleInstances {
+    let create = move |owner: &Rc<RefCell<DOM>>, inputs: Rc<StyleEnvironment>| -> Rc<RefCell<dyn IStyleEngine>> {
+        let source = Rc::downgrade(owner);
+        Rc::new(RefCell::new(StyleEngine::new(source, inputs, components.clone())))
     };
-    (create(owner), Rc::new(create))
+    let inputs = Rc::new(StyleEnvironment::default());
+    (create(owner, inputs.clone()), Rc::new(create), inputs)
 }
 
 /// Initial live instance and the assembly code for later documents.
@@ -58,7 +63,7 @@ pub fn assemble<T>(
         Rc::new(RefCell::new(dom)),
         DocumentComponents::default(),
     ));
-    let style = style_instances(&document.borrow(), components);
+    let style = style_instances(document.arena(), components);
     let layout = layout_instances(CreateLayoutRegistry(), allocator.child("Layout"));
     install(
         document,

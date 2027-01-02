@@ -528,11 +528,7 @@ impl FrameHost for FrameViewHost {
             } => style::editing_style::QueryEditingStyleApplication(document, declaration, originals)
                 .map(EditingStyleAnswer::Application),
             EditingStyleQuery::Replacement(operation) => {
-                let mut result = None;
-                doc.Style().borrow_mut().UpdateTree(style::mutation::StyleTreeUpdate::Replacement {
-                    document, operation, result: &mut result,
-                });
-                result.expect("style engine must answer an editing request")
+                doc.Style().borrow_mut().as_mut().Replacement(document, operation)
                     .map(EditingStyleAnswer::Replacement)
             }
             EditingStyleQuery::Style(operation) => {
@@ -541,11 +537,7 @@ impl FrameHost for FrameViewHost {
             }
             // StyledMarkupSerializer's inline styles (styled_markup_serializer.cc).
             EditingStyleQuery::Serialization(operation) => {
-                let mut result = None;
-                doc.Style().borrow_mut().UpdateTree(style::mutation::StyleTreeUpdate::Serialization {
-                    document, operation, result: &mut result,
-                });
-                result.expect("style engine must answer an editing request")
+                doc.Style().borrow_mut().as_mut().Serialization(document, operation)
                     .map(EditingStyleAnswer::Serialization)
             }
         }
@@ -591,10 +583,7 @@ impl LocalFrame {
                 return;
             }
             M::PageFocusChanged { focused_and_active, page_active } => {
-                let invalidation = doc.Style().borrow_mut().UpdateFrame(
-                    style::mutation::StyleFrameUpdate::PageFocusChanged { focused_and_active, page_active },
-                );
-                if invalidation.needs_lifecycle() {
+                if doc.StyleInputs().SetPageFocus(focused_and_active, page_active) {
                     self.ScheduleVisualUpdate();
                 }
                 return;

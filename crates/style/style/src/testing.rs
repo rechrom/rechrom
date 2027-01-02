@@ -1,6 +1,6 @@
 //! Test-only access to the engine with explicit media values and
-//! user-agent sheets. Production code uses `StyleEngine::Apply`, `Update`,
-//! `UpdateForElement` and `Query`.
+//! user-agent sheets. Attached frames use IStyleEngine. Stack-owned documents
+//! use RecalcStyleForDocument with the same recalculation path.
 #![allow(non_snake_case)]
 
 use crate::document_style_engine::{DocumentStyleEngine, DocumentStyleError};
@@ -62,7 +62,7 @@ impl StyleEngineTesting for DocumentStyleEngine {
         ua: impl Into<UserAgentStyleSheetInput<'a>>,
         node: usize,
     ) -> Result<(), DocumentStyleError> {
-        DocumentStyleEngine::EnsureComputedStyle(self, owner, media, ua, node)
+        DocumentStyleEngine::EnsureComputedStyle(self, owner.GetDocumentMut(), media, ua, node)
     }
     fn Diagnostics(&self) -> &[DocumentStyleError] {
         self.Query().Diagnostics()

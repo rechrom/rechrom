@@ -17,7 +17,7 @@ impl DocumentStyleEngine {
     }
     pub(crate) fn CSSOMContextForElement(
         &self,
-        document: &dom::Document,
+        document: &dom::style_document::StyleDocument,
         element: usize,
         policy: CSSReferrerPolicy,
         world: Option<Rc<DOMWrapperWorld>>,
@@ -33,13 +33,13 @@ impl DocumentStyleEngine {
     /// In particular IsForMarkupSanitization prohibits @import in the parser.
     pub(crate) fn ParseStyleElementSheet(
         &self,
-        document: &dom::Document,
+        document: &dom::style_document::StyleDocument,
         element: usize,
         text: &[u16],
     ) -> Option<cssom::CSSStyleSheet> {
         // StyleElement.cc:60–62,244–246: only empty/text/css is a classic
         // stylesheet. The module tag runtime feature is not admitted here.
-        let node = document.Node(element);
+        let node = document.Query(element).node;
         let kind = node.AttributeValueUTF16("type");
         if kind.as_deref().is_some_and(|value| {
             !value.is_empty()

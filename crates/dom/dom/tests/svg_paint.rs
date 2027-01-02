@@ -42,7 +42,7 @@ fn generated_properties_report_unsupported_without_losing_valid_declarations() {
             let _heap = foundation::LayoutHeapScope::new();
             let markup = format!("<html><body><div style='{property}:{value};width:30px;color:red'></div></body></html>");
             let mut owner = html_parser::html_parser::ParseHTML(&markup);
-            let mut engine = style::StyleEngine::new(&owner, Default::default());
+            let mut engine = style::StyleEngine::for_document(&owner, Default::default(), Default::default());
             update(&mut engine, &mut owner);
             let div = (0..owner.GetDocument().NodeCount())
                 .find(|&index| owner.GetDocument().Node(index).IsHTMLElement("div"))

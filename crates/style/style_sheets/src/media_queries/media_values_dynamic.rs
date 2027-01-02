@@ -95,7 +95,7 @@ impl ContainerState {
 }
 
 pub struct DocumentMediaValues<'a> {
-    document: &'a dom::Document,
+    document: &'a dom::style_document::StyleDocument,
     cached: MediaValuesCached,
     container: Option<usize>,
     style: Option<&'a ComputedStyle>,
@@ -103,7 +103,7 @@ pub struct DocumentMediaValues<'a> {
     state: Option<&'a ContainerState>,
 }
 impl<'a> DocumentMediaValues<'a> {
-    pub fn new(document: &'a dom::Document, media: &MediaValuesCachedData) -> Self {
+    pub fn new(document: &'a dom::style_document::StyleDocument, media: &MediaValuesCachedData) -> Self {
         Self {
             document,
             cached: MediaValuesCached::new(media),
@@ -114,7 +114,7 @@ impl<'a> DocumentMediaValues<'a> {
         }
     }
     pub fn ForContainer(
-        document: &'a dom::Document,
+        document: &'a dom::style_document::StyleDocument,
         index: usize,
         media: &MediaValuesCachedData,
         style: &'a ComputedStyle,
@@ -251,7 +251,7 @@ impl MediaValues for DocumentMediaValues<'_> {
     fn ViewportHeight(&self) -> f64 {
         self.cached.ViewportHeight()
     }
-    fn GetDocument(&self) -> Option<&dom::Document> {
+    fn GetDocument(&self) -> Option<&dom::style_document::StyleDocument> {
         Some(self.document)
     }
     fn HasScrollState(&self) -> bool {

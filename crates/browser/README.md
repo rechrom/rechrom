@@ -1014,17 +1014,17 @@ host borrows the document engine as `&mut dyn DocumentParserDriver`.
 
 Pass the live style and layout instances together with constructors for
 child frames and later documents. The built-in `browser::style_instances`
-and `browser::layout_instances` provide these pairs. LocalFrame holds the
+and `browser::layout_instances` provide the instances and constructors. The style assembly also returns the document’s environment. LocalFrame holds the
 initial `Rc<RefCell<dyn IStyleEngine>>` and `Rc<RefCell<dyn ILayoutEngine>>`
 directly. Animation creates a fresh timeline through `for_document`.
 Paint receives `ResetForDocument` on the existing instance.
 
-Style and layout receive tree and frame inputs through `UpdateTree` and
-`UpdateFrame`. Style advances through `RecalcStyle()`, layout through
+Style pulls document and environment changes during `RecalcStyle()`.
+Layout receives `UpdateTree` and `UpdateFrame`. Advance layout through
 `Layout()`, and paint through `Update`. Read the published layout via
 `Fragments` and the current painting via `Artifact`. The three read interfaces are
 `style::queries::StyleQueries`, `layout::queries::LayoutQueries` and
-`paint::queries::PaintQueries`. Each `Query()` returns a shared reference.
+`paint::queries::PaintQueries`. Style `Query()` borrows shared state. Only on-demand resolution takes a mutable query view through `AsMut`.
 An engine can lend itself or a separate object. Layout also lends focused
 interfaces for scrolling, selection, pointer input, forms, resources and
 the event registry. Exclusive access uses `&mut` for the duration of the call.
@@ -1042,7 +1042,7 @@ Implementations still have to supply compatible fragments, cursors and
 other result types. Queries that compute lists can allocate, and mutating
 an artifact shared with an older frame can trigger copy-on-write.
 
-Construct each document with `StyleEngine::new(&document.borrow(), components)`.
+Construct each document with `StyleEngine::new(source, inputs, components)`.
 The [named fields](../style/style/src/engine/assembly.rs) of
 `StyleComponents` hold the selected instances. Supply all fields to build
 without constructing defaults. To replace only the stylesheet engine,
@@ -1050,17 +1050,19 @@ use the `style_sheets` field.
 
 ```rust
 use std::rc::Rc;
-use browser::{IStyleSheetEngine, StyleComponents, StyleEngine};
+use browser::{IDocumentEngine, IStyleSheetEngine, StyleComponents, StyleEngine};
 
 fn with_sheets(
     document: &browser::DocumentEngine,
+    inputs: Rc<dyn style::embedder::IStyleEnvironment>,
     sheets: Rc<dyn IStyleSheetEngine>,
 ) -> StyleEngine {
     let components = StyleComponents {
         style_sheets: sheets,
         ..StyleComponents::default()
     };
-    StyleEngine::new(&document.borrow(), components)
+    let source = Rc::downgrade(document.arena());
+    StyleEngine::new(source, inputs, components)
 }
 ```
 
@@ -1761,7 +1763,8 @@ assert_eq!(document.borrow().GetDocument().Title(), "Example");
 let context = browser::BrowserContext::with_script_provider(None);
 use std::{cell::RefCell, rc::Rc};
 let document = Rc::new(browser::DocumentEngine::default());
-let style = browser::style_instances(&document.borrow(), Default::default());
+use browser::IDocumentEngine as _;
+let style = browser::style_instances(document.arena(), Default::default());
 let layout = browser::layout_instances(browser::CreateLayoutRegistry(), Default::default());
 let rendering = browser::PageRendering::new(
     browser::DocumentEngines::new(
@@ -1826,8 +1829,9 @@ let fonts = browser::FontServices::new(
 );
 let context = browser::BrowserContext::new(None, browser::ContextOptions::new(fonts.into()));
 let document = Rc::new(browser::DocumentEngine::default());
+use browser::IDocumentEngine as _;
 let style = browser::style_instances(
-    &document.borrow(),
+    document.arena(),
     browser::StyleComponents {
         fonts: browser::StyleFontComponents {
             metrics: Some(Rc::new(browser::FontMetricsEngine)),
@@ -1870,7 +1874,7 @@ cascaded size without measuring its fields. The context also omits web font
 decoding and shaping. Setting both Style fields to `None` keeps CSS font
 descriptions and uses fallback lengths for units that require face metrics.
 For rendered pages use the default font services and
-`StyleEngine::new(&document.borrow(), Default::default())` to enable both computations.
+`browser::style_instances(document.arena(), Default::default())` to enable both computations.
 Layout and Canvas have their own shaping callers.
 
 `IFontMetricsEngine` and `ITextMeasurementEngine` implementations borrow
@@ -1960,7 +1964,8 @@ compositor and layer tree commit path at link time.
 let context = browser::BrowserContext::with_script_provider(None);
 use std::{cell::RefCell, rc::Rc};
 let document = Rc::new(browser::DocumentEngine::default());
-let style = browser::style_instances(&document.borrow(), Default::default());
+use browser::IDocumentEngine as _;
+let style = browser::style_instances(document.arena(), Default::default());
 let layout = browser::layout_instances(browser::CreateLayoutRegistry(), Default::default());
 let paint = browser::PaintEngine::default();
 let rendering = browser::PageRendering::new(
@@ -2068,7 +2073,8 @@ let paint = paint::PaintEngine::new(
 );
 use std::{cell::RefCell, rc::Rc};
 let document = Rc::new(browser::DocumentEngine::default());
-let style = browser::style_instances(&document.borrow(), Default::default());
+use browser::IDocumentEngine as _;
+let style = browser::style_instances(document.arena(), Default::default());
 let layout = browser::layout_instances(layout, Default::default());
 let rendering = browser::PageRendering::new(
     browser::DocumentEngines::new(

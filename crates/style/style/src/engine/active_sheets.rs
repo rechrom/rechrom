@@ -53,7 +53,7 @@ impl DocumentStyleEngine {
     /// closes after building the per-TreeScope sheet lists.
     pub(super) fn UpdateActiveStyle(
         &mut self,
-        document_owner: &mut Document,
+        document_owner: &mut StyleDocument,
         media: &MediaValuesCachedData,
         ua: UserAgentStyleSheetInput<'_>,
         environment_variables: Option<&dyn EnvironmentVariableResolver>,
@@ -70,7 +70,7 @@ impl DocumentStyleEngine {
             return Err(DocumentStyleError::WrongDocument);
         }
         self.vtt_style_sheets.Prune();
-        let state = document_owner.StyleState();
+        let state = document_owner.GetDirtyTraverser();
         // Chromium's StyleFetchedImage retains identity while its
         // ImageResourceContent changes underneath it, so a matched-properties
         // cache hit observes the completed or failed resource. Rechrom publishes an
@@ -78,8 +78,7 @@ impl DocumentStyleEngine {
         // Resource invalidation must therefore reject cached snapshots before
         // rebuilding the affected paint clients.
         let resource_changed = state
-            .changes
-            .iter()
+            .Notifications()
             .any(|change| matches!(change, StyleChange::Resource(_)));
         let document = &*document_owner;
         if document.RootHandle() != self.document {
@@ -98,7 +97,7 @@ impl DocumentStyleEngine {
         // after the recalc (UpdateForStyleRequest -> UpdateViewportStyle),
         // once the document element's and body's styles are current.
         let document = &*document_owner;
-        let revision = document.StyleState().sheet_revision;
+        let revision = document.GetDirtyTraverser().SheetRevision();
         // Preserve old RuleSet identities across synchronization/pruning for
         // Blink's active-sheet comparison below.
         let viewport_only_environment_change = self
@@ -161,7 +160,7 @@ impl DocumentStyleEngine {
         // sheets only when the active style sheets or the media query results
         // they were collected under changed (ApplyRuleSetChanges). The retained
         // active-sheet owners are reused exactly when nothing changed.
-        let global_inputs_current = !document.StyleState().all_dirty
+        let global_inputs_current = !document.GetDirtyTraverser().GlobalInputsChanged()
             && self.global_style_inputs.as_ref().is_some_and(|inputs| {
                 Arc::ptr_eq(&inputs.sheets, &active_sheets)
                     && Arc::ptr_eq(&inputs.scopes, &active_sheet_scopes)
@@ -284,7 +283,7 @@ impl DocumentStyleEngine {
         let mut scope_subtree_roots = Vec::new();
         let mut scope_activation_may_change = false;
         if has_scope_rules {
-            for change in document.StyleState().changes.iter() {
+            for change in document.GetDirtyTraverser().Notifications() {
                 match *change {
                     // A forced subtree recalc resolves every element of its
                     // subtree, scope activation included.
@@ -325,7 +324,7 @@ impl DocumentStyleEngine {
         let environment_changed = !environment_unchanged;
         let all_dirty = font_features_changed
             || registry_changed
-            || document.StyleState().all_dirty
+            || document.GetDirtyTraverser().GlobalInputsChanged()
             || (environment_changed && !viewport_only_environment_change)
             || conservative_scope_invalidation;
         let sheet_changes = ChangedSheets(&self.active_sheets, &active_sheets);
@@ -362,7 +361,7 @@ impl DocumentStyleEngine {
         self.resolver_state.CleanAtWeakProcessingPoint(
             !Arc::ptr_eq(&self.active_sheets, &active_sheets)
                 || !sheets_synchronized
-                || document.StyleState().all_dirty,
+                || document.GetDirtyTraverser().GlobalInputsChanged(),
         );
         // cpp: StyleEngine::ApplyRuleSetChanges(TreeScope&, old, new, diffs).
         // Sheet order is local to a TreeScope. Inserting a shadow sheet can

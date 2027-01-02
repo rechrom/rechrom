@@ -186,7 +186,7 @@ impl DocumentCSSOMSource {
     }
     pub fn ContextForCurrentElement(
         &self,
-        document: &dom::Document,
+        document: &dom::style_document::StyleDocument,
         element: usize,
     ) -> Option<DocumentCSSOMContext> {
         if self.detached.get() || !document.HasDOMWindow() {
@@ -199,7 +199,7 @@ impl DocumentCSSOMSource {
     /// are typed current inputs; Page makes no parser or ownership decisions.
     pub fn CSSOMContextForElement(
         &self,
-        document: &dom::Document,
+        document: &dom::style_document::StyleDocument,
         element: usize,
         policy: CSSReferrerPolicy,
         world: Option<Rc<DOMWrapperWorld>>,
@@ -316,7 +316,7 @@ impl DocumentCSSOMSource {
             },
             document: owner.document.clone(),
             element_sheet: owner.element_sheet.as_ref().unwrap().1.clone(),
-            is_html_element: document.Node(element).Namespace()
+            is_html_element: document.Query(element).node.Namespace()
                 == dom::persistent_document::DOMNamespace::kHTML,
             in_quirks_mode,
         }

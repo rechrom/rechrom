@@ -9,6 +9,7 @@
 // live dom arena indices; the traversal reads the DOM through SelectorDocument.
 #![allow(non_snake_case)]
 
+use dom::style_document::StyleRelation;
 use crate::css_selector::{CSSSelectorComplex, MatchType, RelationType};
 use crate::selector_document::SelectorDocument;
 use std::cell::{Cell, RefCell};
@@ -172,7 +173,7 @@ impl CheckPseudoHasArgumentTraversalIterator {
         ) {
             out.push((index, depth));
             if depth < limit {
-                for &child in document.document().Node(index).Children() {
+                for &child in document.document().Traverse(index, StyleRelation::Children).AsSlice() {
                     if document.AsElement(child).is_some() {
                         walk(document, child, depth + 1, limit, out);
                     }
@@ -181,7 +182,7 @@ impl CheckPseudoHasArgumentTraversalIterator {
         }
         let mut nodes = vec![];
         if context.adjacent == 0 {
-            for &child in document.document().Node(anchor).Children() {
+            for &child in document.document().Traverse(anchor, StyleRelation::Children).AsSlice() {
                 if document.AsElement(child).is_some() {
                     walk(document, child, 1, context.depth, &mut nodes);
                 }

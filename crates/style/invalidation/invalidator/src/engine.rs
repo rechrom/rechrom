@@ -1,9 +1,11 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Blink StyleEngine::InvalidateStyle (style_engine.cc:2448-2454).
+use dom::style_document::StyleNodeState;
 use super::relations::{
     AddSubjectAndDescendants, InvalidateSlotAssignmentForChildren, InvalidateSlotAssignmentForNode,
 };
 use super::*;
+use dom::style_document::{StyleDirtyNode, StyleRelation};
 
 /// Select recalc subjects after active sheet synchronization. The document
 /// builds the traversal paths and restricts an EnsureComputedStyle request to
@@ -50,7 +52,7 @@ impl StyleInvalidationEngine {
     // Each caller supplies a fresh batch. Unvisited sets expire with it.
     pub(super) fn InvalidatePending(
         &self,
-        document: &Document,
+        document: &StyleDocument,
         mut pending: PendingInvalidations,
         candidates: &mut HashSet<usize>,
     ) {
@@ -59,7 +61,7 @@ impl StyleInvalidationEngine {
                 document,
                 &mut pending,
             ));
-        document.TakeStyleChanges(|index, change| {
+        document.TakeStyleChanges(&mut |index, change| {
             if change == StyleChangeType::SubtreeStyleChange {
                 AddSubtree(document, index, candidates);
             } else {
@@ -150,9 +152,8 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
         let mut candidates = HashSet::new();
         let mut candidate_checks = 0;
         let mut incomplete_candidates = 0;
-        if all_dirty {
-            AddSubtree(document, document.Root(), &mut dirty);
-        } else {
+        let state = document.GetDirtyTraverser().ForRecalc(all_dirty);
+        if !all_dirty {
             if viewport_only_environment_change {
                 // LocalFrameView::ViewportSizeChanged marks only styles which
                 // consumed viewport units. Media queries whose truth value did
@@ -163,9 +164,8 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                     .retain(|&index| ConnectedElement(document, index));
                 dirty.extend(context.viewport_dependent_elements.iter().copied());
             }
-            let state = document.StyleState();
-            dirty.extend(state.detach_parent_recalc_roots.iter().copied());
-            for &root in &state.subtree_style_recalc_roots {
+            dirty.extend(state.DetachParentRecalcRoots().iter().copied());
+            for &root in state.SubtreeStyleRecalcRoots() {
                 AddSubtree(document, root, &mut dirty);
             }
             // @scope activation below an attribute / pseudo-state change
@@ -175,6 +175,8 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                     AddSubtree(document, root, &mut dirty);
                 }
             }
+        }
+        {
             let mut dom_invalidation =
                 browser_tracing::span("style_invalidation", "StyleEngine.InvalidateDOMChanges");
             // Candidates each change kind added (trace counters): Children,
@@ -192,7 +194,14 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
             let mut has_dirty = 0usize;
             let mut has_fallback = 0usize;
             let mut finished_parsing_dirty = 0usize;
-            for change in &state.changes {
+            for target in state {
+                let change = match target {
+                    StyleDirtyNode::Recalc(index) => {
+                        dirty.insert(index);
+                        continue;
+                    }
+                    StyleDirtyNode::Change(change) => change,
+                };
                 let index = match *change {
                     StyleChange::PlaceholderShown(index)
                     | StyleChange::EmptyState(index)
@@ -245,7 +254,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                         | StyleChange::Children(index)
                         | StyleChange::FinishedParsingChildren(index) => index,
                     };
-                    let node = document.Node(index);
+                    let node = document.Query(index).node;
                     eprintln!(
                         "style invalidation {change:?} node_id={} tag={} id={} class={} connected={}",
                         node.Id(),
@@ -264,13 +273,13 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                         dirty.insert(index);
                         context.interaction.PseudoStateChangedForElement(
                             document,
-                            document.Node(index).Id(),
+                            document.Query(index).node.Id(),
                             PseudoType::kPseudoSelection,
                         );
                     }
                     StyleChange::Directionality(index) => {
                         dirty.insert(index);
-                        context.interaction.nodes.insert(document.Node(index).Id());
+                        context.interaction.nodes.insert(document.Query(index).node.Id());
                         context
                             .interaction
                             .roots
@@ -279,7 +288,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                     }
                     StyleChange::Defined(index) => {
                         dirty.insert(index);
-                        context.interaction.nodes.insert(document.Node(index).Id());
+                        context.interaction.nodes.insert(document.Query(index).node.Id());
                         context
                             .interaction
                             .roots
@@ -292,14 +301,14 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                         // style. Setting it on an already unlaid-out node does
                         // not force attachment.
                         if !has_layout {
-                            if document.IsNodeDragged(index) {
+                            if document.Query(index).Has(StyleNodeState::Dragged) {
                                 continue;
                             }
                             let relational = context.selectors.borrow().ElementHasInvalidationFlag(
                                 index, matching::selector_checker::ElementInvalidationFlag::ChildrenOrSiblingsAffectedByDrag,
                             );
                             if !relational {
-                                context.interaction.nodes.insert(document.Node(index).Id());
+                                context.interaction.nodes.insert(document.Query(index).node.Id());
                                 continue;
                             }
                         }
@@ -307,7 +316,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                             context.selectors,
                             context.sheets.rules,
                             document,
-                            document.Node(index).Id(),
+                            document.Query(index).node.Id(),
                             PseudoType::kPseudoDrag,
                         );
                     }
@@ -333,7 +342,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                             context.selectors,
                             context.sheets.rules,
                             document,
-                            document.Node(index).Id(),
+                            document.Query(index).node.Id(),
                             pseudo,
                         );
                     }
@@ -373,7 +382,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                             index = facts.originating_element;
                         }
                         dirty.insert(index);
-                        context.interaction.nodes.insert(document.Node(index).Id());
+                        context.interaction.nodes.insert(document.Query(index).node.Id());
                         context
                             .interaction
                             .roots
@@ -382,7 +391,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                     }
                     StyleChange::PlaceholderShown(index) => {
                         dirty.insert(index);
-                        context.interaction.nodes.insert(document.Node(index).Id());
+                        context.interaction.nodes.insert(document.Query(index).node.Id());
                         context
                             .interaction
                             .roots
@@ -417,10 +426,10 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                             continue;
                         }
                         dirty.insert(index);
-                        if document.Node(index).IsHTMLElement("body")
+                        if document.Query(index).node.IsHTMLElement("body")
                             && document
-                                .StyleState()
-                                .attribute_changes
+                                .GetDirtyTraverser()
+                                .AttributeChanges()
                                 .get(&index)
                                 .is_some_and(|change| {
                                     change.names.iter().any(|name| {
@@ -433,10 +442,10 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                             // subtree recalc because every anchor may change.
                             AddSubtree(document, index, &mut dirty);
                         }
-                        if document.Node(index).IsHTMLElement("table")
+                        if document.Query(index).node.IsHTMLElement("table")
                             && document
-                                .StyleState()
-                                .attribute_changes
+                                .GetDirtyTraverser()
+                                .AttributeChanges()
                                 .get(&index)
                                 .is_some_and(|change| {
                                     change.names.iter().any(|name| {
@@ -459,13 +468,13 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                         // HTML href changes also change link pseudo states,
                         // independently of CSS [href] attribute dependencies.
                         if document
-                            .StyleState()
-                            .attribute_changes
+                            .GetDirtyTraverser()
+                            .AttributeChanges()
                             .get(&index)
                             .is_some_and(|change| change.names.contains("href"))
-                            && matches!(document.Node(index).Name(), "a" | "area" | "link")
+                            && matches!(document.Query(index).node.Name(), "a" | "area" | "link")
                         {
-                            context.interaction.nodes.insert(document.Node(index).Id());
+                            context.interaction.nodes.insert(document.Query(index).node.Id());
                             for pseudo in [
                                 PseudoType::kPseudoAnyLink,
                                 PseudoType::kPseudoWebkitAnyLink,
@@ -520,13 +529,13 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                         // retained owner, that is the attached shadow subtree
                         // whose elements can be forwarded through this map.
                         if dependencies.part {
-                            if let Some(shadow_root) = document.ShadowRoot(index) {
+                            if let Some(shadow_root) = document.Traverse(index, StyleRelation::ShadowRoot).First() {
                                 AddSubtree(document, shadow_root, &mut dirty);
                             }
                         }
                     }
                     StyleChange::InlineStyle(index) => {
-                        if state.independent_inline_styles.contains(&index) {
+                        if state.IndependentInlineStyles().contains(&index) {
                             inline_dirty.insert(index);
                         } else {
                             dirty.insert(index);
@@ -606,7 +615,8 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                         let backward = affected(C::ChildrenAffectedByBackwardPositionalRules);
                         let last = affected(C::ChildrenAffectedByLastChildRules);
                         drop(selectors);
-                        let children = document.Node(parent).Children();
+                        let children = document.Traverse(parent, StyleRelation::Children);
+                        let children = children.AsSlice();
                         if backward {
                             // The nth invalidation set reaches every child
                             // whose reverse index the parse completed. The
@@ -615,7 +625,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                             // descendants, which Chromium reaches only through
                             // the set's descendant features, stay candidates.
                             for &child in children {
-                                if document.Node(child).Type() == DOMNodeType::kElement {
+                                if document.Query(child).node.Type() == DOMNodeType::kElement {
                                     finished_parsing_dirty += AddSubjectAndDescendants(
                                         document,
                                         child,
@@ -630,7 +640,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                             if let Some(&last_element) = children
                                 .iter()
                                 .rev()
-                                .find(|&&child| document.Node(child).Type() == DOMNodeType::kElement)
+                                .find(|&&child| document.Query(child).node.Type() == DOMNodeType::kElement)
                                 .filter(|&&last_element| {
                                     context.selectors.borrow().ElementHasInvalidationFlag(
                                         last_element,
@@ -683,9 +693,10 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                         // End insertion/removal has no succeeding sibling, so
                         // forward positional and adjacent rules cannot change
                         // existing siblings. Preserve that boundary fact.
-                        if let Some(Some(boundaries)) = state.child_change_boundaries.get(&parent) {
+                        if let Some(Some(boundaries)) = state.ChildChangeBoundaries().get(&parent) {
                             for boundary in boundaries {
-                                let siblings = document.Node(parent).Children();
+                                let siblings = document.Traverse(parent, StyleRelation::Children);
+                                let siblings = siblings.AsSlice();
                                 // cpp: StyleEngine::ScheduleNthPseudoInvalidations.
                                 // Visit only the sibling range whose index or
                                 // reverse index changed. A positional ancestor
@@ -772,7 +783,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                         // the pseudo's descendant and sibling invalidation
                         // sets on it, as for any other pseudo-state change.
                         for (element, pseudo) in child_position_changes {
-                            let id = document.Node(element).Id();
+                            let id = document.Query(element).node.Id();
                             context.interaction.nodes.insert(id);
                             for pseudo in [pseudo, PseudoType::kPseudoOnlyChild] {
                                 context
@@ -787,7 +798,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                                 "style_invalidation",
                                 "StyleChildrenInvalidation",
                                 &[
-                                    ("parent_id", document.Node(parent).Id() as f64),
+                                    ("parent_id", document.Query(parent).node.Id() as f64),
                                     ("forward", forward as u8 as f64),
                                     ("backward", backward as u8 as f64),
                                     ("first", first as u8 as f64),
@@ -823,7 +834,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                                 self.HasInvalidationForChildrenChange(
                                     context,
                                     parent,
-                                    state.has_changed_children.get(&parent),
+                                    state.HasChangedChildren().get(&parent),
                                     attribute_invalidation_rules
                                         .get_or_init(|| {
                                             AttributeInvalidationRuleSets(
@@ -881,8 +892,8 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                         | StyleChange::Children(index)
                         | StyleChange::FinishedParsingChildren(index) => index,
                     };
-                    let node = document.Node(index);
-                    let attributes = state.attribute_changes.get(&index);
+                    let node = document.Query(index).node;
+                    let attributes = state.AttributeChanges().get(&index);
                     browser_tracing::instant_with_text(
                         "style_invalidation",
                         "StyleChangeInvalidation",
@@ -908,11 +919,8 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                     );
                 }
             }
-            for &index in &state.inserted_style_subtrees {
-                AddSubtree(document, index, &mut dirty);
-            }
             // A span or instant records at most eight fields.
-            dom_invalidation.set("changes", state.changes.len() as f64);
+            dom_invalidation.set("changes", state.Notifications().len() as f64);
             dom_invalidation.set("dirty", dirty.len() as f64);
             for (name, count) in [
                 "candidates_children",
@@ -954,7 +962,11 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                     ("finished_parsing_dirty", finished_parsing_dirty as f64),
                 ],
             );
-            drop(dom_invalidation);
+        }
+        if !all_dirty {
+            for &index in state.InsertedStyleSubtrees() {
+                AddSubtree(document, index, &mut dirty);
+            }
             // Run after DOM invalidation so a simultaneous sheet replacement
             // cannot discard targets selected using the previous RuleSets.
             self.InvalidateForRuleSetChanges(context, &mut dirty);
@@ -1173,7 +1185,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                 "style_invalidation",
                 "StyleEngine.InvalidateContainerDependents",
             );
-            let container_selection_changed = !document.StyleState().changes.is_empty();
+            let container_selection_changed = document.GetDirtyTraverser().HasNodeChanges();
             dependencies
                 .elements
                 .retain(|&index| ConnectedElement(document, index));
@@ -1222,7 +1234,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
         // already invalidate their exposed TreeScopes above.
         let mut svg_instance_dependents = 0;
         if !all_dirty {
-            for index in document.SVGInstanceElements() {
+            document.VisitSVGInstanceElements(&mut |index| {
                 if ConnectedElement(document, index)
                     && document
                         .CorrespondingSVGElement(index)
@@ -1231,7 +1243,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                 {
                     svg_instance_dependents += 1;
                 }
-            }
+            });
         }
         // Keep independently modified declarations separate until every other
         // invalidation source has upgraded its subjects to ordinary recalc.
@@ -1242,7 +1254,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
         dirty.extend(inline_dirty);
         dirty.retain(|&index| ConnectedElement(document, index));
         if browser_tracing::enabled() {
-            let state = document.StyleState();
+            let state = document.GetDirtyTraverser();
             browser_tracing::instant(
                 "style_invalidation",
                 "StyleRecalcInvalidation",
@@ -1257,7 +1269,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                     ),
                     (
                         "state_all_dirty",
-                        document.StyleState().all_dirty as u8 as f64,
+                        document.GetDirtyTraverser().GlobalInputsChanged() as u8 as f64,
                     ),
                     ("container_dependents", container_dependents as f64),
                     ("svg_instance_dependents", svg_instance_dependents as f64),
@@ -1277,20 +1289,18 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                         "interaction_pseudos",
                         context.interaction.roots.entries().len() as f64,
                     ),
-                    ("changes", state.changes.len() as f64),
+                    ("changes", state.Notifications().len() as f64),
                     (
                         "animation_changes",
                         state
-                            .changes
-                            .iter()
+                            .Notifications()
                             .filter(|c| matches!(c, StyleChange::Animation(_)))
                             .count() as f64,
                     ),
                     (
                         "node_changes",
                         state
-                            .changes
-                            .iter()
+                            .Notifications()
                             .filter(|c| {
                                 matches!(c, StyleChange::Node(_) | StyleChange::AttributeValue(_))
                             })

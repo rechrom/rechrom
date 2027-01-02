@@ -8,7 +8,7 @@ use crate::{
     EasySelectorContext, EasySelectorEngine, IEasySelectorEngine, ISelectorCheckingEngine,
     SelectorCheckContext, SelectorCheckingEngine,
 };
-use dom::Document;
+use dom::style_document::StyleDocument;
 use layout_style::style::computed_style_constants::PseudoId;
 use style_sheets::rule_set::RuleData;
 
@@ -65,7 +65,7 @@ impl<'a, 'd> RuleMatchingContext<'a, 'd> {
         }
     }
 
-    pub fn GetDocument(&self) -> &Document {
+    pub fn GetDocument(&self) -> &StyleDocument {
         self.checker.SelectorDocument().document()
     }
 

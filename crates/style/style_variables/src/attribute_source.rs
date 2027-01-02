@@ -13,18 +13,18 @@ pub use crate::custom_properties::{
 /// Uses the admitted DOM owner directly. Attribute namespaces other than null
 /// are excluded, matching getAttributeNS(g_null_atom, ...) in StyleCascade.
 pub struct PersistentAttributeSource<'a> {
-    document: &'a dom::Document,
+    document: &'a dom::style_document::StyleDocument,
     ultimate_originating_element: usize,
     lowercase_names: bool,
 }
 impl<'a> PersistentAttributeSource<'a> {
     pub fn new(
-        document: &'a dom::Document,
+        document: &'a dom::style_document::StyleDocument,
         ultimate_originating_element: usize,
         lowercase_names: bool,
     ) -> Self {
         assert_eq!(
-            document.Node(ultimate_originating_element).Type(),
+            document.Query(ultimate_originating_element).node.Type(),
             dom::persistent_document::DOMNodeType::kElement
         );
         Self {
@@ -47,7 +47,7 @@ impl PersistentAttributeSource<'_> {
         // the DOMString itself. The WTF char* constructor would interpret
         // the bytes of the UTF-8 projection as Latin-1.
         self.document
-            .Node(self.ultimate_originating_element)
+            .Query(self.ultimate_originating_element).node
             .AttributeValueUTF16Slice(&name)
             .map_or_else(String::default, String::from_utf16)
     }

@@ -40,7 +40,7 @@ fn registered_custom_properties_apply_inherits_initial_invalid_and_dependency_fa
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner=html_parser::html_parser::ParseHTML("<div id=parent style='--inherited:31px;--local:41px'><div id=child style='width:var(--inherited);height:var(--local)'></div><div id=invalid style='--inherited:red;--local:red;--copy:var(--local);width:var(--inherited);height:var(--copy)'></div><div id=inherit style='--local:inherit;width:var(--local)'></div><div id=initial style='--inherited:initial;width:var(--inherited)'></div><div id=unset style='--local:unset;width:var(--local)'></div></div>");
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("@property --inherited {syntax:'<length>';inherits:true;initial-value:7px} @property --local {syntax:'<length>';inherits:false;initial-value:11px}"));
-    let mut engine = StyleEngine::new(&owner, Default::default());
+    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
     update(&mut engine, &mut owner, 800.);
     assert_eq!(width(&owner, "child"), 31.);
     assert_eq!(width(&owner, "invalid"), 31.);
@@ -74,7 +74,7 @@ fn registered_font_relative_values_compute_before_inheritance_and_initial_units_
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS(
         "@property --size {syntax:'<length>';inherits:true;initial-value:1in}",
     ));
-    let mut engine = StyleEngine::new(&owner, Default::default());
+    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
     update(&mut engine, &mut owner, 800.);
     assert_eq!(width(&owner, "child"), 40.);
     assert_eq!(width(&owner, "own"), 60.);
@@ -86,7 +86,7 @@ fn property_rules_rebuild_for_media_sheet_source_order_and_layer_changes() {
     let mut owner =
         html_parser::html_parser::ParseHTML("<div id=target style='width:var(--size,3px)'></div>");
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("@layer early, late;@layer late{@property --size{syntax:'<length>';inherits:false;initial-value:21px}}@layer early{@property --size{syntax:'<length>';inherits:false;initial-value:11px}}@media(min-width:700px){@property --size{syntax:'<length>';inherits:false;initial-value:31px}@property --size{syntax:'<length>';inherits:false;initial-value:41px}}"));
-    let mut engine = StyleEngine::new(&owner, Default::default());
+    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
     update(&mut engine, &mut owner, 800.);
     assert_eq!(width(&owner, "target"), 41.);
     let version = engine.PropertyRegistry().Version();
@@ -106,7 +106,7 @@ fn registered_style_queries_use_computed_typed_values_and_registered_initial() {
         "<div id=container style='--size:1in;--angle:.5turn'><span id=target></span></div>",
     );
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("@property --size{syntax:'<length>';inherits:false;initial-value:96px}@property --angle{syntax:'<angle>';inherits:false;initial-value:0deg}#target{width:1px;height:2px}@container style(--size:96px){#target{width:33px}}@container style(--angle:180deg){#target{height:44px}}@container style(--size){#target{width:99px}}"));
-    let mut engine = StyleEngine::new(&owner, Default::default());
+    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
     update(&mut engine, &mut owner, 800.);
     assert_eq!(width(&owner, "target"), 33.);
     assert_eq!(
@@ -127,7 +127,7 @@ fn registered_style_queries_use_computed_typed_values_and_registered_initial() {
 fn stylesheet_registration_removal_recalculates_unregistered_inheritance() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner=html_parser::html_parser::ParseHTML("<style id=rules>@property --size{syntax:'<length>';inherits:false;initial-value:7px}</style><div id=parent style='--size:31px'><div id=child style='width:var(--size)'></div></div>");
-    let mut engine = StyleEngine::new(&owner, Default::default());
+    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
     update(&mut engine, &mut owner, 800.);
     assert_eq!(width(&owner, "child"), 7.);
     let rules = node(&owner, "rules");
@@ -148,7 +148,7 @@ fn typed_script_registration_masks_declarations_and_survives_sheet_changes() {
     };
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner=html_parser::html_parser::ParseHTML("<style id=rules>@property --size{syntax:'<length>';inherits:false;initial-value:7px}</style><div id=target style='--copy:var(--size);width:var(--copy)'></div>");
-    let mut engine = StyleEngine::new(&owner, Default::default());
+    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
     update(&mut engine, &mut owner, 800.);
     assert_eq!(width(&owner, "target"), 7.);
     let parsed = ParseDeclarationList(
@@ -200,7 +200,7 @@ fn replacing_layer_order_rebuilds_registry_and_typed_color_queries_match() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner=html_parser::html_parser::ParseHTML("<style id=rules>@layer early,late;@layer early{@property --size{syntax:'<length>';inherits:false;initial-value:11px}}@layer late{@property --size{syntax:'<length>';inherits:false;initial-value:21px}}</style><div id=container style='--tone:red'><span id=target style='width:var(--size)'></span></div>");
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("@property --tone{syntax:'<color>';inherits:true;initial-value:black}@container style(--tone:rgb(255,0,0)){#target{height:43px}}"));
-    let mut engine = StyleEngine::new(&owner, Default::default());
+    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
     update(&mut engine, &mut owner, 800.);
     assert_eq!(width(&owner, "target"), 21.);
     assert_eq!(
@@ -242,7 +242,7 @@ fn viewport_variable_change_preserves_registered_inheritance_and_skips_unrelated
          @media (max-width:700px) {#parent {--gap:32px}}
          @media (max-width:500px) {#parent {--typed:44px; --local:51px}}",
     ));
-    let mut engine = StyleEngine::new(&owner, Default::default());
+    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
     update(&mut engine, &mut owner, 800.);
     assert_eq!(width(&owner, "child"), 18.);
     update(&mut engine, &mut owner, 600.);

@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // cpp: core/css/counter_style_map.cc:70-195,254-282.
 use super::*;
+use dom::style_document::IStyleDocument;
 use foundation::MakeGarbageCollected;
 use layout_style::style::counter_style::CounterStyle;
 use std::collections::{HashMap, HashSet};
@@ -180,7 +181,7 @@ impl dom::style_state::ICounterStyleResolver for CounterStyleMaps {
             if let Some(map) = self.0.get(&scope) {
                 return map.Find(name).cloned();
             }
-            scope = document.TreeScopeRoot(document.ShadowHost(scope)?);
+            scope = document.TreeScopeRoot(document.Traverse(scope, dom::style_document::StyleRelation::ShadowHost).First()?);
         }
     }
 }
@@ -188,7 +189,7 @@ impl dom::style_state::ICounterStyleResolver for CounterStyleMaps {
 impl ScopedRuleCollectionCache {
     pub fn CounterStylesForDocument(
         self: &Rc<Self>,
-        document: &Document,
+        document: &StyleDocument,
         author: &Rc<Vec<ActiveStyleSheetRuleSet>>,
     ) -> Option<Rc<dyn dom::style_state::ICounterStyleResolver>> {
         let root = document.Root();
@@ -209,7 +210,7 @@ impl ScopedRuleCollectionCache {
 }
 
 fn CounterStylesForScope(
-    document: &Document,
+    document: &StyleDocument,
     scope: usize,
     mut collection_for: impl FnMut(usize) -> Option<Rc<ScopedRuleCollection>>,
 ) -> Option<Rc<CounterStyleMap>> {
@@ -221,7 +222,7 @@ fn CounterStylesForScope(
                 collections.push(collection);
             }
         }
-        current = document.ShadowHost(root).map(|host| document.TreeScopeRoot(host));
+        current = document.Traverse(root, dom::style_document::StyleRelation::ShadowHost).First().map(|host| document.TreeScopeRoot(host));
     }
     collections.into_iter().rev()
         .fold(None, |parent, scope| Some(scope.CounterStyles(parent)))

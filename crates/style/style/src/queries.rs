@@ -92,10 +92,11 @@ pub fn InspectorDeclarations(
 }
 
 #[cfg(feature = "inspector")]
-pub fn InspectorInlineDeclarations(tree: &dom::Document, index: usize) -> Vec<cssom::CSSDeclaration> {
+pub fn InspectorInlineDeclarations(tree: &dom::style_document::StyleDocument, index: usize) -> Vec<cssom::CSSDeclaration> {
     use crate::parser::css_parser_mode::CSSParserMode;
     use crate::style_sheet_projection::{ProjectDeclarations, ResolveInlineStyle};
-    let element = tree.Node(index);
+    use dom::style_document::IStyleDocument;
+    let element = tree.Query(index).node;
     let mode = if element.Namespace() == dom::DOMNamespace::kHTML
         && tree.GetCompatibilityMode() != dom::persistent_document::CompatibilityMode::kQuirks
     {

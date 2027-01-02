@@ -18,8 +18,8 @@ pub(super) struct NamedTimelines {
     attachments: HashMap<usize, HashMap<AtomicString, Option<ScrollTimelineSource>>>,
 }
 
-fn Style(document: &Document, index: usize) -> Option<&ComputedStyle> {
-    document.ResolvedStyleFor(index)?.ComputedStyle()
+fn Style(document: &StyleDocument, index: usize) -> Option<&ComputedStyle> {
+    document.Query(index).style?.ComputedStyle()
 }
 
 fn HasNames(style: &ComputedStyle) -> bool {
@@ -126,7 +126,7 @@ impl NamedTimelines {
     // cpp: css_animations.cc:1292-1357,1447-1471. A timeline attaches to
     // the closest inclusive scope for its name. Only visit sparse source
     // and user sets on a definition change or a tree mutation.
-    pub(super) fn UpdateAttachments(&mut self, document: &Document, marked: &mut Vec<usize>) {
+    pub(super) fn UpdateAttachments(&mut self, document: &StyleDocument, marked: &mut Vec<usize>) {
         let version = document.DomTreeVersion();
         if !self.dirty && version == self.tree_version {
             return;
@@ -162,7 +162,7 @@ impl NamedTimelines {
                                 .entry(name.clone())
                                 .and_modify(|attached| *attached = None)
                                 .or_insert_with(|| {
-                                    SpecifiedTimeline(style, document.Node(index).Id(), name, view)
+                                    SpecifiedTimeline(style, document.Query(index).node.Id(), name, view)
                                 });
                             break;
                         }
@@ -177,14 +177,14 @@ impl NamedTimelines {
     // A matching scope without a unique attachment is an inactive timeline.
     fn FindAncestorTimeline(
         &self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         name: &AtomicString,
     ) -> Option<Option<ScrollTimelineSource>> {
         let mut ancestor = Some(index);
         while let Some(element) = ancestor {
             if let Some(style) = Style(document, element) {
-                let node_id = document.Node(element).Id();
+                let node_id = document.Query(element).node.Id();
                 if let Some(source) = SpecifiedTimeline(style, node_id, name, false)
                     .or_else(|| SpecifiedTimeline(style, node_id, name, true))
                 {
@@ -208,7 +208,7 @@ impl NamedTimelines {
     // cpp: css_animations.cc:933-1018,1516-1538,1903-1917.
     pub(super) fn ComputeTimeline(
         &self,
-        document: &Document,
+        document: &StyleDocument,
         element: usize,
         data: &CSSAnimationData,
         index: usize,
@@ -224,18 +224,18 @@ impl NamedTimelines {
             },
             StyleTimeline::Scroll { scroller, axis } => ScrollTimelineSource {
                 node_id: document
-                    .Node(if *scroller == TimelineScroller::kRoot {
+                    .Query(if *scroller == TimelineScroller::kRoot {
                         document.Root()
                     } else {
                         element
                     })
-                    .Id(),
+                    .node.Id(),
                 scroller: *scroller,
                 axis: *axis,
                 view_inset: None,
             },
             StyleTimeline::View { axis, inset } => ScrollTimelineSource {
-                node_id: document.Node(element).Id(),
+                node_id: document.Query(element).node.Id(),
                 scroller: TimelineScroller::kNearest,
                 axis: *axis,
                 view_inset: Some(inset.clone()),

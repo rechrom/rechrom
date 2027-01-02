@@ -270,13 +270,15 @@ fn FixtureMediaFacts(
     )
 }
 
+type FixtureStyle = (Rc<RefCell<style::StyleEngine>>, Rc<style::embedder::StyleEnvironment>);
+
 thread_local! {
     /// Each fixture Document's one StyleEngine (Document::GetStyleEngine:
     /// created with the Document and kept across its style updates, so its
     /// active sheets, RuleSets and invalidation state carry from one update
     /// to the next as a Page's DocumentEngines keeps them), keyed by the
     /// Document's process-unique arena identity.
-    static FIXTURE_STYLE_ENGINES: RefCell<std::collections::HashMap<dom::Node, Rc<RefCell<style::StyleEngine>>>> =
+    static FIXTURE_STYLE_ENGINES: RefCell<std::collections::HashMap<dom::Node, FixtureStyle>> =
         RefCell::new(std::collections::HashMap::new());
 }
 
@@ -284,14 +286,19 @@ thread_local! {
 /// style update.
 pub(crate) fn FixtureStyleEngine(
     owner: &mut DOM,
-    create: impl FnOnce(&mut DOM) -> style::StyleEngine,
-) -> Rc<RefCell<style::StyleEngine>> {
+    initialize: impl FnOnce(&style::embedder::StyleEnvironment),
+) -> FixtureStyle {
     let document = owner.GetDocument().RootHandle();
     FIXTURE_STYLE_ENGINES.with(|engines| {
         engines
             .borrow_mut()
             .entry(document)
-            .or_insert_with(|| Rc::new(RefCell::new(create(owner))))
+            .or_insert_with(|| {
+                let inputs = Rc::new(style::embedder::StyleEnvironment::default());
+                initialize(&inputs);
+                let engine = style::StyleEngine::for_document(owner, inputs.clone(), Default::default());
+                (Rc::new(RefCell::new(engine)), inputs)
+            })
             .clone()
     })
 }
@@ -306,13 +313,8 @@ pub(crate) fn ResolveLayoutStyles(
     constraints: &PageHostEnvironment,
 ) -> Rc<RefCell<style::StyleEngine>> {
     let mut heap_scope = foundation::LayoutHeapScope::new();
-    let engine = FixtureStyleEngine(owner, |document| {
-        let mut style = style::StyleEngine::new(document, Default::default());
-        let _ = style.Apply(
-            document,
-            style::mutation::StyleMutation::AttachFontEngine(FixtureFontEngine(constraints)),
-        );
-        style
+    let (engine, inputs) = FixtureStyleEngine(owner, |inputs| {
+        inputs.SetFontEngine(FixtureFontEngine(constraints));
     });
     {
         let mut engine = engine.borrow_mut();
@@ -321,9 +323,9 @@ pub(crate) fn ResolveLayoutStyles(
             style::PreferredColorScheme::kLight,
             style::media_queries::forced_colors::ForcedColors::kNone,
         );
-        let _ = engine.Apply(owner, style::mutation::StyleMutation::FrameMediaChanged(&facts));
+        inputs.SetFrameMedia(&facts);
         engine
-            .Update(owner)
+            .RecalcStyleForDocument(owner)
             .unwrap_or_else(|error| panic!("StyleEngine update failed: {error}"));
     }
     heap_scope.DeferCollection();
@@ -337,11 +339,9 @@ pub(crate) fn CreateStyleBindingsHost(
     document: Rc<RefCell<DOM>>,
     environment: MediaValuesCachedData,
 ) -> DOMBindingsHost {
-    let mut engine = style::StyleEngine::new(&document.borrow(), Default::default());
-    let _ = engine.Apply(
-        &mut document.borrow_mut(),
-        style::mutation::StyleMutation::MediaChanged(environment),
-    );
+    let inputs = Rc::new(style::embedder::StyleEnvironment::default());
+    inputs.SetMedia(environment);
+    let engine = style::StyleEngine::for_document(&*document.borrow(), inputs, Default::default());
     let engine = RefCell::new(engine);
     DOMBindingsHost {
         update_style: Some(Box::new(move |node: dom::Node| {
@@ -349,11 +349,11 @@ pub(crate) fn CreateStyleBindingsHost(
             let mut owner = document.borrow_mut();
             let mut engine = engine.borrow_mut();
             engine
-                .Update(&mut owner)
+                .RecalcStyleForDocument(&mut *owner)
                 .unwrap_or_else(|error| panic!("StyleEngine update failed: {error}"));
             if let Some(element) = node.AsElement(owner.GetDocument()) {
                 engine
-                    .UpdateForElement(&mut owner, element)
+                    .EnsureElementStyle(&mut *owner, element)
                     .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
             }
             heap_scope.DeferCollection();
@@ -476,7 +476,7 @@ pub(crate) fn CreateLayoutBindingsHost(
             if let Some(element) = node.AsElement(document.GetDocument()) {
                 engine
                     .borrow_mut()
-                    .UpdateForElement(&mut document, element)
+                    .EnsureElementStyle(&mut *document, element)
                     .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
             }
         })),

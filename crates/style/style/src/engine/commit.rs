@@ -36,7 +36,7 @@ pub(super) fn ResolvedStyleUsesViewportUnits(
 }
 
 pub(super) fn CommitResolvedStyle(
-    document: &mut Document,
+    document: &mut dyn IStyleDocument,
     viewport_dependent_elements: &mut HashSet<usize>,
     index: usize,
     style: ResolvedNodeStyle,
@@ -47,30 +47,26 @@ pub(super) fn CommitResolvedStyle(
     } else {
         viewport_dependent_elements.remove(&index);
     }
-    if let Some(impact) = visual_impact {
-        document.SetResolvedStyleWithImpact(index, style, impact);
-    } else {
-        document.SetResolvedStyle(index, style);
-    }
+    document.SetComputedStyle(index, Some(style), visual_impact);
 }
 
 // cpp: Element::ShouldStoreComputedStyle, SVGGElement/SVGMarkerElement::
 // LayoutObjectIsNeeded. Resource containers still inherit and style descendants
 // inside display:none <g>; SVGStopElement retains style without a layout object.
 pub(super) fn UsesSVGHiddenContainer(
-    document: &Document,
+    document: &StyleDocument,
     index: usize,
     style: &ComputedStyle,
 ) -> bool {
-    let node = document.Node(index);
+    let node = document.Query(index).node;
     style.Display() == EDisplay::kNone
         && node.IsElement("g", DOMNamespace::kSVG)
         && FlatTreeStyleParentElement(document, index)
-            .is_some_and(|parent| document.Node(parent).Namespace() == DOMNamespace::kSVG)
+            .is_some_and(|parent| document.Query(parent).node.Namespace() == DOMNamespace::kSVG)
 }
 
 pub(super) fn ShouldStoreComputedStyle(
-    document: &Document,
+    document: &StyleDocument,
     index: usize,
     style: &ComputedStyle,
 ) -> bool {
@@ -82,29 +78,29 @@ pub(super) fn ShouldStoreComputedStyle(
     {
         return true;
     }
-    let node = document.Node(index);
+    let node = document.Query(index).node;
     if node.IsHTMLElement("area") {
         return true;
     }
     if node.Namespace() == DOMNamespace::kSVG {
         let has_svg_parent = FlatTreeStyleParentElement(document, index)
-            .is_some_and(|parent| document.Node(parent).Namespace() == DOMNamespace::kSVG);
+            .is_some_and(|parent| document.Query(parent).node.Namespace() == DOMNamespace::kSVG);
         return has_svg_parent && matches!(node.Name(), "g" | "marker" | "stop");
     }
     false
 }
 
 pub(super) struct ReattachElement<'a> {
-    pub(super) document: &'a Document,
+    pub(super) document: &'a StyleDocument,
     pub(super) index: usize,
 }
 
 impl layout_style::style::computed_style::LayoutTreeElement for ReattachElement<'_> {
     fn IsHTMLProgressElement(&self) -> bool {
-        self.document.Node(self.index).IsHTMLElement("progress")
+        self.document.Query(self.index).node.IsHTMLElement("progress")
     }
     fn IsHTMLLegendElement(&self) -> bool {
-        self.document.Node(self.index).IsHTMLElement("legend")
+        self.document.Query(self.index).node.IsHTMLElement("legend")
     }
     fn SupportsBaseAppearance(
         &self,
@@ -119,7 +115,7 @@ impl layout_style::style::computed_style::LayoutTreeElement for ReattachElement<
 }
 
 pub(super) fn StyleImpact(
-    document: &Document,
+    document: &StyleDocument,
     index: usize,
     old: Option<&ResolvedNodeStyle>,
     new: &ResolvedNodeStyle,
@@ -248,29 +244,10 @@ pub(super) fn StyleFieldsNeedLayout(old: &ComputedStyle, new: &ComputedStyle, fi
 }
 
 pub(super) fn FinishUpdate(
-    document: &mut Document,
+    document: &mut StyleDocument,
     stats: StyleUpdateStats,
     impact: StyleUpdateImpact,
 ) {
-    let state = document.StyleStateMut();
-    state.all_dirty = false;
-    state.changes.clear();
-    state.independent_inline_styles.clear();
-    state.subtree_style_recalc_roots.clear();
-    state.style_recalc_dirty_nodes.clear();
-    state.child_needs_style_recalc.clear();
-    state.detach_parent_recalc_roots.clear();
-    state.attribute_changes.clear();
-    state.sibling_sensitive_nodes.clear();
-    state.descendant_sensitive_nodes.clear();
-    state.append_only_children.clear();
-    state.non_append_children.clear();
-    state.child_change_boundaries.clear();
-    state.has_changed_children.clear();
-    state.inserted_style_subtrees.clear();
-    state.stats = stats;
-    if impact.layout {
-        state.measurement_geometry_revision = state.measurement_geometry_revision.wrapping_add(1);
-    }
-    state.impact.Merge(impact);
+    document.FinishStyleUpdate(stats, impact);
+    document.ClearDirty();
 }

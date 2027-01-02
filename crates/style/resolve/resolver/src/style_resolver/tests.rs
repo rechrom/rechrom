@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! StyleResolver over real parsed documents and style sheets.
 use super::*;
+use dom::Document;
 use crate::style_adjuster::engine::StyleAdjusterEngine;
 use crate::style_cascade::engine::StyleCascadeEngine;
 use crate::css_value::CSSValuePayload;

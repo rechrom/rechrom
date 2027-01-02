@@ -119,10 +119,7 @@ impl PersistentDocument {
         }
     }
     pub fn VTTLanguage(&self, node: usize) -> AtomicString {
-        match &self.arena[node].class {
-            DOMNodeClass::VTTElement(source) => source.Language(),
-            _ => AtomicString::default(),
-        }
+        self.arena[node].VTTLanguage()
     }
     pub fn VTTHasTrack(&self, node: usize) -> bool {
         match &self.arena[node].class {
@@ -229,5 +226,14 @@ impl PersistentDocument {
     }
     pub fn SetVTTShadowPseudoId(&mut self, node: usize, id: &str) {
         self.shadow_pseudo_ids.insert(node, id.into());
+    }
+}
+
+impl super::DOMNode {
+    pub fn VTTLanguage(&self) -> AtomicString {
+        match &self.class {
+            DOMNodeClass::VTTElement(source) => source.Language(),
+            _ => AtomicString::default(),
+        }
     }
 }

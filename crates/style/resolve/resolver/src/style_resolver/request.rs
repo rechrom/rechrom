@@ -16,7 +16,7 @@ pub struct StyleResolveRequest<'a> {
 }
 
 impl StyleResolveRequest<'_> {
-    pub fn GetDocument(&self) -> &Document {
+    pub fn GetDocument(&self) -> &StyleDocument {
         self.inputs.matching.document
     }
 
@@ -120,13 +120,13 @@ impl<'a> BaseStyleInputs<'a> {
         let document = self.matching.document;
         let element = self.matching.element_index;
         let collaborators = &self.collaborators;
-        if element >= document.NodeCount() || document.Node(element).Type() != DOMNodeType::kElement
+        if element >= document.NodeCount() || document.Query(element).node.Type() != DOMNodeType::kElement
         {
             return Err(vec![StyleResolutionFailure::Unsupported(
                 "non-element-style-target",
             )]);
         }
-        let node = document.Node(element);
+        let node = document.Query(element).node;
         if self.parent.is_none()
             && !collaborators.is_document_element
             && !IsHighlightPseudoElement(collaborators.pseudo_id)
@@ -179,7 +179,7 @@ impl StyleResolveRequest<'_> {
         let document = inputs.document;
         let element = inputs.element_index;
         let mut trace = browser_tracing::span("style_resolve", "StyleResolver.ResolveElement");
-        trace.set("node_id", document.Node(element).Id() as f64);
+        trace.set("node_id", document.Query(element).node.Id() as f64);
         trace.set("pseudo", collaborators.pseudo_id.value() as f64);
         trace.set(
             "parent_custom_properties",

@@ -54,7 +54,7 @@ fn production_inherited_variable_maps_share_backing_until_override() {
         .map(|i| format!("--v{i}:{}px;", i + 1))
         .collect::<std::string::String>();
     let mut owner = html_parser::html_parser::ParseHTML(&format!("<!doctype html><main id=root style='{declarations}'><div id=a style='width:var(--v0)'><span id=b style='width:var(--v0)'></span></div><div id=override style='--v0:9px;width:var(--v0)'><span id=c style='width:var(--v0)'></span></div><div id=sibling style='width:var(--v0)'></div></main>"));
-    let mut engine = DocumentStyleEngine::new(&owner, Default::default());
+    let mut engine = DocumentStyleEngine::for_document(&owner, Default::default(), Default::default());
     update(&mut engine, &mut owner);
     assert!(
         engine
@@ -156,28 +156,26 @@ fn production_registered_noninherited_reset_preserves_cow_and_values() {
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
         "@property --local{syntax:'<length>';inherits:false;initial-value:7px}",
     ));
-    let mut engine = DocumentStyleEngine::new(&owner, Default::default());
+    let mut engine = DocumentStyleEngine::for_document(&owner, Default::default(), Default::default());
     update(&mut engine, &mut owner);
     assert_eq!(width(&owner, "a"), 7.);
     assert_eq!(width(&owner, "b"), 7.);
     assert_eq!(width(&owner, "inherit"), 23.);
-    assert_ne!(
-        key_pointer(&engine, &owner, "root"),
-        key_pointer(&engine, &owner, "a")
-    );
-    assert_eq!(
-        key_pointer(&engine, &owner, "a"),
-        key_pointer(&engine, &owner, "b"),
-        "already-reset descendants retain immutable maps"
-    );
-    assert!(engine.custom_properties[&node(&owner, "a")]
-        .registered_values
-        .ptr_eq(&engine.custom_properties[&node(&owner, "b")].registered_values));
+    // Reset changes --local. An untouched --v0 leaf can still be shared
+    // across distinct persistent maps, so compare the map roots directly.
+    let root = &engine.custom_properties[&node(&owner, "root")];
     let child = &engine.custom_properties[&node(&owner, "a")];
+    let grandchild = &engine.custom_properties[&node(&owner, "b")];
+    assert!(!root.values.ptr_eq(&child.values));
+    assert!(!root.registered_values.ptr_eq(&child.registered_values));
+    assert!(child.values.ptr_eq(&grandchild.values));
+    assert!(child.registered_values.ptr_eq(&grandchild.registered_values));
+    assert_eq!(
+        child.Get("--v0").unwrap().original_text,
+        foundation::String::from("1px")
+    );
     let mut different_registered = (**child).clone();
-    different_registered.registered_values = engine.custom_properties[&node(&owner, "root")]
-        .registered_values
-        .clone();
+    different_registered.registered_values = root.registered_values.clone();
     assert!(child.values.ptr_eq(&different_registered.values));
     assert!(!CustomPropertiesEquivalent(child, &different_registered));
 }

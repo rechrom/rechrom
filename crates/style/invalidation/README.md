@@ -33,10 +33,10 @@ style
    and adds subjects, including elements that lost old matches. A clean
    pass skips that child. Full invalidation skips both children.
 4. The document calls `Finish` even with a custom invalidator. An element
-   query retains only the requested chain of missing styles. The result
-   owns a single [marked path set](../style_invalidation/src/dirty_path_visit_set.rs).
-   The [document](../style/src/engine/recalc.rs) lends it to
-   [recalc](../recalc/src/traversal.rs) for [child selection](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/dom/container_node.cc#L1588-L1621).
+   query retains only the requested chain of missing styles. The
+   [recalc root](../style_invalidation/src/style_recalc_root.rs) propagates
+   child flags up the style-parent chain. The [document](../style/src/engine/recalc.rs)
+   lends the root to [recalc](../recalc/src/traversal.rs) for [child selection](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/dom/container_node.cc#L1588-L1621).
    An empty path bypasses recalc. A retry gets fresh borrows.
 5. The [document](../style/src/engine.rs) calls
    `DidDetach` on its selected service. The base notifies the traversal

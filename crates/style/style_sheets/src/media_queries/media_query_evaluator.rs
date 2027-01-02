@@ -138,7 +138,7 @@ impl<'a> MediaQueryEvaluator<'a> {
         self.runtime_ = runtime;
         self
     }
-    pub fn GetDocument(&self) -> Option<&dom::Document> {
+    pub fn GetDocument(&self) -> Option<&dom::style_document::StyleDocument> {
         self.media_values_.and_then(|values| values.GetDocument())
     }
     pub fn GetMediaValues(&self) -> &'a dyn MediaValues {
@@ -1234,7 +1234,7 @@ use style_values::{CSSValueID};
         width: Option<f64>,
     }
     impl MediaValues for ContainerValues {
-        fn GetDocument(&self) -> Option<&dom::Document> {
+        fn GetDocument(&self) -> Option<&dom::style_document::StyleDocument> {
             None
         }
         fn DeviceWidth(&self) -> i32 {

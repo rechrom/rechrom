@@ -17,14 +17,12 @@ impl PageState {
         view: &LocalFrameView,
         main: bool,
     ) {
-        let Some(engine) = &engines.style else { return };
-        let document = &engines.document;
-        let mut style = engine.borrow_mut();
-        style.UpdateTree(style::mutation::StyleTreeUpdate::Attach(document.arena()));
-        if style.Query().FontEngine().is_none() {
-            let _ = style.UpdateFrame(
-                style::mutation::StyleFrameUpdate::AttachFontEngine(CreateFontEngine(self)),
-            );
+        if engines.style.is_none() {
+            return;
+        }
+        let inputs = engines.StyleInputs();
+        if style::embedder::IStyleEnvironment::FontEngine(inputs).is_none() {
+            inputs.SetFontEngine(CreateFontEngine(self));
         }
         if !main {
             let facts = crate::page::lifecycle::FrameMediaFactsFor(
@@ -34,20 +32,14 @@ impl PageState {
                 self.settings.forced_colors.get(),
                 self.settings.pointer_device.get(),
             );
-            let _ = style.UpdateFrame(
-                style::mutation::StyleFrameUpdate::FrameMediaChanged(&facts),
-            );
+            inputs.SetFrameMedia(&facts);
         }
     }
 }
 
 impl DocumentEngines {
     pub(in crate::page) fn EnsureComputedStyle(&self, element: dom::Element) -> Result<(), style::DocumentStyleError> {
-        let mut result = Err(style::DocumentStyleError::DetachedDocument);
-        self.Style().borrow_mut().UpdateTree(style::mutation::StyleTreeUpdate::EnsureElement {
-            element, result: &mut result,
-        });
-        result
+        self.Style().borrow_mut().as_mut().EnsureElement(element)
     }
 
     /// Only for paths whose registration requires style (layout and Windows).

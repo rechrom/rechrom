@@ -1,6 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 use cssom::css_style_sheet::{CSSStyleSheet, CSSUserAgentStyleSheetRole};
-use dom::Document;
+use dom::style_document::StyleDocument;
 use foundation::TrustedIdentityHashMap;
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
@@ -43,7 +43,7 @@ impl RuleSetCache {
 
     pub fn BeginSynchronization<'a>(
         &'a mut self,
-        document: &'a Document,
+        document: &'a StyleDocument,
         sheets: &'a [(Rc<CSSStyleSheet>, CascadeOrigin)],
         media: &'a MediaValuesCachedData,
         viewport_only: bool,
@@ -106,7 +106,7 @@ impl RuleSetUpdateResult<'_> {
 
 /// Only Style sees parsed contents, keys, medium-specific caches and owners.
 pub struct RuleSetSynchronizationContext<'a> {
-    document: &'a Document,
+    document: &'a StyleDocument,
     sheets: &'a [(Rc<CSSStyleSheet>, CascadeOrigin)],
     media: &'a MediaValuesCachedData,
     viewport_only: bool,
@@ -159,7 +159,7 @@ impl IRuleSetSynchronizationEngine for RuleSetSynchronizationEngine {
 }
 
 impl<'a> RuleSetSynchronizationContext<'a> {
-    pub fn GetDocument(&self) -> &'a Document {
+    pub fn GetDocument(&self) -> &'a StyleDocument {
         self.document
     }
 

@@ -3,9 +3,11 @@
 //! ContainerNode::RecalcDescendantStyles (container_node.cc:1588-1621).
 //! Keep one stack per update. No node borrow spans an element commit.
 
+use dom::style_document::StyleNodeState;
 use crate::engine::{IStyleRecalcEngine, RecalcChildrenContext, RecalcTraversal};
-use dom::{persistent_document::DOMNodeType, Document};
-use style_invalidation::dirty_path_visit_set::DirtyPathVisitSet;
+use dom::style_document::StyleRelation;
+use dom::{persistent_document::DOMNodeType, style_document::StyleDocument};
+use style_invalidation::style_recalc_root::StyleRecalcRoot;
 
 #[derive(Clone, Copy, Default)]
 pub struct RecalcParent {
@@ -20,7 +22,6 @@ pub struct RecalcParent {
 
 pub struct RecalcWalk<'a> {
     engine: &'a dyn IStyleRecalcEngine,
-    visit: &'a DirtyPathVisitSet,
     ensuring: bool,
     stack: Vec<(usize, RecalcParent)>,
     pub children_probed: usize,
@@ -29,15 +30,41 @@ pub struct RecalcWalk<'a> {
 impl<'a> RecalcWalk<'a> {
     pub fn new(
         engine: &'a dyn IStyleRecalcEngine,
-        document: &Document,
-        visit: &'a DirtyPathVisitSet,
+        document: &StyleDocument,
+        entry: usize,
+        style_parent: Option<usize>,
         ensuring: bool,
     ) -> Self {
+        // StyleRecalcContext::FromAncestors. Read only two inherited flags
+        // while retiring the skipped ancestors' marks. Never enqueue them.
+        let mut parent = RecalcParent {
+            parent_index: style_parent,
+            ..Default::default()
+        };
+        let mut previous = entry;
+        let mut ancestor = style_parent;
+        while let Some(i) = ancestor {
+            let view = document.Query(i);
+            view.node.ClearStyleRecalcFlags();
+            if let Some(resolved) = view.style {
+                // A hidden SVG container still generates its own box.
+                parent.ancestor_none |= !resolved.own_generates_box && !resolved.own_display_contents;
+                parent.has_scroller_ancestor_with_scroll_marker_group |=
+                    resolved.ComputedStyle().is_some_and(|style| {
+                        !style.ScrollMarkerGroupNone()
+                            && (style.IsScrollContainer() || document.DocumentElement() == Some(i))
+                    });
+            }
+            previous = i;
+            ancestor = document.FlatTreeParentElement(i);
+        }
+        // Unassigned light DOM and inactive fallback have a marking
+        // parent beyond the end of the inheritance chain.
+        StyleRecalcRoot::ClearAncestors(document, previous);
         Self {
             engine,
-            visit,
             ensuring,
-            stack: vec![(document.Root(), RecalcParent::default())],
+            stack: vec![(entry, parent)],
             children_probed: 0,
         }
     }
@@ -50,48 +77,55 @@ impl<'a> RecalcWalk<'a> {
     // so active children run in tree order before any parentless content.
     pub fn RecalcDescendantStyles(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         change: RecalcParent,
     ) {
-        let node = document.Node(index);
-        let children = node.Children();
+        let view = document.Query(index);
+        let node = view.node;
+        let marked = node.Type() != DOMNodeType::kElement || node.ChildNeedsStyleRecalc();
+        node.ClearStyleRecalcFlags();
+        let children = document.Traverse(index, StyleRelation::Children);
+        let children = children.AsSlice();
         if node.Type() == DOMNodeType::kElement {
             let parentless = RecalcParent {
                 subtree: change.subtree,
                 ..Default::default()
             };
-            if let Some(shadow) = document.ShadowRoot(index) {
+            if let Some(shadow) = document.Traverse(index, StyleRelation::ShadowRoot).First() {
                 // Assigned light children are reached through their own slot.
-                self.PushChildren(document, index, children, parentless, true);
+                self.PushChildren(document, index, children, parentless, true, marked);
                 self.PushChildren(
                     document,
                     shadow,
-                    document.Node(shadow).Children(),
+                    document.Traverse(shadow, StyleRelation::Children).AsSlice(),
                     change,
                     false,
+                    marked,
                 );
                 return;
             }
-            if document.IsSlotSupportingAssignment(index) {
-                let assigned = document.AssignedNodes(index);
+            if view.Has(StyleNodeState::Slot) {
+                let assigned = document.Traverse(index, StyleRelation::AssignedNodes);
+                let assigned = assigned.AsSlice();
                 if !assigned.is_empty() {
-                    self.PushChildren(document, index, children, parentless, false);
-                    self.PushChildren(document, index, &assigned, change, false);
+                    self.PushChildren(document, index, children, parentless, false, marked);
+                    self.PushChildren(document, index, assigned, change, false, marked);
                     return;
                 }
             }
         }
-        self.PushChildren(document, index, children, change, false);
+        self.PushChildren(document, index, children, change, false, marked);
     }
 
     fn PushChildren(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         container: usize,
         children: &[usize],
         mut change: RecalcParent,
         unassigned_only: bool,
+        marked: bool,
     ) {
         if children.is_empty() {
             return;
@@ -114,12 +148,24 @@ impl<'a> RecalcWalk<'a> {
         if traversal == RecalcTraversal::RecalcSubtree {
             change.subtree = true;
         }
+        // style_recalc_change.cc:14-28,56-66. The scheduler may widen
+        // traversal for inherited differences, even on an unmarked child.
+        if traversal == RecalcTraversal::Marked && !marked {
+            return;
+        }
         for &child in children.iter().rev() {
-            if unassigned_only && document.AssignedSlot(child).is_some() {
+            if unassigned_only
+                && document
+                    .Traverse(child, StyleRelation::AssignedSlot)
+                    .First()
+                    .is_some()
+            {
                 continue;
             }
             self.children_probed += 1;
-            if traversal != RecalcTraversal::Marked || self.visit.contains(&child) {
+            if traversal != RecalcTraversal::Marked
+                || document.Query(child).node.IsDirtyForStyleRecalc()
+            {
                 self.stack.push((child, change));
             }
         }

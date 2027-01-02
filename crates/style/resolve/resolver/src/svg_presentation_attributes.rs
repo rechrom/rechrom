@@ -15,14 +15,14 @@ use crate::{
     },
     css_values::PropertyValue,
 };
-use dom::persistent_document::{DOMNamespace, PersistentDocument};
+use dom::{persistent_document::DOMNamespace, style_document::StyleDocument};
 use style_computed::element::IsOutermostSVG;
 
 pub(crate) fn CollectPresentationAttributes(
-    document: &PersistentDocument,
+    document: &StyleDocument,
     index: usize,
 ) -> Vec<PropertyValue> {
-    let node = document.Node(index);
+    let node = document.Query(index).node;
     if foundation::WEB_MODULES.svg.is_none() || node.Namespace() != DOMNamespace::kSVG {
         return Vec::new();
     }
@@ -126,11 +126,11 @@ pub(crate) fn CollectPresentationAttributes(
 // properties. Do not turn similarly named attributes on arbitrary SVG elements
 // (or <use> width/height) into CSS declarations.
 fn IsGeometryPresentationAttribute(
-    document: &PersistentDocument,
+    document: &StyleDocument,
     index: usize,
     name: &str,
 ) -> bool {
-    match document.Node(index).Name() {
+    match document.Query(index).node.Name() {
         "rect" => matches!(name, "x" | "y" | "width" | "height" | "rx" | "ry"),
         // Both elements bind all four animated lengths to CSS properties
         // (svg_image_element.cc:36-68, svg_foreign_object_element.cc:33-80).
@@ -263,7 +263,7 @@ mod tests {
     use super::*;
     use style_values::CSSPropertyID as P;
 
-    fn node(document: &PersistentDocument, id: &str) -> usize {
+    fn node(document: &dom::Document, id: &str) -> usize {
         (0..document.NodeCount())
             .find(|&index| {
                 document

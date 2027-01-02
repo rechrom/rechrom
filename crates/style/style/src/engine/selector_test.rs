@@ -73,7 +73,7 @@ fn shared_selector_owner_reuses_handles_after_growth_mutation_and_interaction() 
     let second = node(&owner, "second");
     let first_id = owner.GetDocument().ElementHandle(first).unwrap();
     let second_id = owner.GetDocument().ElementHandle(second).unwrap();
-    let mut engine = DocumentStyleEngine::new(&owner, Default::default());
+    let mut engine = DocumentStyleEngine::for_document(&owner, Default::default(), Default::default());
     update(&mut engine, &mut owner);
     assert!(
         engine
@@ -98,7 +98,7 @@ fn shared_selector_owner_reuses_handles_after_growth_mutation_and_interaction() 
     attribute(&mut owner, first, "class", "item changed");
     engine
         .SetUserInteractionState(
-            &mut owner,
+            owner.GetDocumentMut(),
             UserInteractionState {
                 hover_element: Some(first_id),
                 ..Default::default()
@@ -117,7 +117,7 @@ fn shared_selector_owner_reuses_handles_after_growth_mutation_and_interaction() 
     owner.GetDocumentMut().StoreElementFocused(first, true);
     engine
         .SetUserInteractionState(
-            &mut owner,
+            owner.GetDocumentMut(),
             UserInteractionState {
                 hover_element: Some(second_id),
                 focused_element: Some(first_id),
@@ -134,7 +134,7 @@ fn shared_selector_owner_reuses_handles_after_growth_mutation_and_interaction() 
     owner.GetDocumentMut().Remove(first);
     owner.GetDocumentMut().AppendChild(root, first);
     engine
-        .SetUserInteractionState(&mut owner, UserInteractionState::default())
+        .SetUserInteractionState(owner.GetDocumentMut(), UserInteractionState::default())
         .unwrap();
     update(&mut engine, &mut owner);
     assert_eq!(style(&owner, first).MarginLeft().Pixels(), 0.0);
@@ -151,7 +151,7 @@ fn shared_selector_owner_reuses_handles_after_growth_mutation_and_interaction() 
         .clone();
     engine
         .SetUserInteractionState(
-            &mut owner,
+            owner.GetDocumentMut(),
             UserInteractionState {
                 hover_element: Some(second_id),
                 ..Default::default()
@@ -201,8 +201,9 @@ fn shared_selector_sessions_refresh_scope_and_shadow_tree_state() {
         }
     }
     let collection = Rc::new(RetrySheets(Cell::new(false)));
-    let mut engine = DocumentStyleEngine::new(
+    let mut engine = DocumentStyleEngine::for_document(
         &owner,
+        Default::default(),
         StyleComponents {
             style_sheets: Rc::new(StyleSheetEngine::new(
                 collection.clone(),
@@ -362,7 +363,7 @@ fn canonical_candidate_signatures_preserve_cascade_and_diagnostic_fallbacks() {
     let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><style>#target{width:20px}.hit{width:10px}.never .hit{height:5px}</style><main id=root><div id=target class=hit></div></main>");
     let target = node(&owner, "target");
     let root = node(&owner, "root");
-    let mut engine = DocumentStyleEngine::new(&owner, Default::default());
+    let mut engine = DocumentStyleEngine::for_document(&owner, Default::default(), Default::default());
     update(&mut engine, &mut owner);
     assert!(engine.matches[&target].complete);
     assert_eq!(style(&owner, target).Width().Pixels(), 20.);
@@ -403,7 +404,7 @@ fn canonical_candidate_signatures_preserve_cascade_and_diagnostic_fallbacks() {
         ));
         let rules = node(&changing, "rules");
         let empty = node(&changing, "empty");
-        let mut changing_engine = DocumentStyleEngine::new(&changing, Default::default());
+        let mut changing_engine = DocumentStyleEngine::for_document(&changing, Default::default(), Default::default());
         update(&mut changing_engine, &mut changing);
         assert!(!changing_engine.matches[&empty].complete, "{global}");
         assert!(changing_engine.matches[&empty].values.is_empty());
@@ -580,4 +581,300 @@ fn canonical_candidate_signatures_preserve_cascade_and_diagnostic_fallbacks() {
         false
     ));
     assert_eq!(format!("{:?}", engine.Diagnostics()), diagnostics);
+}
+
+#[test]
+fn style_document_standalone_traversal_tracks_siblings_and_publication() {
+    use crate::embedder::{IStyleDocument, StyleRelation::*};
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML(
+        "<!doctype html><style>span{width:3px}b + span{width:17px}</style>\
+         <main id=parent><b id=before></b>text<span id=after></span></main>",
+    );
+    let parent = node(&owner, "parent");
+    let before = node(&owner, "before");
+    let after = node(&owner, "after");
+    let mut engine = DocumentStyleEngine::for_document(&owner, Default::default(), Default::default());
+    engine.RecalcStyleForDocument(&mut owner).unwrap();
+    {
+        let document: &dyn IStyleDocument = owner.GetDocument();
+        assert!(!document.GetDirtyTraverser().GlobalInputsChanged());
+        assert_eq!(document.StyleSheets().len(), 1);
+        assert!(document.Traverse(document.Root(), Children).First().is_some());
+        let children = document.Traverse(parent, Children);
+        let text = children.AsSlice()[1];
+        assert_eq!(children.AsSlice(), &[before, text, after]);
+        assert_eq!(document.Traverse(after, Parent).First(), Some(parent));
+        assert_eq!(document.Traverse(after, PreviousSibling).First(), Some(text));
+        assert_eq!(document.Traverse(before, NextSibling).First(), Some(text));
+        assert_eq!(document.Query(text).node.Type(), DOMNodeType::kText);
+        let style = document.Query(after).style.unwrap().ComputedStyle().unwrap();
+        assert_eq!(style.Width().Pixels(), 17.0);
+    }
+    let middle = owner.GetDocumentMut().CreateElementDefault(DOMNamespace::kHTML, "i".into());
+    owner.GetDocumentMut().InsertBefore(parent, middle, after);
+    engine.RecalcStyleForDocument(&mut owner).unwrap();
+    assert_eq!(style(&owner, after).Width().Pixels(), 3.0);
+    owner.GetDocumentMut().Remove(middle);
+    engine.RecalcStyleForDocument(&mut owner).unwrap();
+    assert_eq!(style(&owner, after).Width().Pixels(), 17.0);
+
+    let document: &mut dyn IStyleDocument = owner.GetDocumentMut();
+    document.SetComputedStyle(after, None, None);
+    assert!(document.Query(after).style.is_none());
+}
+
+#[test]
+fn style_document_distinguishes_dom_children_and_slot_assignment() {
+    use crate::embedder::{IStyleDocument, StyleRelation::*};
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML(
+        "<!doctype html><x-host id=host><span id=child></span></x-host>",
+    );
+    let host = node(&owner, "host");
+    let child = node(&owner, "child");
+    let tree = owner.GetDocumentMut();
+    let shadow = tree.AttachShadowRoot(host, DOMShadowRootMode::kOpen);
+    let slot = tree.CreateElementDefault(DOMNamespace::kHTML, "slot".into());
+    tree.AppendChild(shadow, slot);
+    let fallback = tree.CreateElementDefault(DOMNamespace::kHTML, "b".into());
+    tree.AppendChild(slot, fallback);
+    let document: &dyn IStyleDocument = tree;
+    assert_eq!(document.Traverse(host, ShadowRoot).First(), Some(shadow));
+    assert_eq!(document.Traverse(child, Parent).First(), Some(host));
+    assert_eq!(document.Traverse(host, Children).AsSlice(), &[child]);
+    assert_eq!(document.Traverse(slot, Children).AsSlice(), &[fallback]);
+    assert_eq!(document.Traverse(slot, AssignedNodes).AsSlice(), &[child]);
+    assert_eq!(document.Traverse(child, AssignedSlot).First(), Some(slot));
+    assert_eq!(document.Traverse(child, FlatParent).First(), Some(slot));
+    assert_eq!(document.Traverse(slot, FlatParent).First(), Some(host));
+    assert_eq!(document.Traverse(fallback, FlatParent).First(), None);
+    assert_eq!(document.Traverse(shadow, ShadowHost).First(), Some(host));
+}
+
+#[test]
+fn standalone_host_recalculates_without_a_browser_document() {
+    use crate::embedder::{
+        IStandaloneStyleDocument, IStyleDocument, IStyleInvalidation, IStyleSheets,
+        StyleDocumentContext, StyleNodeFlags, StyleNodeState, StyleNodeView, StyleNodes, StyleRelation,
+    };
+    use dom::persistent_document::DOMNode;
+
+    // The host owns a linear tree. Detached nodes have no parent or child
+    // links, so descendant matching must follow the host's Traverse edges.
+    struct Tree {
+        context: StyleDocumentContext,
+        nodes: Vec<DOMNode>,
+        subject: StyleNodeFlags,
+        styles: Vec<Option<ResolvedNodeStyle>>,
+        collections: Cell<usize>,
+    }
+    impl IStandaloneStyleDocument for Tree {
+        fn Context(&self) -> &StyleDocumentContext {
+            &self.context
+        }
+        fn ContextMut(&mut self) -> &mut StyleDocumentContext {
+            &mut self.context
+        }
+        fn Len(&self) -> usize {
+            self.nodes.len()
+        }
+        fn TextUTF16(&self, _: usize) -> &[u16] {
+            &[]
+        }
+    }
+    impl IStyleDocument for Tree {
+        fn GetDirtyTraverser(&self) -> dom::style_document::StyleDirtyTraverser<'_> {
+            self.context.changes.DirtyTraverser(self)
+        }
+        fn ClearDirty(&mut self) {
+            self.context.changes.ClearStyleDirty();
+        }
+        fn StyleSheets(&self) -> Vec<(usize, &CSSStyleSheet)> {
+            self.collections.set(self.collections.get() + 1);
+            self.context.sheets.iter().map(|s| (0, s)).collect()
+        }
+        fn Root(&self) -> usize {
+            0
+        }
+        fn Traverse(&self, i: usize, edge: StyleRelation) -> StyleNodes<'_> {
+            StyleNodes::Single(match edge {
+                StyleRelation::Parent | StyleRelation::FlatParent | StyleRelation::LayoutParent => i.checked_sub(1),
+                StyleRelation::LayoutFirstChild | StyleRelation::LayoutLastChild => (i + 1 < self.Len()).then_some(i + 1),
+                StyleRelation::Children => (i + 1 < self.Len()).then_some(i + 1),
+                _ => None,
+            })
+        }
+        fn Query(&self, i: usize) -> StyleNodeView<'_> {
+            let flags = if i == 3 { self.subject } else { StyleNodeFlags::default() };
+            self.context.NodeView(&self.nodes[i], self.styles[i].as_ref(), flags)
+        }
+        fn SetComputedStyle(
+            &mut self,
+            i: usize,
+            style: Option<ResolvedNodeStyle>,
+            _: Option<StyleUpdateImpact>,
+        ) {
+            self.styles[i] = style;
+        }
+    }
+    let _heap = foundation::LayoutHeapScope::new();
+    let nodes = ["#document", "html", "body", "div"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let (kind, ns) = if i == 0 {
+                (DOMNodeType::kDocument, DOMNamespace::kNone)
+            } else {
+                (DOMNodeType::kElement, DOMNamespace::kHTML)
+            };
+            DOMNode::ForStyle(10 + i as u64, kind, ns, name.into(), String::new(), vec![])
+        })
+        .collect();
+    let mut tree = Tree {
+        context: Default::default(),
+        nodes,
+        subject: StyleNodeFlags::default(),
+        styles: (0..4).map(|_| None).collect(),
+        collections: Cell::new(0),
+    };
+    let sheet = crate::ParseCSSIn(
+        "body > div { width: 19px } div:hover { width: 27px }",
+        tree.StyleSheetAllocators(),
+    );
+    tree.AppendStyleSheet(sheet);
+    let source = Rc::new(RefCell::new(tree));
+    let inputs = Rc::new(StyleEnvironment::default());
+    let weak = Rc::downgrade(&source);
+    let mut engine = DocumentStyleEngine::new(weak, inputs.clone(), Default::default());
+    let engine: &mut dyn IStyleEngine = &mut engine;
+    engine.RecalcStyle().unwrap();
+    let width = || {
+        source
+            .borrow()
+            .Query(3)
+            .style
+            .unwrap()
+            .ComputedStyle()
+            .unwrap()
+            .Width()
+            .Pixels()
+    };
+    assert_eq!(width(), 19.);
+    assert_eq!(source.borrow().collections.get(), 1);
+    let read = source.borrow();
+    assert!(engine.RecalcStyle().unwrap().impact.IsEmpty());
+    drop(read);
+    source.borrow_mut().subject.Set(StyleNodeState::Hover, true);
+    source.borrow_mut().InvalidateAllStyles();
+    engine.RecalcStyle().unwrap();
+    assert_eq!(width(), 27.);
+    assert_eq!(source.borrow().collections.get(), 1);
+    source.borrow_mut().subject.Set(StyleNodeState::Hover, false);
+    let sheet = crate::ParseCSSIn(
+        "body > div { width: 31px }",
+        source.borrow().StyleSheetAllocators(),
+    );
+    source.borrow_mut().AppendStyleSheet(sheet);
+    engine.RecalcStyle().unwrap();
+    assert_eq!(width(), 31.);
+    assert_eq!(source.borrow().collections.get(), 2);
+}
+
+
+#[test]
+fn dirty_traverser_borrows_pending_changes_until_publication() {
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML(
+        "<!doctype html><style>.wide { width: 55px }</style><div id=target></div>",
+    );
+    let index = node(&owner, "target");
+    let mut engine = DocumentStyleEngine::for_document(&owner, Default::default(), Default::default());
+    update(&mut engine, &mut owner);
+    attribute(&mut owner, index, "class", "wide");
+    let dirty = owner.GetDirtyTraverser();
+    assert!(!dirty.GlobalInputsChanged());
+    let mut found = false;
+    for change in dirty {
+        found |= matches!(change, dom::style_state::StyleDirtyNode::Change(StyleChange::AttributeValue(n)) if *n == index);
+    }
+    assert!(found);
+    assert!(owner.GetDirtyTraverser().HasNodeChanges());
+    update(&mut engine, &mut owner);
+    assert!(!owner.GetDirtyTraverser().HasNodeChanges());
+    assert_eq!(style(&owner, index).Width().Pixels(), 55.);
+}
+
+
+#[test]
+fn full_dirty_traversal_is_lazy_and_style_ack_preserves_downstream_work() {
+    use dom::style_state::StyleDirtyNode;
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><body><div id=target>text</div></body>");
+    let index = node(&owner, "target");
+    let tree = owner.GetDocumentMut();
+    let id = tree.Node(index).Id();
+    let orphan = tree.CreateElementDefault(DOMNamespace::kHTML, "aside".into());
+    tree.InvalidateAllStyles();
+    let mut elements = Vec::new();
+    for item in tree.GetDirtyTraverser() {
+        let StyleDirtyNode::Recalc(i) = item else { panic!("expected an element") };
+        elements.push(i);
+    }
+    assert!(elements.contains(&index));
+    assert!(!elements.contains(&orphan));
+    assert!(elements.iter().all(|&i| tree.ElementHandle(i).is_some()));
+    tree.StyleStateMut().layout_style_nodes.insert(id);
+    tree.StyleStateMut().paint_style_nodes.insert(id);
+    tree.ClearDirty();
+    assert_eq!(tree.GetDirtyTraverser().into_iter().count(), 0);
+    assert!(tree.StyleState().layout_style_nodes.contains(&id));
+    assert!(tree.StyleState().paint_style_nodes.contains(&id));
+}
+
+#[test]
+fn recalc_flags_skip_clean_siblings_and_survive_an_interrupted_pass() {
+    use ::recalc::{
+        engine::StyleRecalcEngine,
+        traversal::{RecalcParent, RecalcWalk},
+    };
+    use style_invalidation::style_recalc_root::StyleRecalcRoot;
+    let _heap = foundation::LayoutHeapScope::new();
+    let html = format!(
+        "<!doctype html><main>{}<section id=parent><b id=target></b></section><i id=other></i></main>",
+        "<span></span>".repeat(256)
+    );
+    let owner = html_parser::html_parser::ParseHTML(&html);
+    let target = node(&owner, "target");
+    let parent = node(&owner, "parent");
+    let other = node(&owner, "other");
+    let document = owner.GetDocument();
+    let root = StyleRecalcRoot::new(document, [target].into_iter().collect());
+    assert!(document.Node(target).NeedsStyleRecalc());
+    assert!(document.Node(parent).ChildNeedsStyleRecalc());
+    assert!(!document.Node(other).IsDirtyForStyleRecalc());
+    let entry = root.Root().unwrap();
+    let mut walk = RecalcWalk::new(
+        &StyleRecalcEngine, document, entry, document.FlatTreeParentElement(entry), false,
+    );
+    let mut visited = Vec::new();
+    while let Some((index, _)) = walk.Pop() {
+        visited.push(index);
+        walk.RecalcDescendantStyles(document, index, RecalcParent::default());
+    }
+    assert_eq!(visited, [target]);
+    assert_eq!(walk.children_probed, 0);
+    assert!((0..document.NodeCount()).all(|i| !document.Node(i).IsDirtyForStyleRecalc()));
+
+    let root = StyleRecalcRoot::new(document, [target, other].into_iter().collect());
+    let entry = root.Root().unwrap();
+    let mut walk = RecalcWalk::new(
+        &StyleRecalcEngine, document, entry, document.FlatTreeParentElement(entry), false,
+    );
+    while let Some((index, _)) = walk.Pop() {
+        if index == target { break; }
+        walk.RecalcDescendantStyles(document, index, RecalcParent::default());
+    }
+    root.Abort(document);
+    assert!((0..document.NodeCount()).all(|i| !document.Node(i).IsDirtyForStyleRecalc()));
 }

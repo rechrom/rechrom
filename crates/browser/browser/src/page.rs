@@ -1187,7 +1187,7 @@ impl PageState {
 }
 
 // The frame environment's change points into each Document's StyleEngine
-// (StyleMutation::{ThemeChanged, MediaChanged}). Each
+// (StyleEnvironment::SetFrameMedia). Each
 // writer of an underlying fact (LocalFrameView size, device scale and zoom,
 // preferred color scheme, forced colors) calls the matching method right
 // after its write, as Blink's writers call StyleEngine::
@@ -1220,15 +1220,10 @@ impl PageState {
             };
             // The frame's media facts carry LayoutTheme's platform inputs;
             // StyleEngine restyles only on a real change.
-            let Some(style) = &doc.style else { continue };
+            if doc.style.is_none() { continue; }
             let facts = frame.MediaFacts(self);
-            let invalidation = style.borrow_mut().UpdateFrame(
-                style::mutation::StyleFrameUpdate::FrameMediaChanged(&facts),
-            );
-            if invalidation.style {
+            if doc.StyleInputs().SetFrameMedia(&facts) {
                 doc.document.borrow().GetDocument().Lifecycle().ScheduleVisualUpdate();
-            }
-            if invalidation.needs_lifecycle() {
                 frame.ScheduleVisualUpdate();
             }
         }

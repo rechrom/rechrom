@@ -30,7 +30,7 @@ fn dom_attr_custom_inheritance_and_mutation_reach_computed_style_computed_style(
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#parent{--size:attr(DATA-SIZE px,7px);width:var(--size)}#child{width:var(--size);height:attr(data-size px);padding-top:attr(missing px,5px)}"));
     let parent = node(&owner, "parent");
     let child = node(&owner, "child");
-    let mut engine = StyleEngine::new(&owner, Default::default());
+    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -75,7 +75,7 @@ fn invalid_attr_uses_typed_fallback_and_computed_style_unset() {
         html_parser::html_parser::ParseHTML("<div id=target data-size=12px data-ratio=.25></div>");
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#target{width:attr(data-size px,19px);height:attr(absent px);opacity:attr(data-ratio number);padding-top:attr(absent px,)}"));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::new(&owner, Default::default());
+    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),

@@ -126,7 +126,7 @@ pub(super) struct RetainedResolverRuleSets {
 /// an adopted sheet's trigger is its adopting shadow host; otherwise the
 /// owner node's parent (or shadow host) element.
 pub(super) fn ActiveSheetImplicitScopeTrigger(
-    document: &Document,
+    document: &StyleDocument,
     sheet: &CSSStyleSheet,
     tree_scope_root: Option<usize>,
 ) -> Option<usize> {
@@ -142,7 +142,7 @@ pub(super) fn ActiveSheetImplicitScopeTrigger(
 // Layout owns the renderer input projection. Style passes the same immutable
 // Chromium ComputedStyle owner across this boundary and retains no separate
 // conversion algorithm.
-pub(super) fn DocumentParserMode(document: &Document) -> CSSParserMode {
+pub(super) fn DocumentParserMode(document: &StyleDocument) -> CSSParserMode {
     if document.GetCompatibilityMode() == dom::persistent_document::CompatibilityMode::kQuirks {
         CSSParserMode::kHTMLQuirksMode
     } else {
@@ -151,7 +151,7 @@ pub(super) fn DocumentParserMode(document: &Document) -> CSSParserMode {
 }
 
 pub(super) fn ExpectedSheetParserMode(
-    document: &Document,
+    document: &StyleDocument,
     origin: CascadeOrigin,
 ) -> Option<CSSParserMode> {
     match origin {
@@ -219,7 +219,7 @@ impl DocumentStyleEngine {
 
     pub(super) fn SynchronizeTypedSheets(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         sheets: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
     ) {
         self.InvalidateSynchronizedStyleSheets();
@@ -274,7 +274,7 @@ impl DocumentStyleEngine {
             };
             let parsed = if document
                 .FindNodeById(sheet.owner_node_id)
-                .is_some_and(|index| document.Node(index).IsStyleElement())
+                .is_some_and(|index| document.Query(index).node.IsStyleElement())
             {
                 // Parser-delivered sheets already carry a typed backing and
                 // bypass SynchronizeStyleSheets. They must consume the same
@@ -335,7 +335,7 @@ impl DocumentStyleEngine {
     // table fusion remains a source TODO. Owner media is outside RuleSet.
     pub(super) fn SynchronizeFontFeatureValues(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         media: &MediaValuesCachedData,
         sheets: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
         sheet_scopes: &[Option<usize>],
@@ -395,7 +395,7 @@ impl DocumentStyleEngine {
     /// (InvalidateSynchronizedStyleSheets).
     pub(super) fn ActiveResolverRuleSets(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         media: &MediaValuesCachedData,
         active_sheets: &SheetList,
         active_sheet_scopes: &ScopeList,
@@ -455,7 +455,7 @@ impl DocumentStyleEngine {
     /// retained RuleSet enters the resolver.
     pub(super) fn ResolverRuleSets(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         media: &MediaValuesCachedData,
         sheets: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
         sheet_scopes: &[Option<usize>],
@@ -589,7 +589,7 @@ impl DocumentStyleEngine {
 
     // cpp: HTMLStyleElement::ProcessStyleSheet; StyleEngine::UpdateActiveStyleSheets.
     // CSSOM owns the parsed sheets; owner-node replacement preserves source order.
-    pub(super) fn SynchronizeStyleSheets(&mut self, document_owner: &mut Document) {
+    pub(super) fn SynchronizeStyleSheets(&mut self, document_owner: &mut StyleDocument) {
         let mut trace = browser_tracing::span("style_rules", "StyleEngine.SynchronizeStyleSheets");
         self.inline_sheet_contents
             .retain(|_, contents| contents.strong_count() != 0);
@@ -598,17 +598,17 @@ impl DocumentStyleEngine {
         // StyleElement::Process and StyleSheetCandidateNode changes are already
         // recorded by DOM. Discover new candidates only in inserted subtrees;
         // text/media/type edits revisit their existing style owner directly.
-        let state = document.StyleState();
-        let mut stack = if state.all_dirty {
-            vec![document.Root()]
+        let state = document.GetDirtyTraverser();
+        let mut stack = if state.GlobalInputsChanged() {
+            vec![IStyleDocument::Root(document)]
         } else {
             state
-                .inserted_style_subtrees
+                .InsertedStyleSubtrees()
                 .iter()
                 .copied()
                 .chain(
                     state
-                        .dirty_style_elements
+                        .DirtyStyleElements()
                         .iter()
                         .filter_map(|&id| document.FindNodeById(id)),
                 )
@@ -621,14 +621,14 @@ impl DocumentStyleEngine {
             if !visited.insert(index) {
                 continue;
             }
-            let node = document.Node(index);
+            let node = document.Query(index).node;
             if node.IsStyleElement() && document.NeedsStyleSheetParsing(node.Id()) {
-                fn text(document: &Document, index: usize, result: &mut String) {
-                    let node = document.Node(index);
+                fn text(document: &StyleDocument, index: usize, result: &mut String) {
+                    let node = document.Query(index).node;
                     if node.Type() == DOMNodeType::kText {
                         result.push_str(node.Data())
                     }
-                    for &child in node.Children() {
+                    for &child in document.Traverse(index, StyleRelation::Children).AsSlice() {
                         text(document, child, result)
                     }
                 }
@@ -652,11 +652,11 @@ impl DocumentStyleEngine {
                     // serialization.cc:783-824's staging Document must retain its parser
                     // profile: CSSParserImpl rejects @import in this context.
                     // The ordinary inline-sheet cache has a different context.
-                    fn collect_utf16(document: &Document, index: usize, result: &mut Vec<u16>) {
-                        if document.Node(index).Type() == DOMNodeType::kText {
+                    fn collect_utf16(document: &StyleDocument, index: usize, result: &mut Vec<u16>) {
+                        if document.Query(index).node.Type() == DOMNodeType::kText {
                             result.extend_from_slice(document.CharacterDataUTF16Slice(index));
                         }
-                        for &child in document.Node(index).Children() {
+                        for &child in document.Traverse(index, StyleRelation::Children).AsSlice() {
                             collect_utf16(document, child, result);
                         }
                     }
@@ -689,13 +689,13 @@ impl DocumentStyleEngine {
                 }
                 sheets.push(sheet);
             }
-            for &child in node.Children().iter().rev() {
+            for &child in document.Traverse(index, StyleRelation::Children).AsSlice().iter().rev() {
                 stack.push(child)
             }
             // cpp: style_engine.cc:290-316,648-725. Shadow-root candidate
             // nodes feed that root's own StyleSheetCollection; the root is
             // not an ordinary child of its host.
-            if let Some(shadow_root) = document.ShadowRoot(index) {
+            if let Some(shadow_root) = document.Traverse(index, StyleRelation::ShadowRoot).First() {
                 stack.push(shadow_root);
             }
         }
@@ -710,13 +710,13 @@ impl DocumentStyleEngine {
 impl DocumentStyleEngine {
     pub(super) fn ActiveStyleSheetsForRequest(
         &mut self,
-        document_owner: &mut Document,
+        document_owner: &mut StyleDocument,
         ua: UserAgentStyleSheetInput<'_>,
     ) -> Result<(SheetList, ScopeList, bool), DocumentStyleError> {
-        let state = document_owner.StyleState();
-        if state.all_dirty
-            || !state.dirty_style_elements.is_empty()
-            || !state.inserted_style_subtrees.is_empty()
+        let state = document_owner.GetDirtyTraverser();
+        if state.GlobalInputsChanged()
+            || !state.DirtyStyleElements().is_empty()
+            || !state.InsertedStyleSubtrees().is_empty()
         {
             self.SynchronizeStyleSheets(document_owner);
         }
@@ -736,7 +736,7 @@ impl DocumentStyleEngine {
     // new medium only after the selected sheet engine completes both passes.
     pub(super) fn FinishActiveStyleSheets(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         sheets: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
         media: &MediaValuesCachedData,
         viewport_only: bool,

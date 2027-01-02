@@ -25,7 +25,7 @@ impl IsolatedSVGDocument {
     pub(super) fn UpdateStyle(&mut self) -> io::Result<()> {
         loop {
             self.style_engine
-                .Update(&mut self.document)
+                .RecalcStyleForDocument(&mut self.document)
                 .map_err(|error| io::Error::other(error.to_string()))?;
             let update = self.style_engine.TakePendingAnimationUpdate();
             if update.IsEmpty() {

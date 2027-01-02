@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
+use dom::style_document::{StyleNodeState, StyleRelation};
 use dom::persistent_document::{DOMInputType, DOMNamespace};
-use dom::Document;
+use dom::style_document::StyleDocument;
 use layout_style::style::appearance::AppearanceValue;
 use layout_style::style::computed_style::ComputedStyleBuilder;
 use layout_style::style::computed_style_initial_values::ComputedStyleInitialValues;
@@ -11,7 +12,7 @@ use style_values::{EDisplay, EInlineBlockBaselineEdge};
 /// retains the no-theme cases. The implementation sets effective appearance
 /// and any control-specific sizing on this builder.
 pub struct ControlAppearanceContext<'a> {
-    pub document: &'a Document,
+    pub document: &'a StyleDocument,
     element: usize,
     pub builder: &'a mut ComputedStyleBuilder,
     pub inner_spin_button_width_dip: i32,
@@ -20,7 +21,7 @@ pub struct ControlAppearanceContext<'a> {
 impl<'a> ControlAppearanceContext<'a> {
     /// The adjuster has already established a concrete element with appearance.
     pub fn new(
-        document: &'a Document,
+        document: &'a StyleDocument,
         element: usize,
         builder: &'a mut ComputedStyleBuilder,
         inner_spin_button_width_dip: i32,
@@ -51,22 +52,23 @@ pub struct ControlAppearanceEngine;
 
 // cpp: layout_theme.cc:84-125 AutoAppearanceFor and the concrete
 // InputTypeView::AutoAppearance overrides.
-fn AutoAppearanceFor(document: &Document, element: usize) -> Result<AppearanceValue, ()> {
-    let node = document.Node(element);
+fn AutoAppearanceFor(document: &StyleDocument, element: usize) -> Result<AppearanceValue, ()> {
+    let view = document.Query(element);
+    let node = view.node;
     if node.Namespace() != DOMNamespace::kHTML {
         return Ok(AppearanceValue::kNone);
     }
     // layout_theme.cc:100-102: IsA<SpinButtonElement>(element). The text
     // field's UA-shadow spin button carries its constructor identity
     // (TextFieldInputType::CreateShadowSubtree).
-    if document.TextFieldSpinButtonHost(element).is_some() {
+    if document.Traverse(element, StyleRelation::TextFieldSpinButtonHost).First().is_some() {
         return Ok(AppearanceValue::kInnerSpinButton);
     }
     // layout_theme.cc AutoAppearanceFor: a user-agent shadow element whose id
     // is shadow_element_names::kIdSearchClearButton ("search-clear", the
     // search field's SearchFieldCancelButtonElement) is
     // kSearchFieldCancelButton, whose AdjustStyle sizes it from the font.
-    if document.SearchCancelButtonHost(element).is_some() {
+    if document.Traverse(element, StyleRelation::SearchCancelButtonHost).First().is_some() {
         return Ok(AppearanceValue::kSearchFieldCancelButton);
     }
     Ok(match node.Name() {
@@ -75,13 +77,13 @@ fn AutoAppearanceFor(document: &Document, element: usize) -> Result<AppearanceVa
         "progress" => AppearanceValue::kProgressBar,
         "textarea" => AppearanceValue::kTextArea,
         "select" => {
-            if document.SelectUsesMenuList(element) {
+            if view.Has(StyleNodeState::MenuList) {
                 AppearanceValue::kMenulist
             } else {
                 AppearanceValue::kListbox
             }
         }
-        "input" => match document.InputType(element).ok_or(())? {
+        "input" => match node.InputType().ok_or(())? {
             DOMInputType::kButton | DOMInputType::kReset | DOMInputType::kSubmit => {
                 AppearanceValue::kPushButton
             }
@@ -190,7 +192,7 @@ impl IControlAppearanceEngine for ControlAppearanceEngine {
                     }
                 }
                 kTextField => {
-                    if document.InputType(element) == Some(DOMInputType::kSearch) {
+                    if document.Query(element).node.InputType() == Some(DOMInputType::kSearch) {
                         original
                     } else {
                         auto

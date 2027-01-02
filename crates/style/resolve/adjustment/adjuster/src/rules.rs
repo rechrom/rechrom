@@ -52,7 +52,7 @@ pub fn AdjustStyleForZIndex(builder: &mut ComputedStyleBuilder, layout_parent: &
 pub fn AdjustEffectiveTouchAction(
     builder: &mut ComputedStyleBuilder,
     parent: &ComputedStyle,
-    document: &dom::Document,
+    document: &dom::style_document::StyleDocument,
     element: Option<usize>,
 ) {
     use dom::persistent_document::DOMNamespace;
@@ -68,7 +68,7 @@ pub fn AdjustEffectiveTouchAction(
         builder.SetEffectiveTouchAction(Action::kAuto);
         return;
     }
-    let node = document.Node(element);
+    let node = document.Query(element).node;
     if matches!(builder.Display(), EDisplay::kNone | EDisplay::kContents)
         || builder.IsDisplayTableRowOrColumnType()
         || (builder.IsNonAtomicInlineDisplayType()

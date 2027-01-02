@@ -1,5 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! EditingStyle/StyleChange operations consumed by translated ApplyStyleCommand.
+use dom::style_document::StyleRelation;
 use style_parser::css_value::ValueRef;
 use super::*;
 use std::rc::Rc;
@@ -7,17 +8,17 @@ use cssom::editing_style::{
     ApplyStyleChange, ApplyStyleConflict, ApplyStyleExtraction as Extract,
     ApplyStyleOperation as Op, ApplyStyleResult as Out,
 };
-fn Mode(d: &dom::Document) -> crate::parser::css_parser_mode::CSSParserMode {
+fn Mode(d: &dom::style_document::StyleDocument) -> crate::parser::css_parser_mode::CSSParserMode {
     if d.GetCompatibilityMode() == dom::persistent_document::CompatibilityMode::kQuirks {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLQuirksMode
     } else {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode
     }
 }
-fn Empty(d: &dom::Document) -> ComputedPropertySet {
+fn Empty(d: &dom::style_document::StyleDocument) -> ComputedPropertySet {
     ComputedPropertySet::new(Mode(d))
 }
-fn Node(d: &dom::Document, id: u64) -> Result<usize, Error> {
+fn Node(d: &dom::style_document::StyleDocument, id: u64) -> Result<usize, Error> {
     d.FindNodeById(id).ok_or(Error::MissingStyle)
 }
 fn Name(name: &str) -> foundation::QualifiedName {
@@ -76,12 +77,12 @@ fn Equivalent(n: &str) -> Option<(P, V)> {
     })
 }
 fn ImplicitValue(
-    document: &dom::Document,
+    document: &dom::style_document::StyleDocument,
     node: usize,
     attribute: &str,
     property: P,
 ) -> Result<Option<ValueRef>, Error> {
-    let Some(attribute) = document.Node(node).FindAttribute(attribute) else {
+    let Some(attribute) = document.Query(node).node.FindAttribute(attribute) else {
         return Ok(None);
     };
     if property == P::kFontSize {
@@ -99,7 +100,7 @@ fn ImplicitValue(
     }
     if property == P::kUnicodeBidi {
         return Ok(Some(values::identifier(
-            if document.Node(node).IsHTMLElement("bdo") {
+            if document.Query(node).node.IsHTMLElement("bdo") {
                 V::kBidiOverride
             } else {
                 V::kIsolate
@@ -126,7 +127,7 @@ fn ImplicitValue(
     }
 }
 fn Conflicts(
-    document: &dom::Document,
+    document: &dom::style_document::StyleDocument,
     node: usize,
     declaration: &CSSInlineStyle,
     matching: bool,
@@ -134,7 +135,7 @@ fn Conflicts(
     preserve: bool,
 ) -> Result<ApplyStyleConflict, Error> {
     let source = Properties(declaration)?;
-    let n = document.Node(node);
+    let n = document.Query(node).node;
     let mut extracted = Empty(document);
     let mut implicit_element = false;
     if let Some((p, v)) = Equivalent(n.Name()) {
@@ -212,7 +213,7 @@ fn Conflicts(
     })
 }
 fn Change(
-    document: &dom::Document,
+    document: &dom::style_document::StyleDocument,
     node: usize,
     declaration: CSSInlineStyle,
     originals: &[(P, V, foundation::QualifiedName)],
@@ -220,7 +221,7 @@ fn Change(
 ) -> Result<ApplyStyleChange, Error> {
     let computed = Capture(
         document,
-        StyledNode(document, document.Node(node).Id()).ok_or(Error::MissingStyle)?,
+        StyledNode(document, document.Query(node).node.Id()).ok_or(Error::MissingStyle)?,
         true,
         true,
     )?;
@@ -385,7 +386,7 @@ fn Change(
     })
 }
 fn LegacyFontSize(
-    document: &dom::Document,
+    document: &dom::style_document::StyleDocument,
     node: usize,
     value: &values::Value,
     always: bool,
@@ -393,7 +394,7 @@ fn LegacyFontSize(
     use layout_style::css::font_size_functions::{
         self as size, FontSizeDocumentInputs, FontSizeSettings,
     };
-    let mono = Style(document, StyledNode(document, document.Node(node).Id())?)
+    let mono = Style(document, StyledNode(document, document.Query(node).node.Id())?)
         .ok()?
         .GetFontDescription()
         .IsMonospace();
@@ -443,7 +444,7 @@ fn LegacyFontSize(
         _ => None,
     }
 }
-pub fn QueryApplyEditingStyle(document: &dom::Document, operation: Op) -> Result<Out, Error> {
+pub fn QueryApplyEditingStyle(document: &dom::style_document::StyleDocument, operation: Op) -> Result<Out, Error> {
     RequireEnabled()?;
     Ok(match operation {
         Op::Empty => Out::Declaration(Retain(Empty(document), Mode(document))),
@@ -556,7 +557,7 @@ pub fn QueryApplyEditingStyle(document: &dom::Document, operation: Op) -> Result
                                 break;
                             }
                         }
-                        current = document.Node(index).Parent();
+                        current = document.Traverse(index, StyleRelation::Parent).First();
                     }
                 }
             }

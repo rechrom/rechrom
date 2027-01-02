@@ -356,7 +356,7 @@ fn style_engine_cascade_variables_css_wide_and_computed_style_length_conversion(
         "<div id=p style='font-size:20px;rule-inset:-2em 20% / overlap-join calc(3px + 4%);column-rule-inset-cap-end:7px'><div id=c style='font-size:10px;rule-inset:inherit'></div><div id=i style='rule-inset:initial'></div><div id=u style='rule-inset:unset'></div><div id=none></div></div><div id=v style='--insets:1px 2px / 3px 4px;rule-inset:var(--insets);rule-inset-start:9%;column-rule-inset-end:overlap-join;row-rule-inset-cap:5px !important;row-rule-inset-cap:6px;rule:2px solid red;direction:rtl;writing-mode:vertical-rl'></div><div id=layer></div>");
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS(
         "@layer early,late;@layer early{#layer{rule-inset:8px}}@layer late{#layer{rule-inset:10px;rule-inset:revert-layer}}"));
-    let mut engine = StyleEngine::new(&owner, Default::default());
+    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
     engine
         .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])
         .unwrap();

@@ -1,6 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
+use dom::style_document::StyleRelation;
 use cssom::css_style_sheet::CSSStyleSheet;
-use dom::Document;
+use dom::style_document::StyleDocument;
 use foundation::TrustedIdentityHashMap;
 use layout_style::style::computed_style_constants::PseudoIdFlags;
 use std::{
@@ -60,7 +61,7 @@ pub struct RuleSetInvalidationEngine;
 /// A batch can contain document rules, shadow scopes or both. The old sheet
 /// owners remain live until the document commits the new active list.
 pub struct RuleSetInvalidationContext<'a> {
-    document: &'a Document,
+    document: &'a StyleDocument,
     active: &'a RuleSetChanges,
     sheets: &'a InvalidationRuleSets<'a>,
     selectors: &'a RefCell<SelectorDocumentState>,
@@ -71,7 +72,7 @@ pub struct RuleSetInvalidationContext<'a> {
 
 impl<'a> RuleSetInvalidationContext<'a> {
     pub fn new(
-        document: &'a Document,
+        document: &'a StyleDocument,
         active: &'a RuleSetChanges,
         sheets: &'a InvalidationRuleSets<'a>,
         selectors: &'a RefCell<SelectorDocumentState>,
@@ -90,7 +91,7 @@ impl<'a> RuleSetInvalidationContext<'a> {
         }
     }
 
-    pub fn GetDocument(&self) -> &'a Document {
+    pub fn GetDocument(&self) -> &'a StyleDocument {
         self.document
     }
 
@@ -135,7 +136,7 @@ impl<'a> RuleSetInvalidationContext<'a> {
     /// Only add subjects. Earlier DOM invalidations must survive this pass.
     pub fn SetNeedsStyleRecalc(&mut self, element: dom::Element) {
         if let Some(index) = element
-            .Index(self.document)
+            .StyleIndex(self.document)
             .filter(|&i| ConnectedElement(self.document, i))
         {
             self.dirty.insert(index);
@@ -329,7 +330,7 @@ impl RuleSetInvalidationEngine {
             }
         }
         for &index in elements {
-            let Some(style) = context.document.ResolvedStyleFor(index)
+            let Some(style) = context.document.Query(index).style
                 .and_then(|style| unsafe { style.computed_style_owner.Get().as_ref() })
             else { continue };
             if let Some(kind) = unsafe { style.ListStyleType().Get().as_ref() } {
@@ -444,7 +445,7 @@ impl RuleSetInvalidationEngine {
                     // no old rule effects to retain. Chromium still
                     // tests the changed RuleSets on that element, but
                     // does not manufacture a recalc for missing style.
-                    let old_style = document.ResolvedStyleFor(index);
+                    let old_style = document.Query(index).style;
                     // A pure viewport media change has no selector-state
                     // mutation to preserve. The diff RuleSet above
                     // tested both the entering and leaving rules against
@@ -456,7 +457,7 @@ impl RuleSetInvalidationEngine {
                     // change and the current tree cannot prove the old
                     // selector state by itself.
                     let missing_old_match = (!active.media_rule_sets_changed
-                        || !document.StyleState().changes.is_empty())
+                        || document.GetDirtyTraverser().HasNodeChanges())
                         && old_style.is_some()
                         && !context.matches.contains_key(&index);
                     let old_highlight = old_style
@@ -513,7 +514,7 @@ impl RuleSetInvalidationEngine {
 // rules can also reach nested scopes, so descendants of a changed scope are
 // visited without widening the fallback to unrelated document elements.
 fn InvalidateChangedTreeScopes(
-    document: &Document,
+    document: &StyleDocument,
     changed_scopes: &HashSet<usize>,
     targets: &mut HashSet<usize>,
 ) {
@@ -539,7 +540,7 @@ fn InvalidateChangedTreeScopes(
                 break true;
             }
             ancestor_scope = document
-                .ShadowHost(candidate)
+                .Traverse(candidate, StyleRelation::ShadowHost).First()
                 .map(|host| document.TreeScopeRoot(host));
         };
         if !exposed_to_change {
@@ -547,19 +548,19 @@ fn InvalidateChangedTreeScopes(
         }
         AddSubtree(document, scope, targets);
         if changed_scopes.contains(&scope) {
-            if let Some(host) = document.ShadowHost(scope) {
+            if let Some(host) = document.Traverse(scope, StyleRelation::ShadowHost).First() {
                 targets.insert(host);
             }
             let slotted = slotted_by_scope.get_or_insert_with(|| {
                 let mut map: HashMap<usize, Vec<usize>> = HashMap::new();
                 for candidate in ConnectedElements(document) {
-                    let mut slot = document.AssignedSlot(candidate);
+                    let mut slot = document.Traverse(candidate, StyleRelation::AssignedSlot).First();
                     while let Some(current) = slot {
                         let scopes = map.entry(document.TreeScopeRoot(current)).or_default();
                         if scopes.last() != Some(&candidate) {
                             scopes.push(candidate);
                         }
-                        slot = document.AssignedSlot(current);
+                        slot = document.Traverse(current, StyleRelation::AssignedSlot).First();
                     }
                 }
                 map

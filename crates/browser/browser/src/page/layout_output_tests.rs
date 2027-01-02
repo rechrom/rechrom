@@ -270,7 +270,7 @@ fn navigation_engines() -> PageRendering {
 
 fn styled_engines() -> PageRendering {
     let mut rendering = navigation_engines();
-    let style = crate::style_instances(&rendering.initial.document.borrow(), Default::default());
+    let style = crate::style_instances(rendering.initial.document.arena(), Default::default());
     rendering.initial.SetTestStyle(style);
     rendering
 }
@@ -403,16 +403,17 @@ fn navigation_shares_the_loader_dom_without_visual_services() {
 
 #[test]
 fn initial_engines_are_the_supplied_instances_and_commits_replace_them() {
+    use document::engine::IDocumentEngine as _;
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         let document = Rc::new(DocumentEngine::default());
-        let (style, new_style) = crate::style_instances(&document.borrow(), Default::default());
+        let (style, new_style, inputs) = crate::style_instances(document.arena(), Default::default());
         let (layout, create) = crate::layout_instances(crate::CreateLayoutRegistry(), Default::default());
         let animation: Box<dyn crate::IAnimationEngine> =
             Box::new(crate::AnimationEngine::WithoutScript());
         let initial = std::ptr::from_ref(animation.as_ref());
         let rendering = PageRendering::new(
-            DocumentEngines::new(document.clone(), Some((style.clone(), new_style)), Some((layout.clone(), create)), animation),
+            DocumentEngines::new(document.clone(), Some((style.clone(), new_style, inputs)), Some((layout.clone(), create)), animation),
             std::rc::Rc::new(crate::DocumentParserEngine::default()),
             crate::page_resource_fetch_engine(),
             crate::page_decode_engine(Default::default()),
@@ -464,8 +465,8 @@ fn stale_replacement_engines_leave_the_current_document_attached() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         let mut stale_style = navigation_engines();
-        let (style, _) = crate::style_instances(&stale_style.initial.document.borrow(), Default::default());
-        stale_style.initial.SetTestStyle((style.clone(), Rc::new(move |_| style.clone())));
+        let (style, _, inputs) = crate::style_instances(stale_style.initial.document.arena(), Default::default());
+        stale_style.initial.SetTestStyle((style.clone(), Rc::new(move |_, _| style.clone()), inputs));
         let mut stale_layout = styled_engines();
         let (layout, _) = crate::layout_instances(crate::CreateLayoutRegistry(), Default::default());
         stale_layout.initial.SetTestLayout((layout.clone(), Rc::new(move |_| layout.clone())));
@@ -1219,7 +1220,7 @@ fn document_page_styles_child_frames_without_begin_frames() {
         let invalidation = Rc::new(AllElements::default());
         let mut rendering = navigation_engines();
         let style = crate::style_instances(
-            &rendering.initial.document.borrow(),
+            rendering.initial.document.arena(),
             crate::StyleComponents {
                 style_sheets: sheets.clone(),
                 invalidation: invalidation.clone(),

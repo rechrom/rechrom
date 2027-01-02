@@ -825,7 +825,7 @@ impl<'d> StyleResolver<'d, '_> {
     ) -> Option<ValueRef> {
         let attribute = self
             .document
-            .Node(element)
+            .Query(element).node
             .FindAttribute(attribute_name)?;
         let parsed = style_parser::property_parser::ParseProperty(
             CSSPropertyID::kTop,
@@ -960,7 +960,7 @@ impl<'d> StyleResolver<'d, '_> {
         element: usize,
     ) -> Option<RulePropertySetRef> {
         let cache = self.declarations.presentation_attributes.first()?;
-        let node = self.document.Node(element);
+        let node = self.document.Query(element).node;
         let namespace = node.Namespace();
         if namespace != DOMNamespace::kHTML && namespace != DOMNamespace::kSVG {
             return self.CreatePresentationAttributeStyle(element);
@@ -1028,7 +1028,7 @@ impl<'d> StyleResolver<'d, '_> {
         &self,
         element: usize,
     ) -> Option<RulePropertySetRef> {
-        let node = self.document.Node(element);
+        let node = self.document.Query(element).node;
         let has_html_presentation_attribute = node.Namespace() == DOMNamespace::kHTML
             && node.AttributesWithoutUpdate().iter().any(|attribute| {
                 attribute.namespace_uri.is_empty()
@@ -1268,7 +1268,7 @@ impl<'d> StyleResolver<'d, '_> {
         element: usize,
     ) -> Option<RulePropertySetRef> {
         let cache = self.declarations.table_cell_padding.first()?;
-        let node = self.document.Node(element);
+        let node = self.document.Query(element).node;
         if node.Namespace() != DOMNamespace::kHTML || !matches!(node.Name(), "td" | "th") {
             return None;
         }
@@ -1279,7 +1279,7 @@ impl<'d> StyleResolver<'d, '_> {
         let mut ancestor = self.document.FlatTreeParentElement(element);
         let table = loop {
             let index = ancestor?;
-            let candidate = self.document.Node(index);
+            let candidate = self.document.Query(index).node;
             if candidate.IsHTMLElement("table") {
                 break candidate;
             }

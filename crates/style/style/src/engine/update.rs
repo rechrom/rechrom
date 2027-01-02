@@ -1,187 +1,27 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-//! Blink StyleEngine inputs: `Apply(StyleMutation)` for every
-//! outside input, the `Update` / `UpdateForElement` lifecycle entries and the
-//! borrowed `Query` read view. The Set* inputs behind `Apply` stay crate-private.
+//! Frame inputs and the shared style recalculation path.
 #![allow(non_snake_case)]
 use super::*;
 
 impl DocumentStyleEngine {
-    #[cfg(feature = "inspector")]
-    fn EditDeclarations(
-        document: &mut DOM,
-        sheet_id: u64,
-        range: [u32; 4],
-        text: &str,
-    ) -> Result<(usize, usize), &'static str> {
-        let tree = document.GetDocumentMut();
-        let root = tree.Root();
-        let (position, sheet) = tree.StyleSheetsForNodeMut(root)
-            .iter_mut()
-            .enumerate()
-            .find(|(_, sheet)| sheet.Identity() == sheet_id)
-            .ok_or("Unknown style sheet")?;
-        let index = crate::queries::InspectorDeclarationIndex(sheet, range)?;
-        let edit = crate::cssom_rules::SetDeclarations(sheet, &[index as u32], text)
-            .map_err(|_| "Could not edit declarations")?;
-        if edit.changed {
-            tree.MarkCSSOMEditsPending();
-        }
-        Ok((position, index))
-    }
-
-    /// The single input door. Each variant calls the owner method Blink's
-    /// Document/Page call on StyleEngine (see `StyleMutation`); the engine
-    /// keeps the new value and reports only the lifecycle phases it dirtied.
-    pub fn Apply(
-        &mut self,
-        document: &mut DOM,
-        mutation: StyleMutation<'_>,
-    ) -> LifecycleInvalidation {
-        let style_if = |changed: bool| {
-            if changed {
-                LifecycleInvalidation::STYLE
-            } else {
-                LifecycleInvalidation::NONE
-            }
-        };
-        match mutation {
-            #[cfg(feature = "inspector")]
-            StyleMutation::InspectorDeclarations { sheet_id, range, text, result } => {
-                *result = Self::EditDeclarations(document, sheet_id, range, text);
-                if result.is_err() {
-                    return LifecycleInvalidation::NONE;
-                }
-                LifecycleInvalidation {
-                    style: true,
-                    active_style_sheets: true,
-                    ..LifecycleInvalidation::NONE
-                }
-            }
-            StyleMutation::AttachFontEngine(fonts) => {
-                if self.font_selector.FontEngine().is_none() {
-                    self.AttachFontEngine(fonts);
-                }
-                LifecycleInvalidation::NONE
-            }
-            // cpp: style_engine.cc:636-646 StyleEngine::MediaQueryAffectingValueChanged
-            // marks the active sheets dirty; the next UpdateActiveStyle compares
-            // the RuleSets' media results (UpdateForStyleRequest) and Document::
-            // MediaQueryAffectingValueChanged re-evaluates <picture>/srcset
-            // sources, hence the resource qualifiers.
-            StyleMutation::MediaChanged(media) => {
-                if *self.media_values == media {
-                    return LifecycleInvalidation::NONE;
-                }
-                self.media_values = Rc::new(media);
-                LifecycleInvalidation::STYLE_AND_RESOURCES
-            }
-            // cpp: style_engine.cc:1388-1402 StyleEngine::PlatformColorsChanged ->
-            // MarkAllElementsForStyleRecalc (4714-4724): a theme change restyles everything.
-            StyleMutation::ThemeChanged(metrics) => {
-                let changed = self.menu_list_native_theme_metrics != Some(metrics);
-                let had_metrics = self.menu_list_native_theme_metrics.is_some();
-                self.SetMenuListNativeThemeMetrics(metrics);
-                if changed && had_metrics {
-                    document.GetDocumentMut().InvalidateAllStyles();
-                }
-                style_if(changed && had_metrics)
-            }
-            StyleMutation::InteractionStateChanged(state) => style_if(
-                self.SetUserInteractionState(document, state)
-                    .expect("Page StyleEngine belongs to its retained Document"),
-            ),
-            StyleMutation::PageFocusChanged {
-                focused_and_active,
-                page_active,
-            } => style_if(
-                self.SetPageFocusState(document, focused_and_active, page_active)
-                    .unwrap_or_else(|error| panic!("{error}")),
-            ),
-            StyleMutation::ContainerSizesChanged(sizes) => {
-                let sizes = sizes.iter().filter_map(|&(element, width, height)| {
-                    element.Index(document.GetDocument()).map(|node| (node, width, height))
-                });
-                style_if(
-                    self.SetContainerSizes(document, sizes)
-                        .unwrap_or_else(|error| panic!("container size publication failed: {error}")),
-                )
-            }
-            StyleMutation::ContainerSizesChangedForNodes(sizes) => {
-                let owner = document.GetDocument();
-                let sizes = sizes.filter_map(|(node_id, width, height)| {
-                    owner.FindNodeById(node_id)
-                        .filter(|&node| owner.ElementHandle(node).is_some())
-                        .map(|node| (node, width, height))
-                });
-                style_if(
-                    self.SetContainerSizes(document, sizes)
-                        .unwrap_or_else(|error| panic!("container size publication failed: {error}")),
-                )
-            }
-            // The frame's media facts also carry LayoutTheme's platform inputs
-            // (LayoutThemeDefault::ClampedMenuListArrowPaddingSize reads the
-            // web theme's up-arrow width and ChromeClient::
-            // WindowToViewportScalar, the screen device scale), so one change
-            // point feeds both StyleEngine owners; each restyles only on a
-            // real change.
-            StyleMutation::FrameMediaChanged(facts) => {
-                let theme = layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics {
-                    scrollbar_up_arrow_width_dip: facts.scrollbar_up_arrow_width_dip,
-                    window_to_viewport_scale: facts.device_pixel_ratio,
-                };
-                let mut invalidation = self.Apply(document, StyleMutation::ThemeChanged(theme));
-                // Page::UpdateColorProviders -> StyleEngine::
-                // PlatformColorsChanged (style_engine.cc:1388-1402): the
-                // MatchedPropertiesCache holds resolved system colors, and
-                // every element restyles.
-                let system_colors = ::resolver::layout_theme::SystemColorContext {
-                    native_system_colors: facts.native_system_colors,
-                };
-                if self.system_colors != system_colors {
-                    self.system_colors = system_colors;
-                    self.resolver_state.InvalidateMatchedPropertiesCache();
-                    document.GetDocumentMut().InvalidateAllStyles();
-                    invalidation |= LifecycleInvalidation::STYLE;
-                }
-                invalidation |= self.Apply(
-                    document,
-                    StyleMutation::MediaChanged(MediaValuesCachedData::FromFrame(facts)),
-                );
-                invalidation
-            }
-            // cpp: style_engine.cc:1373-1386 StyleEngine::FontsNeedUpdate:
-            // resolver_->InvalidateMatchedPropertiesCache(), then the
-            // font-metric styles recalc (Node::
-            // MarkSubtreeNeedsStyleRecalcForFontUpdates, element.cc).
-            StyleMutation::FontsNeedUpdate => {
-                document.GetDocumentMut().StyleStateMut().fonts_need_update = false;
-                self.resolver_state.InvalidateMatchedPropertiesCache();
-                style_if(document.GetDocumentMut().InvalidateStylesForFontMetrics() != 0)
-            }
-            StyleMutation::Detach => {
-                self.DidDetach();
-                LifecycleInvalidation::NONE
-            }
-        }
-    }
-
     /// The style half of Blink's Document::UpdateStyleAndLayoutTree
     /// (document.cc:2630-2670) -> StyleEngine::UpdateActiveStyle / RecalcStyle
-    /// (style_engine.cc:829-836, 4073-4100). Reads the media values, metrics and theme stored by
-    /// `Apply` and selects its own CSSDefaultStyleSheets for the Document.
+    /// (style_engine.cc:829-836, 4073-4100). Reads the media values, metrics and theme from
+    /// the environment and selects its own CSSDefaultStyleSheets for the Document.
     /// `Err(DocumentStyleError::FontPending)` asks the caller to complete the
-    /// announced font loads and run Update again.
-    pub fn Update(
+    /// announced font loads and retry the pass.
+    pub fn RecalcStyleForDocument(
         &mut self,
-        document: &mut DOM,
+        document: &mut StyleDocument,
     ) -> Result<crate::StyleUpdateResult, DocumentStyleError> {
+        let dirty = self.ReadEnvironment(document)?;
         CommitCSSOMEdits(document);
         self.ConsumeFontsNeedUpdate(document);
         let media = self.media_values.clone();
         let user_agent = self.UserAgentStyleSheets();
-        let sheets = user_agent.ForDocument(document.GetDocument(), media.theme.mobile_media_controls);
-        let impact = self.UpdateForStyleRequest(document.GetDocumentMut(), &media, sheets.into(), None, None)?;
-        self.pending_style_update = false;
+        let sheets = user_agent.ForDocument(document, media.theme.mobile_media_controls);
+        let impact = self.UpdateForStyleRequest(document, &media, sheets.into(), None, None)?;
+        self.inputs.ClearDirty(dirty);
         Ok(impact)
     }
 
@@ -190,9 +30,9 @@ impl DocumentStyleEngine {
     /// change the Document recorded (DOM::FontsNeedUpdate, which already
     /// marked the font-metric styles): cached entries hold font-relative
     /// lengths resolved against the old fonts.
-    fn ConsumeFontsNeedUpdate(&mut self, document: &mut DOM) {
-        if document.GetDocument().StyleState().fonts_need_update {
-            document.GetDocumentMut().StyleStateMut().fonts_need_update = false;
+    fn ConsumeFontsNeedUpdate(&mut self, document: &mut StyleDocument) {
+        if document.GetDirtyTraverser().FontsNeedUpdate() {
+            document.ConsumeFontUpdate();
             self.resolver_state.InvalidateMatchedPropertiesCache();
         }
     }
@@ -201,19 +41,19 @@ impl DocumentStyleEngine {
     /// Document::UpdateStyleAndLayoutTreeForElement (document.cc:2933-2954): after the normal
     /// lifecycle, resolve only the missing flat-tree ancestor chain of a
     /// script-query target.
-    pub fn UpdateForElement(
+    pub fn EnsureElementStyle(
         &mut self,
-        document: &mut DOM,
+        document: &mut StyleDocument,
         element: dom::Element,
     ) -> Result<(), DocumentStyleError> {
-        let Some(node) = element.Index(document.GetDocument()) else {
+        let Some(node) = element.StyleIndex(document) else {
             return Ok(());
         };
         CommitCSSOMEdits(document);
         self.ConsumeFontsNeedUpdate(document);
         let media = self.media_values.clone();
         let user_agent = self.UserAgentStyleSheets();
-        let sheets = user_agent.ForDocument(document.GetDocument(), media.theme.mobile_media_controls);
+        let sheets = user_agent.ForDocument(document, media.theme.mobile_media_controls);
         self.EnsureComputedStyle(document, &media, sheets, node)
     }
 
@@ -234,7 +74,7 @@ impl DocumentStyleEngine {
 
     // The document attaches its FontCache once, independently of the
     // measurement and metrics services shared across document replacements.
-    fn AttachFontEngine(&mut self, font_engine: font_engine::FontEngineHandle) {
+    pub(super) fn AttachFontEngine(&mut self, font_engine: font_engine::FontEngineHandle) {
         self.font_selector.Attach(font_engine);
     }
 
@@ -273,12 +113,12 @@ impl DocumentStyleEngine {
     /// Descendant query matches must be revisited even when CSS/DOM are unchanged.
     pub(crate) fn SetContainerState(
         &mut self,
-        owner: &DOM,
+        owner: &StyleDocument,
         node: usize,
         state: Option<ContainerState>,
     ) -> Result<bool, DocumentStyleError> {
         self.EnsureAttached()?;
-        if owner.GetDocument().RootHandle() != self.document {
+        if owner.RootHandle() != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         Ok(self.UpdateContainerState(node, state))
@@ -305,11 +145,11 @@ impl DocumentStyleEngine {
     /// unavailable rather than becoming a negative query result.
     pub(crate) fn SetContainerSizes(
         &mut self,
-        owner: &DOM,
+        owner: &StyleDocument,
         sizes: impl IntoIterator<Item = (usize, f64, f64)>,
     ) -> Result<bool, DocumentStyleError> {
         self.EnsureAttached()?;
-        if owner.GetDocument().RootHandle() != self.document {
+        if owner.RootHandle() != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         if !TRACK_CONTAINERS {
@@ -319,8 +159,7 @@ impl DocumentStyleEngine {
         let mut changed = false;
         for (node, width, height) in sizes {
             let Some(computed_style) = owner
-                .GetDocument()
-                .ResolvedStyleFor(node)
+                .Query(node).style
                 .and_then(|s| unsafe { s.computed_style_owner.Get().as_ref() })
             else {
                 continue;
@@ -366,16 +205,16 @@ impl DocumentStyleEngine {
     /// force-dark settings; media owns the preferred scheme.
     pub(crate) fn SetColorSchemeSettings(
         &mut self,
-        owner: &mut DOM,
+        owner: &mut StyleDocument,
         settings: style_builder::ColorSchemeSettings,
     ) -> Result<(), DocumentStyleError> {
         self.EnsureAttached()?;
-        if owner.GetDocument().RootHandle() != self.document {
+        if owner.RootHandle() != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         if self.color_scheme_settings != settings {
             self.color_scheme_settings = settings;
-            owner.GetDocumentMut().InvalidateAllStyles();
+            owner.InvalidateAllStyles();
         }
         Ok(())
     }
@@ -384,12 +223,12 @@ impl DocumentStyleEngine {
     /// separate; no stylesheet declaration is promoted to a script slot.
     pub(crate) fn RegisterProperty(
         &mut self,
-        owner: &mut DOM,
+        owner: &mut StyleDocument,
         name: foundation::AtomicString,
         registration: crate::property_registry::PropertyRegistration,
     ) -> Result<(), DocumentStyleError> {
         self.EnsureAttached()?;
-        if owner.GetDocument().RootHandle() != self.document {
+        if owner.RootHandle() != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         self.property_registry
@@ -399,7 +238,7 @@ impl DocumentStyleEngine {
         // A script registration can replace an @property initial even if no
         // matched declaration or stylesheet changed.
         self.resolver_state.InvalidateMatchedPropertiesCache();
-        owner.GetDocumentMut().InvalidateAllStyles();
+        owner.InvalidateAllStyles();
         Ok(())
     }
 
@@ -408,7 +247,7 @@ impl DocumentStyleEngine {
         &self.diagnostics
     }
 
-    fn RecordUserActionChange(&mut self, document: &Document, id: u64, pseudo: PseudoType) {
+    fn RecordUserActionChange(&mut self, document: &StyleDocument, id: u64, pseudo: PseudoType) {
         self.interaction_invalidation.RecordUserActionChange(
             &self.selectors,
             self.rule_set_cache.ActiveRules(),
@@ -423,11 +262,11 @@ impl DocumentStyleEngine {
     /// flags and schedules the corresponding local and relational invalidation.
     pub(crate) fn SetUserInteractionState(
         &mut self,
-        owner: &mut DOM,
+        owner: &mut StyleDocument,
         state: UserInteractionState,
     ) -> Result<bool, DocumentStyleError> {
         self.EnsureAttached()?;
-        if owner.GetDocument().RootHandle() != self.document {
+        if owner.RootHandle() != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         let previous = self.selectors.borrow().interaction;
@@ -437,9 +276,7 @@ impl DocumentStyleEngine {
         if previous.hover_element != state.hover_element
             || previous.active_element != state.active_element
         {
-            owner
-                .GetDocumentMut()
-                .SetUserActionTargets(state.hover_element, state.active_element);
+            owner.SetUserActionTargets(state.hover_element, state.active_element);
         }
         self.selectors.borrow_mut().interaction = state;
         self.interaction_invalidation
@@ -467,14 +304,14 @@ impl DocumentStyleEngine {
         ] {
             if old != new {
                 for id in [old, new].into_iter().flatten().map(dom::Element::Id) {
-                    self.RecordUserActionChange(owner.GetDocument(), id, pseudo);
+                    self.RecordUserActionChange(owner, id, pseudo);
                     if pseudo == PseudoType::kPseudoFocus {
                         for related in [
                             PseudoType::kPseudoFocusVisible,
                             PseudoType::kPseudoSpatialNavigationFocus,
                             PseudoType::kPseudoActiveOption,
                         ] {
-                            self.RecordUserActionChange(owner.GetDocument(), id, related);
+                            self.RecordUserActionChange(owner, id, related);
                         }
                     }
                 }
@@ -489,12 +326,12 @@ impl DocumentStyleEngine {
     /// SelectorChecker reads these values from its retained environment owner.
     pub(crate) fn SetPageFocusState(
         &mut self,
-        owner: &DOM,
+        owner: &StyleDocument,
         frame_focused_and_active: bool,
         page_is_active: bool,
     ) -> Result<bool, DocumentStyleError> {
         self.EnsureAttached()?;
-        if owner.GetDocument().RootHandle() != self.document {
+        if owner.RootHandle() != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         let changed = {
@@ -506,15 +343,15 @@ impl DocumentStyleEngine {
             changed
         };
         if changed {
-            for node in owner.GetDocument().FocusedUserActionElements() {
-                let id = owner.GetDocument().Node(node).Id();
-                self.RecordUserActionChange(owner.GetDocument(), id, PseudoType::kPseudoFocus);
+            owner.VisitFocusedUserActionElements(&mut |node| {
+                let id = owner.Query(node).node.Id();
+                self.RecordUserActionChange(owner, id, PseudoType::kPseudoFocus);
                 self.RecordUserActionChange(
-                    owner.GetDocument(),
+                    owner,
                     id,
                     PseudoType::kPseudoFocusVisible,
                 );
-            }
+            });
         }
         Ok(changed)
     }
@@ -530,10 +367,10 @@ impl DocumentStyleEngine {
     }
 
     /// Update with explicit media values and UA sheets (crate tests and the
-    /// hidden `testing` door; production goes through `Update`).
+    /// hidden `testing` door; production uses the active UA sheets).
     pub(crate) fn UpdateWith<'a>(
         &mut self,
-        owner: &mut DOM,
+        owner: &mut StyleDocument,
         media: &MediaValuesCachedData,
         ua: impl Into<UserAgentStyleSheetInput<'a>>,
     ) -> Result<StyleUpdateImpact, DocumentStyleError> {
@@ -542,18 +379,15 @@ impl DocumentStyleEngine {
 
     pub(crate) fn UpdateWithEnvironment<'a>(
         &mut self,
-        owner: &mut DOM,
+        owner: &mut StyleDocument,
         media: &MediaValuesCachedData,
         ua: impl Into<UserAgentStyleSheetInput<'a>>,
         environment_variables: Option<&dyn EnvironmentVariableResolver>,
     ) -> Result<StyleUpdateImpact, DocumentStyleError> {
-        self.UpdateForStyleRequest(
-            owner.GetDocumentMut(),
-            media,
-            ua.into(),
-            environment_variables,
-            None,
-        )
+        let dirty = self.ReadEnvironment(owner)?;
+        let impact = self.UpdateForStyleRequest(owner, media, ua.into(), environment_variables, None)?;
+        self.inputs.ClearDirty(dirty);
+        Ok(impact)
     }
 
     /// Element::EnsureComputedStyle: after normal style update, resolve only the
@@ -561,35 +395,34 @@ impl DocumentStyleEngine {
     /// are query caches, not layout styles, and are invalidated by normal recalc.
     pub(crate) fn EnsureComputedStyle<'a>(
         &mut self,
-        owner: &mut DOM,
+        document: &mut StyleDocument,
         media: &MediaValuesCachedData,
         ua: impl Into<UserAgentStyleSheetInput<'a>>,
         node: usize,
     ) -> Result<(), DocumentStyleError> {
         self.EnsureAttached()?;
-        let document = owner.GetDocumentMut();
         if document.RootHandle() != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
-        if !ConnectedElement(document, node) || document.ResolvedStyleFor(node).is_some() {
+        if !ConnectedElement(document, node) || document.Query(node).style.is_some() {
             return Ok(());
         }
         let mut top = node;
         while let Some(parent) = FlatTreeStyleParentElement(document, top) {
-            if document.ResolvedStyleFor(parent).is_some() {
+            if document.Query(parent).style.is_some() {
                 break;
             }
             top = parent;
         }
         if FlatTreeStyleParentElement(document, top).is_none()
-            && document.Node(top).Parent() != Some(document.Root())
+            && document.Traverse(top, StyleRelation::Parent).First() != Some(IStyleDocument::Root(document))
         {
             return Ok(());
         }
         // Like Blink, callers first update the document's normal lifecycle.
         // Detached mutations may leave DOM facts pending without dirtying the
         // active style tree; the embedding need not schedule a lifecycle for them.
-        debug_assert!(!document.StyleState().all_dirty);
+        debug_assert!(!document.GetDirtyTraverser().GlobalInputsChanged());
         self.UpdateForStyleRequest(document, media, ua.into(), None, Some(node))?;
         Ok(())
     }
@@ -599,15 +432,14 @@ impl DocumentStyleEngine {
 /// CSSOM rule edits changed in place (`cssom_rules`' live StyleSheetContents)
 /// are committed once, here, before the active sheets and their RuleSets are
 /// read, however many edits script made since the last update.
-fn CommitCSSOMEdits(document: &mut DOM) {
+fn CommitCSSOMEdits(document: &mut StyleDocument) {
     if !CSS_REGISTRY.Contains(CSSModule::CSSOMEditing) {
         return;
     }
-    let document = document.GetDocumentMut();
     if document.HasPendingCSSOMEdits() {
         let mut trace = browser_tracing::span("style_rules", "StyleEngine.CommitCSSOMEdits");
         let mut committed = 0;
-        document.CommitCSSOMEdits(|sheet| {
+        document.CommitCSSOMEdits(&mut |sheet| {
             committed += 1;
             crate::cssom_rules::MaterializeLiveEdits(sheet)
         });
@@ -625,7 +457,7 @@ impl DocumentStyleEngine {
     /// style's identity, so an unchanged result leaves Layout untouched.
     pub(super) fn UpdateViewportStyle(
         &self,
-        document_owner: &mut Document,
+        document_owner: &mut StyleDocument,
         media: &MediaValuesCachedData,
     ) {
         let request = ::resolver::style_resolver::ViewportStyleRequest::new(
@@ -659,7 +491,7 @@ impl DocumentStyleEngine {
     /// recalc succeeded.
     pub(super) fn UpdateForStyleRequest(
         &mut self,
-        document_owner: &mut Document,
+        document_owner: &mut StyleDocument,
         media: &MediaValuesCachedData,
         ua: UserAgentStyleSheetInput<'_>,
         environment_variables: Option<&dyn EnvironmentVariableResolver>,
@@ -695,7 +527,7 @@ impl DocumentStyleEngine {
         });
         self.invalidation.InvalidateStyle(&mut context);
         let invalidation = context.Finish();
-        if invalidation.visit.is_empty() {
+        if invalidation.root.is_empty() {
             if let Some(dependencies) = self.container_dependencies.first_mut() {
                 dependencies.invalidated.clear();
             }
@@ -718,16 +550,16 @@ impl DocumentStyleEngine {
             }
             return Ok(StyleUpdateImpact::default());
         }
-        let impact = self.RecalcStyle(
+        let impact = self.RecalcElements(
             document_owner,
             media,
             environment_variables,
             ensure_target,
             &active,
-            invalidation,
+            &invalidation,
             invalidation_trace,
             &mut update_trace,
-        )?;
+        ).inspect_err(|_| invalidation.root.Abort(document_owner))?;
         self.CommitActiveStyle(active, media);
         if ensure_target.is_none() {
             // PostStyleUpdateScope: the marked elements' CSSAnimationUpdates

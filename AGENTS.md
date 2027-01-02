@@ -304,7 +304,7 @@ document thread and pushes its artifact inside `ProxyMain::BeginMainFrame`; no
 | # | Boundary | Interface | How data crosses |
 |---|---|---|---|
 | 1 | Loader → DOM | `transport` request/response bytes feed `loader`'s `HTMLDocumentParser` (`html_parser`); edits are `dom::DOMMutation`; navigation lifecycle is `loader::LoaderMutation` → `LoaderEffect`, with the installed pipeline implementing `loader::ScriptHost` for parser-blocking script. | The parser builds into the Page's shared `Rc<RefCell<DOM>>` owner. |
-| 2 | DOM → Style | `IStyleEngine::UpdateTree` handles document attachment, tree inputs and synchronous style requests. `UpdateFrame` receives fonts, media, focus and print state. `RecalcStyle()` returns a `StyleChangeSet`. `Query()` lends the read view. | Style publishes computed styles on elements during recalc. Document retains the layout change sets. The frame consumes font and animation work. |
+| 2 | DOM → Style | Bind the weak host and `IStyleEnvironment` at construction. `RecalcStyle()` pulls `GetDirtyTraverser()` and `GetDirty()` and publishes `StyleChangeSet`. `Query()` provides typed reads and on-demand resolution. | Style publishes computed styles on elements during recalc. `ClearDirty` acknowledges the completed style pass only. Document retains layout and paint work. The frame consumes font and animation work. |
 | 3 | Style → Layout | `LayoutEngine::UpdateTree(document, LayoutTreeUpdate)` synchronizes the resident object tree. `UpdateFrame(FrameUpdate)` receives root constraints, environment, resource, selection and paint inputs. Both return `LifecycleInvalidation`. `UpdateScroll(ScrollUpdate)` returns `ScrollResult`. The frame consumes `IDocumentEngine::GetUpdate()` and routes changed inputs. Keep viewport and resource updates independent of document dirtiness. Cite the corresponding Blink call for each request. Keep frame facts in Layout's `FrameLayoutState`, updated individually by their writers (`SetLayoutSize`, `SetFrameEnvironment`). Do not diff a copy of the entire frame state each pass. Keep `ConstraintSpace` internal to LayoutNG (`constraint_space_is_layout_internal`). Under the document lease, always call `Layout()` to reach kLayoutClean. Only the engine decides whether geometry needs work. Read dimensions via `Query()`. `FrameUpdate::PreparePaint` publishes settled geometry. Retained paint and scroll updates may decline but never run layout. `Fragments()` lends the read-only fragment tree (boundary 4) and `Query()` lends a `LayoutQuery`. | Layout creates the document's LayoutView. DOM supplies child attachment order through the borrowed builder and shares ComputedStyle with Layout. |
 | 4 | Layout → Paint | Two doors on `PaintEngine`: `Apply(PaintMutation) -> LifecycleInvalidation` for every outside input (resources, viewport, cc layers, deferred property updates, scroll offsets) and `Update(PaintUpdateInput { layout, dom, frames, editing, lifecycle, document }, Until) -> PaintUpdateResult` for the lifecycle (Blink `LocalFrameView::UpdateLifecyclePhases(target)`); Paint chooses how PrePaint starts from its own state. `Update` leases `dom` (and each child frame's `dom`) as Layout's `DocumentLease` for the call, so LayoutObjects read their nodes (Blink `LayoutObject::GetNode`); synchronous readers over `Query()` / `Fragments()` hold a `layout::lifecycle::DocumentLease` / `HeldDocumentLease` over the Document they borrow. `layout` is the borrowed root fragment `PaintInputScope::WithPaintInput` lends (`LayoutPaintOutput<'_>`, Blink `LayoutView::GetPhysicalFragment(0)`), walked with `PaintFragmentCursor`; nothing is taken out of Layout and returned. Paint writes FragmentData through that shared borrow (sequence-confined sidecar cells) and validates the painted clients in its own commit. | Paint walks the resident fragments and their attached Paint sidecars in place. |
 | 5 | Paint → Layerize | Doors on `layerize::LayerizeEngine`: `Apply(LayerizeMutation) -> LifecycleInvalidation` for every outside input and `Update(LayerizeUpdateInput { artifact }) -> Result<LayerizeUpdateResult, LayerizeError>`, which runs Blink's `PaintArtifactCompositor::Update` over the `PaintArtifact`, viewport and scroll translations (Blink `LocalFrameView::PushPaintArtifactToCompositor`); cc's `UpdateLayers` / `WillCommit` run inside `ProxyMain::BeginMainFrame`; `Query()` is the borrowed read view. The Page names only `layerize::{LayerizeEngine, mutation, queries, host, commit}`. | Borrowed artifact on the document sequence. |
@@ -728,16 +728,29 @@ pending changes and WebIDL writers. Keep rule reads, inline declarations,
 computed style and whole constructed sheet replacement in the base. Use
 the parser's import policy for constructed sheets, even without editing.
 The injected [IStyleEngine](crates/style/style/src/engine/lifecycle.rs)
-has four methods. `UpdateTree(Attach)` binds a weak reference to the
-validated DOM. `UpdateTree` also handles element requests, pseudo styles,
-editing and detachment. `UpdateFrame` takes frame facts and lends page rules
-for one print pass. `RecalcStyle()` borrows the arena for the duration of
-the call and returns `StyleChangeSet`. Publish each computed style on its
-element during recalc so descendants can inherit it. Keep dirty node sets
-in Document until layout consumes them. Merge animation changes across
-font retries before dispatch. `Query()` returns a read-only style view.
-Standalone SVG and editing documents can lend the concrete engine a
-stack-owned DOM directly via `Apply` and `Update`.
+has only `RecalcStyle()` and `Query()`. Supply the weak document reference
+and a per-document `IStyleEnvironment` at construction. Read `GetDirty()`
+for media, theme, font, focus, interaction and container changes. Acknowledge
+the observed revision only after a successful pass. Keep newer inputs pending.
+`Query()` lends a shared read view. Use `AsMut<dyn StyleQueries>` for
+on-demand resolution that may populate caches. Edit declarations through CSSOM. Release retained
+resolvers via `IStyleDocumentObserver::DidDetach` during document shutdown.
+Check for work under a shared document borrow before taking exclusive access.
+Both attached and stack-owned paths consume
+[IStyleDocument](crates/dom/dom_node/src/style_document.rs) and the selected
+[host services](crates/dom/dom_node/src/style_document/services.rs).
+Use the borrowed [style node view](crates/dom/dom_node/src/style_document/node.rs)
+for selector facts. Read live states on demand. Route node relationships
+through `Traverse`, including control owners and UA shadow parts.
+Keep native arena access in the host implementations. Iterate
+`GetDirtyTraverser()` directly for both incremental and full traversal.
+Collect `StyleSheets` with scope and multiplicity on a cache miss. Use
+`Root` for the document, follow DOM and distribution edges with `Traverse`, borrow nodes with
+`Query` and publish or clear styles with `SetComputedStyle`. Publish parents
+before their descendants. Keep borrows local, preserve sibling order, shadow
+scopes and slot fallback. Call `ClearDirty` only after a successful pass.
+The document retains changed layout IDs until layout consumes them. Merge
+animation changes across font retries before dispatch.
 Outside `crates/style` code names only these doors, their values
 and the `style::{embedder, mutation, queries}` and value topics (`style::testing` in
 tests), and depends on no internal Style package; `tools/crate_ladder`
@@ -749,11 +762,11 @@ Each new document shares these implementations and starts with fresh
 pending changes and caches. Pass the same StyleComponents to
 `DocumentEngines::default_in` for the initial document and
 `default_page_paint` for isolated SVG image documents.
-Use one `StyleEngine::new(owner, components)` for defaults, selected
+Use one `StyleEngine::new(source, environment, components)` for defaults, selected
 services and successor documents. Only `StyleComponents::default()`
 chooses the normal algorithms. Set the named `fonts` field to replace
 font computations. Attach each document's own FontCache using
-`StyleFrameUpdate::AttachFontEngine` before its first update. The `sheet_update` package assembles
+`StyleEnvironment::SetFontEngine` before its first update. The `sheet_update` package assembles
 `IActiveStyleSheetsEngine` and `IRuleSetSynchronizationEngine`. The document
 synchronizes CSSOM owners first. The sheet engine reuses both committed
 lists when the document revision and UA sheets match. On a miss the
@@ -779,9 +792,15 @@ synchronizer before its collector.
 `UpdateForStyleRequest` runs the selected invalidator after active sheets
 are synchronized, including on retries and element queries. The document
 calls `StyleInvalidationContext::Finish` once to restrict an element query
-and build ancestor paths. The resulting `DirtyPathVisitSet` belongs to
-`style_invalidation`. The document lends the same set to the recalc walk
-and retains control of commit and detach. The
+and mark the target nodes and their ancestors. The
+[recalc root](crates/style/style_invalidation/src/style_recalc_root.rs)
+selects the entry for the default recalc walk. Read retained inheritance
+inputs directly. Resolve missing parents first. Clear skipped ancestors'
+child marks without scheduling them. An injected scheduler that needs
+ancestor callbacks can widen the walk. Recalc reads local and child flags
+on the live node, allows the selected scheduler to propagate inherited
+changes and clears the marks it consumes. Abort clears remaining marks
+without acknowledging document changes. The
 `invalidator` package assembles `StyleInvalidationEngine`
 from two required instances. It schedules attribute, non-subject `:has()` and pseudo-state
 batches for `IInvalidationTraversalEngine` and consumes the DOM marks once

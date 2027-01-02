@@ -150,6 +150,28 @@ pub trait IDocumentEngine: 'static {
     fn TakeDisplayLockObservations(&self) -> Vec<(u64, bool)>;
     fn TakeScrollMarkerUpdates(&self) -> Vec<(u64, u64, bool)>;
     fn HasRenderableRoot(&self) -> bool;
+    /// CSSStyleSheet::RuleMutationScope. Lend the selected document sheet
+    /// synchronously and schedule only actual edits for the next CSSOM commit.
+    fn EditStyleSheetRule(
+        &self,
+        id: u64,
+        edit: &mut dyn FnMut(&mut CSSStyleSheet) -> Result<(usize, bool), &'static str>,
+    ) -> Result<(usize, usize), &'static str> {
+        let mut owner = self.arena().borrow_mut();
+        let document = owner.GetDocumentMut();
+        let root = document.Root();
+        let (position, sheet) = document.StyleSheetsForNodeMut(root)
+            .iter_mut()
+            .enumerate()
+            .find(|(_, sheet)| sheet.Identity() == id)
+            .ok_or("Unknown style sheet")?;
+        let (rule, changed) = edit(sheet)?;
+        if changed {
+            document.MarkCSSOMEditsPending();
+        }
+        Ok((position, rule))
+    }
+
     fn AppendStyleSheet(&self, sheet: CSSStyleSheet) -> DocumentEffects {
         self.AppendStyleSheetTo(self.arena().borrow_mut().GetDocumentMut(), sheet)
     }

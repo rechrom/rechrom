@@ -91,7 +91,7 @@ fn local_clip_path_url_reaches_typed_computed_style_reference() {
     assert_eq!(reference.Url().Utf8(), "#clip");
 }
 fn update(owner: &mut dom::DOM) {
-    let mut engine = StyleEngine::new(owner, Default::default());
+    let mut engine = StyleEngine::for_document(owner, Default::default(), Default::default());
     engine
         .UpdateWith(owner, &MediaValuesCachedData::default(), &[])
         .unwrap();

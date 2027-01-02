@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
 
+use style::embedder::{IStyleDocumentObserver as _, StyleEnvironment};
 use layout::lifecycle::PaintInputScope as _;
 mod timeline;
 
@@ -73,14 +74,14 @@ static NEXT_NESTED_IMAGE_ID: std::sync::atomic::AtomicU64 =
 struct IsolatedSVGDocument {
     document: DOM,
     style_engine: style::StyleEngine,
+    style_inputs: Rc<StyleEnvironment>,
     animation: Rc<dyn animation::IAnimationEngine>,
     timeline: Option<Box<timeline::ImageTimeline>>,
 }
 
 impl Drop for IsolatedSVGDocument {
     fn drop(&mut self) {
-        self.style_engine
-            .Apply(&mut self.document, style::mutation::StyleMutation::Detach);
+        self.style_engine.DidDetach();
     }
 }
 
@@ -517,8 +518,10 @@ impl SVGImageDecoder {
         }
         let media = ImageMediaData(&container, self.host_environment_.prefers_reduced_motion);
         document.GetDocumentMut().UpdateSVGUseInstances();
+        let style_inputs = Rc::new(StyleEnvironment::default());
         let mut isolated = IsolatedSVGDocument {
-            style_engine: style::StyleEngine::new(&document, self.style_components.clone()),
+            style_engine: style::StyleEngine::for_document(&document, style_inputs.clone(), self.style_components.clone()),
+            style_inputs,
             document,
             animation: self.animation.clone(),
             timeline: None,
@@ -526,23 +529,14 @@ impl SVGImageDecoder {
         // The isolated page shares the host web theme but has an
         // EmptyChromeClient, whose WindowToViewportScalar returns its input
         // unchanged (empty_clients.h:204-206).
-        isolated.style_engine.Apply(
-            &mut isolated.document,
-            style::mutation::StyleMutation::ThemeChanged(
-                layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics {
-                    scrollbar_up_arrow_width_dip: self
-                        .host_environment_
-                        .control_theme
-                        .scrollbar_up_arrow
-                        .map_or(0, |size| size.width),
-                    window_to_viewport_scale: 1.0,
-                },
-            ),
+        isolated.style_inputs.SetTheme(
+            layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics {
+                scrollbar_up_arrow_width_dip: self.host_environment_.control_theme.scrollbar_up_arrow
+                    .map_or(0, |size| size.width),
+                window_to_viewport_scale: 1.0,
+            },
         );
-        isolated.style_engine.Apply(
-            &mut isolated.document,
-            style::mutation::StyleMutation::MediaChanged(media),
-        );
+        isolated.style_inputs.SetMedia(media);
         isolated.UpdateStyle()?;
         let document = &mut isolated.document;
         // ForceSynchronousDocumentInstall has parsed the document and run
@@ -806,13 +800,10 @@ impl SVGDocumentAnimation {
         // different fragments on the same retained nested document.
         ApplySVGImageViewInfo(&mut self.isolated.document, &self.container.view_specification)?;
         self.isolated.document.GetDocumentMut().UpdateSVGUseInstances();
-        self.isolated.style_engine.Apply(
-            &mut self.isolated.document,
-            style::mutation::StyleMutation::MediaChanged(ImageMediaData(
-                &self.container,
-                self.environment.prefers_reduced_motion,
-            )),
-        );
+        self.isolated.style_inputs.SetMedia(ImageMediaData(
+            &self.container,
+            self.environment.prefers_reduced_motion,
+        ));
         self.isolated.UpdateStyle()
     }
 

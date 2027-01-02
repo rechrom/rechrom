@@ -384,3 +384,193 @@ impl StyleState {
         }
     }
 }
+
+/// Borrow only inputs for the current style pass. Layout work, published
+/// metrics and mutable bookkeeping stay with the host.
+#[derive(Clone, Copy)]
+pub struct StyleDirtyTraverser<'a> {
+    state: &'a StyleState,
+    document: &'a dyn crate::style_document::IStyleDocument,
+    full: bool,
+}
+
+/// Invalidation has already selected direct recalc targets. Notifications
+/// still need selector-dependent expansion by the style engine.
+#[derive(Clone, Copy, Debug)]
+pub enum StyleDirtyNode<'a> {
+    Recalc(usize),
+    Change(&'a StyleChange),
+}
+
+pub enum StyleDirtyNodes<'a> {
+    Subtree(StyleSubtree<'a>),
+    Changes(std::collections::hash_set::Iter<'a, StyleChange>),
+}
+
+impl<'a> Iterator for StyleDirtyNodes<'a> {
+    type Item = StyleDirtyNode<'a>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Subtree(nodes) => nodes.next().map(StyleDirtyNode::Recalc),
+            Self::Changes(changes) => changes.next().map(StyleDirtyNode::Change),
+        }
+    }
+}
+
+/// Keep the same stack order as subtree invalidation. A slot distribution
+/// edge would visit light children twice, so follow only DOM and shadow edges.
+pub struct StyleSubtree<'a> {
+    document: &'a dyn crate::style_document::IStyleDocument,
+    pending: Vec<usize>,
+}
+
+impl<'a> StyleSubtree<'a> {
+    pub fn new(document: &'a dyn crate::style_document::IStyleDocument, root: usize) -> Self {
+        Self { document, pending: vec![root] }
+    }
+}
+
+impl Iterator for StyleSubtree<'_> {
+    type Item = usize;
+
+    #[inline]
+    fn next(&mut self) -> Option<usize> {
+        use crate::style_document::StyleRelation::{Children, ShadowRoot};
+        while let Some(index) = self.pending.pop() {
+            let node = self.document.Query(index).node;
+            self.pending.extend_from_slice(self.document.Traverse(index, Children).AsSlice());
+            if let Some(shadow) = self.document.Traverse(index, ShadowRoot).First() {
+                self.pending.push(shadow);
+            }
+            if node.Type() == crate::persistent_document::DOMNodeType::kElement {
+                return Some(index);
+            }
+        }
+        None
+    }
+}
+
+impl<'a> IntoIterator for StyleDirtyTraverser<'a> {
+    type Item = StyleDirtyNode<'a>;
+    type IntoIter = StyleDirtyNodes<'a>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        if self.full {
+            StyleDirtyNodes::Subtree(StyleSubtree::new(self.document, self.document.Root()))
+        } else {
+            StyleDirtyNodes::Changes(self.state.changes.iter())
+        }
+    }
+}
+
+impl<'a> StyleDirtyTraverser<'a> {
+    /// Frame and sheet changes can require a full pass even for a clean DOM.
+    pub fn ForRecalc(mut self, invalidate_all: bool) -> Self {
+        self.full |= invalidate_all;
+        self
+    }
+
+    /// Global cache invalidation is independent of visiting individual nodes.
+    pub fn GlobalInputsChanged(self) -> bool {
+        self.state.all_dirty
+    }
+
+    /// Cache maintenance inspects original reasons, never the expanded tree.
+    pub fn Notifications(self) -> impl ExactSizeIterator<Item = &'a StyleChange> {
+        self.state.changes.iter()
+    }
+
+    /// Check local notifications separately from global and sheet changes.
+    #[inline]
+    pub fn HasNodeChanges(self) -> bool {
+        !self.state.changes.is_empty()
+    }
+    #[inline]
+    pub fn AttributeChanges(self) -> &'a UpdateMap<usize, AttributeStyleChange> {
+        &self.state.attribute_changes
+    }
+    #[inline]
+    pub fn FontsNeedUpdate(self) -> bool {
+        self.state.fonts_need_update
+    }
+    #[inline]
+    pub fn SheetRevision(self) -> u64 {
+        self.state.sheet_revision
+    }
+    #[inline]
+    pub fn IndependentInlineStyles(self) -> &'a UpdateSet<usize> {
+        &self.state.independent_inline_styles
+    }
+    #[inline]
+    pub fn SubtreeStyleRecalcRoots(self) -> &'a UpdateSet<usize> {
+        &self.state.subtree_style_recalc_roots
+    }
+    #[inline]
+    pub fn DetachParentRecalcRoots(self) -> &'a UpdateSet<usize> {
+        &self.state.detach_parent_recalc_roots
+    }
+    #[inline]
+    pub fn ChildChangeBoundaries(
+        self,
+    ) -> &'a UpdateMap<usize, Option<Vec<ChildrenChangeBoundary>>> {
+        &self.state.child_change_boundaries
+    }
+    #[inline]
+    pub fn HasChangedChildren(self) -> &'a UpdateMap<usize, Option<Vec<usize>>> {
+        &self.state.has_changed_children
+    }
+    #[inline]
+    pub fn InsertedStyleSubtrees(self) -> &'a UpdateSet<usize> {
+        &self.state.inserted_style_subtrees
+    }
+    #[inline]
+    pub fn SiblingSensitiveNodes(self) -> &'a UpdateSet<usize> {
+        &self.state.sibling_sensitive_nodes
+    }
+    #[inline]
+    pub fn DescendantSensitiveNodes(self) -> &'a UpdateSet<usize> {
+        &self.state.descendant_sensitive_nodes
+    }
+    #[inline]
+    pub fn DirtyStyleElements(self) -> &'a UpdateSet<u64> {
+        &self.state.dirty_style_elements
+    }
+}
+
+impl StyleState {
+    #[inline]
+    pub fn DirtyTraverser<'a>(&'a self, document: &'a dyn crate::style_document::IStyleDocument) -> StyleDirtyTraverser<'a> {
+        StyleDirtyTraverser { state: self, document, full: self.all_dirty }
+    }
+
+    /// Commit only a completed pass. Preserve dirty inputs across an error
+    /// and keep pending layout work until layout consumes it.
+    pub fn ClearStyleDirty(&mut self) {
+        self.all_dirty = false;
+        self.changes.clear();
+        self.independent_inline_styles.clear();
+        self.subtree_style_recalc_roots.clear();
+        self.style_recalc_dirty_nodes.clear();
+        self.child_needs_style_recalc.clear();
+        self.detach_parent_recalc_roots.clear();
+        self.attribute_changes.clear();
+        self.sibling_sensitive_nodes.clear();
+        self.descendant_sensitive_nodes.clear();
+        self.append_only_children.clear();
+        self.non_append_children.clear();
+        self.child_change_boundaries.clear();
+        self.has_changed_children.clear();
+        self.inserted_style_subtrees.clear();
+    }
+
+    pub fn FinishStyleUpdate(&mut self, stats: StyleUpdateStats, impact: StyleUpdateImpact) {
+        self.stats = stats;
+        if impact.layout {
+            self.measurement_geometry_revision = self.measurement_geometry_revision.wrapping_add(1);
+        }
+        self.impact.Merge(impact);
+    }
+}

@@ -1736,7 +1736,7 @@ fn the_selected_page_resolver_handles_named_retries_and_releases_its_inputs() {
         let resolver = Rc::new(super::super::engine_lifecycle::FixtureResolver::default());
         let mut rendering = navigation_engines();
         let style = crate::style_instances(
-            &rendering.initial.document.borrow(),
+            rendering.initial.document.arena(),
             crate::StyleComponents {
                 resolver: resolver.clone(),
                 ..Default::default()

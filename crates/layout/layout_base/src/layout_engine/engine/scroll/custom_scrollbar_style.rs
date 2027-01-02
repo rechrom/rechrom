@@ -10,7 +10,7 @@
 //! Scrollbar owner marks itself pending at those same points
 //! (`Scrollbar::StyleChanged`), the Page reads the pending requests through
 //! `LayoutQuery::PendingCustomScrollbarStyleRequests`, asks Style for each
-//! part (`StyleEngine::StyleForScrollbarPart`) and hands the styles back as
+//! part (`StyleQueries::Scrollbar`) and hands the styles back as
 //! `LayoutMutation::CustomScrollbarStyles`, which runs the rest of
 //! CustomScrollbar::UpdateScrollbarParts on the same Scrollbar owner.
 //! PaintLayerScrollableArea::UpdateScrollCornerStyle's corner request

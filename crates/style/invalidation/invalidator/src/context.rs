@@ -23,7 +23,7 @@ pub struct InvalidationChanges {
 
 /// Per-pass borrows. The document owns retained state across updates and retries.
 pub struct StyleInvalidationRequest<'a> {
-    pub document: &'a Document,
+    pub document: &'a StyleDocument,
     pub active: &'a InvalidationChanges,
     pub ensure_target: Option<usize>,
     pub sheets: InvalidationRuleSets<'a>,
@@ -54,7 +54,7 @@ impl<'a> StyleInvalidationContext<'a> {
     }
 
     /// Includes the pending DOM changes recorded in Document::StyleState.
-    pub fn GetDocument(&self) -> &'a Document {
+    pub fn GetDocument(&self) -> &'a StyleDocument {
         self.request.document
     }
 
@@ -89,7 +89,7 @@ impl<'a> StyleInvalidationContext<'a> {
     /// Handles from another Document and removed elements have no effect.
     pub fn SetNeedsStyleRecalc(&mut self, element: dom::Element) {
         if let Some(index) = element
-            .Index(self.request.document)
+            .StyleIndex(self.request.document)
             .filter(|&i| ConnectedElement(self.request.document, i))
         {
             self.dirty.insert(index);
@@ -112,8 +112,7 @@ impl<'a> StyleInvalidationContext<'a> {
 /// InvalidateStyle's result: the elements needing recalc and the marked
 /// ancestor paths of the recalc walk.
 pub struct StyleInvalidation {
-    pub dirty: HashSet<usize>,
-    pub visit: DirtyPathVisitSet,
+    pub root: StyleRecalcRoot,
     pub ensure_path: HashSet<usize>,
     pub incremental_style_candidates: HashSet<usize>,
     /// The elements whose only style change is their animation sample
@@ -144,7 +143,7 @@ impl StyleInvalidationContext<'_> {
         if let Some(target) = ensure_target {
             let mut ancestor = Some(target);
             while let Some(index) = ancestor {
-                if document.ResolvedStyleFor(index).is_some() {
+                if document.Query(index).style.is_some() {
                     break;
                 }
                 ensure_path.insert(index);
@@ -154,40 +153,17 @@ impl StyleInvalidationContext<'_> {
             dirty.extend(ensure_path.iter().copied());
             animation_style_changes.clear();
         }
-        // ChildNeedsStyleRecalc equivalent: enter only paths to dirty elements;
-        // inherited differences can extend traversal during style resolution.
-        let mut visit = DirtyPathVisitSet::new(document.NodeCount());
-        for &index in &dirty {
-            let mut ancestor = Some(index);
-            while let Some(index) = ancestor {
-                if !visit.insert(index) {
-                    break;
-                }
-                ancestor = FlatTreeStyleParentElement(document, index);
-            }
-            // Inactive fallback and unassigned light-DOM roots intentionally
-            // have no flat-tree parent, but the single retained traversal must
-            // still enter their DOM/shadow carrier path to resolve them from
-            // initial style. Assigned nodes are reached through their slot.
-            let mut carrier = Some(index);
-            while let Some(index) = carrier {
-                visit.insert(index);
-                carrier = document
-                    .AssignedSlot(index)
-                    .or_else(|| document.ParentOrShadowHostElement(index));
-            }
-        }
+        let root = StyleRecalcRoot::new(document, dirty);
         browser_tracing::instant(
             "style_invalidation",
             "StyleInvalidationOutcome",
             &[
-                ("dirty_elements", dirty.len() as f64),
-                ("visit_elements", visit.len() as f64),
+                ("dirty_elements", root.len() as f64),
+                ("visit_elements", root.marked as f64),
             ],
         );
         StyleInvalidation {
-            dirty,
-            visit,
+            root,
             ensure_path,
             incremental_style_candidates,
             animation_style_changes,

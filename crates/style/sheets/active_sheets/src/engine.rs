@@ -1,6 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 use cssom::css_style_sheet::CSSStyleSheet;
-use dom::Document;
+use dom::{style_document::IStyleDocument, style_document::StyleDocument};
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 use style_model::cascade_origin::CascadeOrigin;
 
@@ -78,7 +78,7 @@ pub type ScopeList = Arc<Vec<Option<usize>>>;
 
 /// A live collection request. The two lists are always produced together.
 pub struct StyleSheetRequest<'a> {
-    document: &'a Document,
+    document: &'a StyleDocument,
     ua: UserAgentStyleSheetInput<'a>,
     previous: &'a SheetList,
     previous_scopes: &'a ScopeList,
@@ -87,7 +87,7 @@ pub struct StyleSheetRequest<'a> {
 }
 
 pub struct PreparedStyleSheets<'a> {
-    document: &'a Document,
+    document: &'a StyleDocument,
     sheets: SheetList,
     scopes: ScopeList,
     ua_unchanged: bool,
@@ -98,9 +98,9 @@ impl PreparedStyleSheets<'_> {
     /// requesting document's lists. Validate both before handing them off.
     pub fn IntoParts(
         self,
-        document: &Document,
+        document: &StyleDocument,
     ) -> Result<(SheetList, ScopeList, bool), StyleSheetError> {
-        if !std::ptr::eq(document, self.document) {
+        if !std::ptr::addr_eq(document, self.document) {
             return Err(StyleSheetError::WrongDocument);
         }
         Ok((self.sheets, self.scopes, self.ua_unchanged))
@@ -146,7 +146,7 @@ impl IActiveStyleSheetsEngine for ActiveStyleSheetsEngine {
 /// An adopted sheet's owner_node_id alone cannot identify its scope.
 #[derive(Clone, Copy)]
 pub struct ActiveStyleSheetCandidate<'a> {
-    document: &'a Document,
+    document: &'a StyleDocument,
     scope: usize,
     sheet: &'a CSSStyleSheet,
 }
@@ -164,7 +164,7 @@ impl<'a> ActiveStyleSheetCandidate<'a> {
 /// One rebuild after style element synchronization. A collector can only
 /// append author entries. Style owns the UA prefix and the committed list.
 pub struct ActiveStyleSheetsContext<'a> {
-    document: &'a Document,
+    document: &'a StyleDocument,
     previous: HashMap<(u64, u64, u8), &'a Rc<CSSStyleSheet>>,
     sheets: Vec<(Rc<CSSStyleSheet>, CascadeOrigin)>,
     scopes: Vec<Option<usize>>,
@@ -173,7 +173,7 @@ pub struct ActiveStyleSheetsContext<'a> {
 }
 
 impl<'a> ActiveStyleSheetsContext<'a> {
-    pub fn GetDocument(&self) -> &'a Document {
+    pub fn GetDocument(&self) -> &'a StyleDocument {
         self.document
     }
 
@@ -181,8 +181,7 @@ impl<'a> ActiveStyleSheetsContext<'a> {
     /// Prefer these CSSOM owners over reading or parsing the source again.
     pub fn Candidates(&self) -> impl ExactSizeIterator<Item = ActiveStyleSheetCandidate<'a>> + 'a {
         let document = self.document;
-        document
-            .ActiveStyleSheetsWithTreeScopes()
+        IStyleDocument::StyleSheets(document)
             .into_iter()
             .map(move |(scope, sheet)| ActiveStyleSheetCandidate {
                 document,
@@ -196,7 +195,7 @@ impl<'a> ActiveStyleSheetsContext<'a> {
         &mut self,
         candidate: ActiveStyleSheetCandidate<'a>,
     ) -> Result<(), StyleSheetError> {
-        if !std::ptr::eq(self.document, candidate.document) {
+        if !std::ptr::addr_eq(self.document, candidate.document) {
             return Err(StyleSheetError::WrongDocument);
         }
         let sheet = self.Retain(candidate.sheet, CascadeOrigin::kAuthor);
@@ -223,7 +222,7 @@ impl<'a> ActiveStyleSheetsContext<'a> {
 
 impl<'a> StyleSheetRequest<'a> {
     pub fn new(
-        document: &'a Document,
+        document: &'a StyleDocument,
         ua: UserAgentStyleSheetInput<'a>,
         previous: &'a SheetList,
         previous_scopes: &'a ScopeList,
@@ -255,7 +254,7 @@ impl<'a> StyleSheetRequest<'a> {
             ua,
             previous,
             previous_scopes,
-            revision_matches: previous_revision == Some(document.StyleState().sheet_revision),
+            revision_matches: previous_revision == Some(document.GetDirtyTraverser().SheetRevision()),
             ua_unchanged,
         }
     }

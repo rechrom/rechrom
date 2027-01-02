@@ -182,7 +182,7 @@ impl Default for MediaValuesCachedData {
 
 /// The frame facts MediaValues reads, as one plain value the frame's view
 /// holds and hands to its Document's StyleEngine when one changes
-/// (`StyleMutation::FrameMediaChanged`). Each field names its Blink reader in
+/// (`StyleEnvironment::SetFrameMedia`). Each field names its Blink reader in
 /// media_values.cc (MediaValues::Calculate*), which the
 /// MediaValuesCachedData(Document&) constructor (media_values_cached.cc)
 /// calls on the Document's LocalFrame.

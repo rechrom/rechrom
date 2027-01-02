@@ -7,8 +7,8 @@ Each document owns its DOM, pending mutations, retained rules and styles.
 
 ## Construction
 
-[StyleEngine::new](style/src/engine.rs) takes the DOM
-and one `StyleComponents` value. Pass `StyleComponents::default()` for the
+[StyleEngine::new](style/src/engine.rs) takes a weak document reference, an injected
+`IStyleEnvironment` and one `StyleComponents` value. Pass `StyleComponents::default()` for the
 normal assembly. Pass named fields for selected implementations. For
 example, use `StyleComponents { resolver, matching, ..Default::default() }`
 to supply a resolver and the matcher shared across the document. If every
@@ -17,26 +17,181 @@ field is supplied, no default assembly runs.
 [Document replacement](../browser/document_engines/src/lib.rs)
 calls the same constructor with the chosen services. Each new document
 owns its selector, pending mutations and caches. Attach the document's
-font cache through `StyleFrameUpdate::AttachFontEngine` when one is available.
+font cache through `StyleEnvironment::SetFontEngine` when one is available.
 The optional metrics and text measurement services stay in `components.fonts`.
+
+## Standalone style calculation
+
+The built-in DOM implements [IStyleDocument](../dom/dom_node/src/style_document.rs).
+A program with an existing DOM can use the default engine directly.
+Keep the same engine for subsequent edits to reuse its rule and selector caches.
+
+```rust
+use style::embedder::{IStyleDocument, StyleRelation};
+use style::StyleEngine;
+
+let _heap = foundation::LayoutHeapScope::new();
+let mut owner = html_parser::html_parser::ParseHTML(
+    "<!doctype html><style>body { width: 42px }</style><body>text</body>",
+);
+let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+engine.RecalcStyleForDocument(&mut owner).unwrap();
+
+let body = owner.GetDocument().BodyElement().unwrap();
+let document: &dyn IStyleDocument = owner.GetDocument();
+let text = document.Traverse(body, StyleRelation::Children).First().unwrap();
+assert_eq!(document.Query(text).node.Data(), "text");
+let style = document.Query(body).style.unwrap().ComputedStyle().unwrap();
+assert_eq!(style.Width().Pixels(), 42.0);
+```
+
+| Method | Meaning during a pass |
+|---|---|
+| `GetDirtyTraverser()` | Iterate direct targets or borrowed notifications and inspect the sheet revision. |
+| `ClearDirty()` | Acknowledge a completed style pass and leave downstream work intact. |
+| `StyleSheets()` | Collect active author sheets with their tree scopes on a cache miss. Preserve every adoption. |
+| `Root()` | Get the document root index. |
+| `Traverse(index, relation)` | Follow DOM, scope, distribution, control or layout-builder edges. Use `First()` or `AsSlice()`. |
+| `Query(index)` | Borrow the node’s style inputs, live states and previous resolved style. |
+| `SetComputedStyle(index, style, impact)` | Publish a resolved style with optional visual impact. Passing `None` for the style clears it. |
+
+Resolve external handles against their owning document. Use the resulting
+indices locally. Ordinary children are borrowed in tree order. The DOM
+computes assigned nodes on demand. `Parent` follows the DOM tree, while
+`FlatParent` follows the inheritance tree through slots and shadow hosts.
+`LayoutParent` and its sibling and child edges include generated pseudos.
+For a plain tree, implement both parent edges as `Parent` and use the same
+child and sibling order for the layout-builder edges. Release node borrows
+before publishing styles. The host remains borrowed for the pass.
+The seven operations are the common tree contract. The full built-in engine
+also consumes [host services](../dom/dom_node/src/style_document/services.rs)
+for invalidation, scopes, CSSOM, interaction, controls, media and resources.
+Both `DOM` and its native arena implement these contracts.
+
+For a single-scope HTML tree without browser services, implement
+`IStyleDocument` and `IStandaloneStyleDocument`. Keep a `StyleDocumentContext`
+per tree and provide dense stable indices. Store detached nodes created with
+`DOMNode::ForStyle` and supply author sheets in cascade order. This profile
+does not implement shadow distribution, native controls or resource loading.
+See the [standalone host test](style/src/engine/selector_test.rs) for construction,
+selector matching, publication and sheet cache reuse without a browser DOM.
+
+### Node state
+
+[`StyleNodeView`](../dom/dom_node/src/style_document/node.rs) borrows the
+tag, namespace, attributes, text, inline declarations, recalc bits and
+the existing style. It gives Style no access to layout slots or arbitrary
+DOM mutations. Tree relationships, including the owner of an option and
+the host of a text editor, go through `Traverse`.
+
+```rust
+use style::embedder::{IStyleDocument, StyleNodeState};
+
+fn checked_input(document: &dyn IStyleDocument, index: usize) -> bool {
+    let view = document.Query(index);
+    view.node.IsHTMLElement("input")
+        && view.Has(StyleNodeState::Checked)
+        && !view.Has(StyleNodeState::Indeterminate)
+}
+```
+
+The browser evaluates a state only when a selector or style adjustment
+asks for it. Reading a class name never runs form validation. The standalone
+implementation can keep a `StyleNodeFlags` value beside each element and
+return `context.NodeView(node, style, flags)` to include pointer targets.
+After changing a flag, record a style invalidation. The flag describes
+the current state and does not schedule work on its own.
 
 ## Frame lifecycle
 
-The [injected interface](style/src/engine/lifecycle.rs) has four methods.
+The [injected interface](style/src/engine/lifecycle.rs) has two methods.
+`RecalcStyle()` reads the document and [environment](style/src/engine/environment.rs)
+and returns `StyleChangeSet`. `Query()` lends a shared view for reentrant reads.
+`AsMut<dyn StyleQueries>` gives exclusive access for on-demand resolution of elements, first
+lines, scrollbars, editing and print. A shared `StyleQuery` exposes only
+read methods. Inspector declaration edits go through CSSOM.
 
-| Method | Responsibility |
-|---|---|
-| `UpdateTree` | Attach or detach a DOM, deliver interaction and container changes, and resolve element, pseudo and editing requests synchronously. |
-| `UpdateFrame` | Deliver media, focus and font facts or borrow a resolver for one print pass. |
-| `RecalcStyle()` | Recalculate dirty styles and return the impact, pending font work and CSS animation changes. |
-| `Query()` | Borrow a read-only `StyleQueries` view, including `NeedsStyleUpdate(document)`. |
+```rust
+use std::rc::Rc;
+use style::{StyleEngine, embedder::{StyleEnvironment, IStyleEnvironment}, queries::IStyleEngine};
 
-The frame owns the document and style engine. The style engine keeps a
-weak reference to the matching DOM. During recalc, a parent publishes
-its computed style before a child inherits it. The document retains
-changed node IDs for layout. Font retries merge animation work by node.
-Standalone callers with a stack-owned DOM can still use the concrete
-engine's borrowed-DOM operations.
+let source = Rc::downgrade(document.arena());
+let inputs = Rc::new(StyleEnvironment::default());
+let mut style = StyleEngine::new(source, inputs.clone(), components);
+inputs.SetFrameMedia(&facts);
+let changes = style.RecalcStyle()?;
+assert!(changes.font_pending || inputs.GetDirty().IsEmpty());
+```
+
+Each document has its own environment. Media, theme, fonts, interaction,
+page focus and container observations have separate dirty flags. Producers
+publish current values. The engine reads only flagged inputs and acknowledges
+the captured revision after a successful pass. An intervening change or
+pending font retry keeps the inputs available. Repeated identical container
+snapshots reuse the retained storage.
+
+A clean check shares the live document cell with other readers. A dirty pass
+takes one exclusive document borrow. Each borrow must identify the original
+root. Document shutdown calls `IStyleDocumentObserver::DidDetach` after layout
+detach to release cached resources even when a client retains the old engine.
+Stack-owned hosts use `for_document` and lend the tree for each
+`RecalcStyleForDocument` call.
+
+### Dirty inputs
+
+```rust
+use style::embedder::StyleDirtyNode;
+
+for target in document.GetDirtyTraverser() {
+    match target {
+        StyleDirtyNode::Recalc(index) => { /* already selected */ }
+        StyleDirtyNode::Change(change) => { /* check selector dependencies */ }
+    }
+}
+```
+
+The traverser borrows the original notifications on incremental passes.
+A full traversal visits connected elements lazily through DOM and shadow
+edges, skipping text and avoiding duplicate visits through slots.
+Frame and sheet invalidation can also request a full walk with `ForRecalc`.
+`Notifications` inspects recorded reasons for cache maintenance without
+expanding the tree. Iteration never consumes a change. After successful
+publication the engine calls `ClearDirty`. Layout and paint pending sets
+survive that acknowledgement.
+
+For example, changing a checkbox's checked state runs
+[`SetControlChecked`](../dom/dom_node/src/persistent_document.rs) and
+`InvalidateNodeStyle`. Document stores the current value and records a
+`StyleChange::Node` notification. The [invalidator](invalidation/invalidator/src/engine.rs)
+expands changes into a deduplicated set of affected elements. Selectors
+can depend on siblings or ancestors. When matching `:checked` on an input,
+the [selector checker](matching/selector_core/src/selector_checker.rs)
+checks `Checked` and `Indeterminate` on one borrowed view. The notification
+identifies work. The current state determines the match.
+
+The active sheet cache compares the revision and the user-agent prefix.
+On a miss, `StyleSheets()` collects scoped references. Changed sheet snapshots
+clone owner metadata and share rule contents.
+
+After selector invalidation, [StyleRecalcRoot](style_invalidation/src/style_recalc_root.rs)
+marks targets and their ancestors through `IStyleDocument`. The default
+[recalc walk](recalc/src/traversal.rs) starts at the selected root.
+It reads the retained parent style and custom properties for inheritance,
+the document element for root units and the shadow host for text controls.
+If a parent has no usable style, the walk starts high enough to resolve it
+first. Clearing ancestor marks also checks for hidden ancestors and scroll
+marker groups. The recalc walk allocates no ancestor path. Selector matching
+maintains its own ancestor filter.
+
+An injected scheduler that may select a clean ancestor or widen the walk
+there keeps its ancestor callbacks. Schedulers that only propagate from
+the selected root can return `false` from `NeedsAncestorTraversal()`.
+A script query always stays on its missing chain. On failure, the engine
+clears remaining traversal marks and retains the inputs for retry.
+
+During recalc, a parent publishes its computed style before a child inherits
+it. The document retains changed node IDs for layout. Font retries merge
+animation work by node.
 
 The frame checks `NeedsStyleUpdate` before entering style recalc and before
 reusing a clean frame. Direct calls to `RecalcStyle()` use the same check.
@@ -45,9 +200,7 @@ records changes such as new container sizes that can invalidate styles
 without a DOM mutation. A successful full pass consumes those inputs.
 A pending font request or a failed pass leaves them available for retry.
 
-Synchronous element, pseudo and editing requests can populate resolver
-caches. They go through `UpdateTree` so `Query()` stays read-only. The
-engine borrows the document for each call. It never builds a second DOM.
+The engine borrows the document for each call. It never builds a second DOM.
 
 ## Components
 
@@ -256,8 +409,10 @@ The [sheet model](style_sheets/src/lib.rs) supplies shared CSS syntax,
 rule sets, [read access to active rules](style_sheets/src/active_style_sheets.rs)
 and media evaluation. The [invalidation primitives](style_invalidation/src/lib.rs)
 sit below that model because a RuleSet contains invalidation sets.
-Invalidation and recalc share the [marked paths](style_invalidation/src/dirty_path_visit_set.rs)
-for a single update. The document assembles sheets, invalidation, recalc and
+Invalidation marks local and child flags on the live nodes and selects a
+[recalc root](style_invalidation/src/style_recalc_root.rs). The
+[dirty inputs](#dirty-inputs) section describes subtree entry and retry.
+The document assembles sheets, invalidation, recalc and
 resolution independently. The
 [dependency checks](../../tools/crate_ladder/tests/ladder.rs) cover nested
 manifests, enforce the direction of Cargo edges and limit public entry

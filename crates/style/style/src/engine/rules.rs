@@ -170,7 +170,7 @@ pub(super) fn ConsumeMatchedRuleCollection(
 /// same-named elements outside the SVG namespace.
 pub(super) fn UserAgentSheetAppliesToDocument(
     sheet: &CSSStyleSheet,
-    document: &Document,
+    document: &StyleDocument,
     media: &MediaValuesCachedData,
     namespace: DOMNamespace,
 ) -> bool {
@@ -218,7 +218,7 @@ fn CollectRulesOriginSlot(origin: CascadeOrigin) -> Option<usize> {
 /// it is not computed for them: no owner-node lookup or
 /// ParentOrShadowHostElement walk per sheet per request.
 fn ImplicitScopeTriggerForRuleSet(
-    document: &Document,
+    document: &StyleDocument,
     sheet: &CSSStyleSheet,
     rule_set: &crate::rule_set::RuleSet,
     scope_root: usize,
@@ -248,7 +248,7 @@ fn ImplicitScopeTriggerForRuleSet(
 impl DocumentStyleEngine {
     pub(super) fn CollectRules(
         &mut self,
-        document: &Document,
+        document: &StyleDocument,
         index: usize,
         media: &MediaValuesCachedData,
         sheets: ScopedSheets<'_>,
@@ -266,10 +266,10 @@ impl DocumentStyleEngine {
         };
         let for_serialization = serialization_scope.is_some();
         let mut trace = browser_tracing::span("style_match", "StyleEngine.CollectRules");
-        trace.set("node_id", document.Node(index).Id() as f64);
+        trace.set("node_id", document.Query(index).node.Id() as f64);
         trace.set("pseudo", pseudo.map_or(0, |kind| kind.Id().value()) as f64);
         trace.set("sheets", sheets.len() as f64);
-        let node = document.Node(index);
+        let node = document.Query(index).node;
         let values = DocumentMediaValues::new(document, media);
         let evaluator = crate::media_queries::MediaQueryEvaluator::new(&values);
         // cpp: StyleResolver::MatchAllRules (style_resolver.cc:715-879) walks
@@ -510,7 +510,7 @@ impl DocumentStyleEngine {
 
                 // cpp: style_resolver.cc:715-802,862-879,929-1031.
                 if !placeholder {
-                    if let Some(shadow_root) = document.ShadowRoot(index) {
+                    if let Some(shadow_root) = document.Traverse(index, StyleRelation::ShadowRoot).First() {
                         collect_scope(
                             shadow_root,
                             matching::element_rule_collector::ShadowRulePass::Host,
@@ -524,13 +524,13 @@ impl DocumentStyleEngine {
                 // on the internal pseudo element.
                 let mut slot_scopes = Vec::new();
                 let mut seen_slots = HashSet::new();
-                let mut slot = document.AssignedSlot(index);
+                let mut slot = document.Traverse(index, StyleRelation::AssignedSlot).First();
                 while let Some(current) = slot {
                     if !seen_slots.insert(current) {
                         break;
                     }
                     slot_scopes.push(document.TreeScopeRoot(current));
-                    slot = document.AssignedSlot(current);
+                    slot = document.Traverse(current, StyleRelation::AssignedSlot).First();
                 }
                 for scope_root in slot_scopes.into_iter().rev() {
                     collect_scope(

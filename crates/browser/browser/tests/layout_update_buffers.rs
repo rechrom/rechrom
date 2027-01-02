@@ -305,7 +305,7 @@ fn generated_text_keeps_its_original_across_style_and_content_changes() {
             .unwrap();
         let space = browser::CreatePageHostEnvironment(320, 240);
         let mut engine = new_engine(&space);
-        let mut styles = style::StyleEngine::new(&owner, Default::default());
+        let mut styles = style::StyleEngine::for_document(&owner, Default::default(), Default::default());
         for (label, transform, expected) in [
             ("Straße", "uppercase", "STRASSEMIXAB"),
             ("Straße", "none", "StraßeMiXaB"),
@@ -320,7 +320,7 @@ fn generated_text_keeps_its_original_across_style_and_content_changes() {
                     ..Default::default()
                 },
             );
-            styles.Update(&mut owner).unwrap();
+            styles.RecalcStyleForDocument(&mut owner).unwrap();
             layout_persistent_document(&mut engine, &mut owner, &Default::default(), &space, None);
             assert_eq!(inline_text(&engine), expected);
         }
@@ -343,7 +343,7 @@ fn contents_pseudos_keep_their_inherited_text_style_during_attachment() {
             .unwrap();
         let space = browser::CreatePageHostEnvironment(320, 240);
         let mut engine = new_engine(&space);
-        let mut styles = style::StyleEngine::new(&owner, Default::default());
+        let mut styles = style::StyleEngine::for_document(&owner, Default::default(), Default::default());
         for (class, expected) in [("", "ABCMiXdef"), ("swap", "NEWMiXdef"), ("", "ABCMiXdef")] {
             owner.GetDocumentMut().SetAttribute(
                 p,
@@ -353,7 +353,7 @@ fn contents_pseudos_keep_their_inherited_text_style_during_attachment() {
                     ..Default::default()
                 },
             );
-            styles.Update(&mut owner).unwrap();
+            styles.RecalcStyleForDocument(&mut owner).unwrap();
             layout_persistent_document(&mut engine, &mut owner, &Default::default(), &space, None);
             assert_eq!(inline_text(&engine), expected);
         }
@@ -375,8 +375,8 @@ fn capitalize_skips_out_of_flow_ancestors_for_the_previous_character() {
                  <span>x</span><div>little green</div>"
             ));
             let mut engine = new_engine(&space);
-            let mut styles = style::StyleEngine::new(&owner, Default::default());
-            styles.Update(&mut owner).unwrap();
+            let mut styles = style::StyleEngine::for_document(&owner, Default::default(), Default::default());
+            styles.RecalcStyleForDocument(&mut owner).unwrap();
             layout_persistent_document(&mut engine, &mut owner, &Default::default(), &space, None);
             assert_eq!(inline_text(&engine), expected, "{position}");
         }
@@ -400,15 +400,13 @@ fn retained_style_inputs_survive_dom_replacement_and_collection() {
         let space = browser::CreatePageHostEnvironment(320, 240);
         let registry = browser::CreateLayoutRegistry();
         let mut engine = LayoutEngine::new(&registry);
-        let mut styles = style::StyleEngine::new(&owner, Default::default());
+        let inputs = std::rc::Rc::new(style::embedder::StyleEnvironment::default());
+        inputs.SetInteraction(interaction);
+        let mut styles = style::StyleEngine::for_document(&owner, inputs, Default::default());
         let old;
         {
             let _heap = foundation::LayoutHeapScope::new();
-            let _ = styles.Apply(
-                &mut owner,
-                style::mutation::StyleMutation::InteractionStateChanged(interaction.clone()),
-            );
-            styles.Update(&mut owner).unwrap();
+            styles.RecalcStyleForDocument(&mut owner).unwrap();
             layout_persistent_document(&mut engine, &mut owner, &interaction, &space, None);
             let canonical = owner
                 .GetDocument()
@@ -430,7 +428,7 @@ fn retained_style_inputs_survive_dom_replacement_and_collection() {
                     ..Default::default()
                 },
             );
-            styles.Update(&mut owner).unwrap();
+            styles.RecalcStyleForDocument(&mut owner).unwrap();
             assert_ne!(
                 owner
                     .GetDocument()
@@ -589,9 +587,9 @@ fn complete_dom_projection_matches_fresh_after_input_changes() {
                     })
                     .collect::<Vec<_>>()
             });
-            let mut style_engine = style::StyleEngine::new(&owner, Default::default());
+            let mut style_engine = style::StyleEngine::for_document(&owner, Default::default(), Default::default());
             style_engine
-                .Update(&mut owner)
+                .RecalcStyleForDocument(&mut owner)
                 .expect("style update");
             let actual = layout_persistent_document(
                 &mut engine,

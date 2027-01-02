@@ -19,7 +19,7 @@ use style::media_queries::web_preferences::PointerDeviceSettings;
 /// frame `view` under the Page's `environment` and its color-scheme,
 /// forced-colors and pointer-device settings. StyleEngine computes its
 /// MediaValuesCachedData and LayoutTheme metrics from them
-/// (`StyleMutation::FrameMediaChanged`, MediaValuesCachedData::FromFrame).
+/// (`StyleEnvironment::SetFrameMedia`, MediaValuesCachedData::FromFrame).
 pub(crate) fn FrameMediaFactsFor(
     view: &LocalFrameView,
     environment: &FrameEnvironment,
@@ -237,7 +237,7 @@ impl LocalFrame {
     /// own CSSFontSelector is kept (its StyleEngine created it).
     pub(crate) fn ApplyFrameMediaFacts(&self, environment: &crate::page::frame_api::FrameStyleEnvironment) {
         let Some(doc) = self.CurrentDocument() else { return };
-        let Some(style) = &doc.style else { return };
+        if doc.style.is_none() { return; }
         let facts = FrameMediaFactsFor(
             self.View(),
             &environment.frame_environment,
@@ -245,11 +245,7 @@ impl LocalFrame {
             environment.forced_colors,
             environment.pointer_device,
         );
-        let invalidation = style.borrow_mut().UpdateFrame(
-            style::mutation::StyleFrameUpdate::FrameMediaChanged(&facts),
-        );
-        // The frame's next style update recalcs.
-        if invalidation.style {
+        if doc.StyleInputs().SetFrameMedia(&facts) {
             doc.document.borrow().GetDocument().Lifecycle().ScheduleVisualUpdate();
         }
     }

@@ -6,7 +6,6 @@ use crate::{
     ContainerSelectionContext, ContainerSelectionEngine, ContainerSelector,
     IContainerEvaluationEngine, IContainerSelectionEngine,
 };
-use dom::persistent_document::DOMNodeType;
 use layout_style::style::{computed_style::ComputedStyle, computed_style_constants::PseudoId};
 use std::{collections::HashMap, rc::Rc};
 use style_model::{
@@ -135,7 +134,7 @@ pub type NodeCustomPropertiesMap = foundation::TrustedIdentityHashMap<usize, Rc<
 /// exporting DOM or evaluator internals across the public StyleEngine boundary.
 pub struct ContainerQueryEvaluator<'a> {
     pub engine: &'a dyn IContainerQueryEngine,
-    pub document: &'a dom::Document,
+    pub document: &'a dom::style_document::StyleDocument,
     pub media: &'a MediaValuesCachedData,
     pub states: &'a HashMap<usize, ContainerState>,
     pub snapped_dependencies: Option<&'a std::cell::RefCell<std::collections::HashSet<usize>>>,
@@ -153,7 +152,7 @@ impl ContainerQueryEvaluator<'_> {
             .and_then(|style| unsafe { style.Get().as_ref() })
             .or_else(|| {
                 self.document
-                    .ResolvedStyleFor(node)
+                    .Query(node).style
                     .and_then(|style| unsafe { style.computed_style_owner.Get().as_ref() })
             })
     }
@@ -168,25 +167,7 @@ impl ContainerQueryEvaluator<'_> {
     /// slot, a shadow-root child belongs to the host, and fallback slot
     /// children disappear while that slot has assigned nodes.
     pub fn FlatTreeParentElement(&self, node: usize) -> Option<usize> {
-        let parent = self.document.Node(node).Parent()?;
-        if self.document.Node(parent).Type() == DOMNodeType::kElement {
-            if self.document.ShadowRoot(parent).is_some() {
-                return self.document.AssignedSlot(node);
-            }
-            if self.document.IsSlotSupportingAssignment(parent) {
-                let has_assigned_nodes =
-                    self.document.OwnerShadowHost(parent).is_some_and(|host| {
-                        self.document
-                            .Node(host)
-                            .Children()
-                            .iter()
-                            .any(|&child| self.document.AssignedSlot(child) == Some(parent))
-                    });
-                return (!has_assigned_nodes).then_some(parent);
-            }
-            return Some(parent);
-        }
-        self.document.ShadowHost(parent)
+        self.document.FlatTreeParentElement(node)
     }
     /// cpp: style_recalc_context.h / style_engine traversal. Blink carries
     /// this value down the recalc tree so size queries can begin at the first
