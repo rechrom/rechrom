@@ -1267,6 +1267,14 @@ impl ScriptScheduler {
                     realm,
                     client,
                 )?;
+                // Blink posts async execution separately (script_runner.cc:216-238).
+                // It cannot consume the parser's opportunity to check its next
+                // blocking script (html_parser_script_runner.cc:346-380) or
+                // finish parsing. Here they share one task allowance. Restore
+                // that opportunity even if every preload has already completed.
+                if !self.HasTaskBudget() {
+                    self.RequestParsingContinuation();
+                }
             }
             Ok(())
         })();

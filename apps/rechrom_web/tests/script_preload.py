@@ -33,6 +33,16 @@ SCANNED = """<!doctype html><title>Before</title>
 <script nonce="YWJj" src="/assets/dynamic.js"></script>"""
 
 
+# A ready async task can run just as the parser reaches its next script.
+# There is no later network response or timer to wake the paused parser.
+ASYNC = """<!doctype html><title>Before</title>
+<script nonce="YWJj" src="/assets/gate.js"></script>
+<script nonce="YWJj" async src="/assets/first.js"></script>
+<script nonce="YWJj">
+  window.addEventListener('load', () => fetch('/report?' + encodeURIComponent(document.title)));
+</script>"""
+
+
 # Default-mode classic scripts can be embedded from an allowed CDN.
 CDN = """<!doctype html><title>Before</title>
 <script src="/assets/gate.js"></script>
@@ -41,7 +51,8 @@ CDN = """<!doctype html><title>Before</title>
 <script src="/assets/dynamic.js"></script>"""
 
 
-def check(browser, url, html, names, policy="script-src 'nonce-YWJj' 'strict-dynamic'"):
+def check(browser, url, html, names, policy="script-src 'nonce-YWJj' 'strict-dynamic'",
+          expected_title="Before gate first dynamic"):
     page = browser.new_page()
     page.route(url, lambda route: route.fulfill(
         headers={"Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp"},
@@ -85,7 +96,7 @@ def check(browser, url, html, names, policy="script-src 'nonce-YWJj' 'strict-dyn
         page.evaluate("window.release()")
         page.wait_for_function("window.result || errors.length", timeout=15000)
         assert not page.evaluate("errors")
-        assert page.evaluate("result") == "Before gate first dynamic"
+        assert page.evaluate("result") == expected_title
         assert sorted(page.evaluate("requests")) == expected
     finally:
         page.evaluate("app.dispose()")
@@ -101,6 +112,7 @@ if __name__ == "__main__":
         browser = playwright.chromium.launch(executable_path=args.chromium)
         check(browser, args.url, HTML, ["gate", "first", "dynamic", "unused"])
         check(browser, args.url, SCANNED, ["gate", "first", "dynamic"])
+        check(browser, args.url, ASYNC, ["gate", "first"], expected_title="Before gate first")
         check(browser, args.url, CDN, ["gate", "first", "dynamic"],
               "script-src 'self' https://cdn.fixture.test")
         browser.close()
