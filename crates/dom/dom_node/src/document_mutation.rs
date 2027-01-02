@@ -471,8 +471,12 @@ fn MayChangeImageSelection(owner: &Rc<RefCell<DOM>>, mutation: &DOMMutation) -> 
         return false;
     }
     match mutation.mutation_type {
-        // RemovedFrom: a removed image element keeps its request; nothing
-        // needs selecting.
+        // Removing an img retains its request. Removing a direct source
+        // child of picture reselects its remaining images, even when a
+        // replacement is a text node (html_source_element.cc:105-118,
+        // html_picture_element.cc:21-30).
+        DOMMutationType::kRemoveChild | DOMMutationType::kReplaceChild
+            if RemovedPictureSource(owner, mutation) => true,
         DOMMutationType::kRemoveChild => false,
         // InsertedInto of a Text, Comment or ProcessingInstruction node
         // reaches no image hook.
@@ -499,6 +503,19 @@ fn MayChangeImageSelection(owner: &Rc<RefCell<DOM>>, mutation: &DOMMutation) -> 
         ) || mutation.name.to_ascii_lowercase().ends_with(":href"),
         _ => true,
     }
+}
+
+fn RemovedPictureSource(owner: &Rc<RefCell<DOM>>, mutation: &DOMMutation) -> bool {
+    let owner = owner.borrow();
+    let tree = owner.GetDocument();
+    let removed = if mutation.mutation_type == DOMMutationType::kReplaceChild {
+        mutation.before_node_id
+    } else {
+        mutation.child_node_id
+    };
+    tree.FindNodeById(mutation.target_node_id)
+        .is_some_and(|parent| tree.Node(parent).IsHTMLElement("picture"))
+        && tree.FindNodeById(removed).is_some_and(|child| tree.IsHTMLSourceElement(child))
 }
 
 fn IsImageRequestAttribute(mutation: &DOMMutation) -> bool {

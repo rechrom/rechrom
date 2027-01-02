@@ -40,9 +40,11 @@ DENSITY = """<!doctype html><style>img { display:block }</style>
 <img srcset="header.svg 1.5x">
 <img srcset="width-only.svg 2x">
 <img srcset="absolute.svg 2x">
+<img src="zero.svg">
 <picture><source id="first" srcset="shared.svg" width="84" height="29">
 <img src="shared.svg" width="25" height="25"></picture>
-<picture><source srcset="shared.svg" width="88" height="31">
+<picture><source id="second" srcset="shared.svg" width="88" height="31">
+<source srcset="shared.svg" width="31" height="33">
 <img src="shared.svg" width="25" height="25"></picture>
 <script>
 const resized = document.getElementById('resized');
@@ -58,6 +60,7 @@ window.onload = () => {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     samples.push(measure());
     first.removeAttribute('height');
+    document.getElementById('second').remove();
     resized.sizes = '101px';
     requestAnimationFrame(() => requestAnimationFrame(() => {
       samples.push(measure());
@@ -78,6 +81,7 @@ def sample(browser, host, native, html=PAGE):
             size = {
                 "width-only.svg": 'width="90"',
                 "absolute.svg": 'width="5in" height="5in" viewBox="0 0 360 360"',
+                "zero.svg": 'width="0" height="25"',
             }.get(name, 'width="101" height="41"')
         else:
             width = {"small.svg": 50, "medium.svg": 100, "large.svg": 150}[name]
