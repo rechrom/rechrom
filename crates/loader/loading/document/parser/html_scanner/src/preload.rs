@@ -275,6 +275,17 @@ fn attributes(token: &HTMLToken) -> Vec<(String, String)> {
             result.push((name, attr.Value().Utf8()));
         }
     }
+    // StartTagScanner::MaybeClearNonceForDanglingMarkup
+    // (html_preload_scanner.cc:246-266). Detect duplicates before the first-
+    // attribute-wins projection loses that fact. Use the same conservative
+    // markup check as DocumentContentSecurityPolicy::NonceForElement.
+    if let Some(index) = result.iter().position(|(name, value)| name == "nonce" && !value.is_empty()) {
+        if result.len() != token.Attributes().len()
+            || result.iter().any(|(name, value)| name.contains('<') || value.contains('<'))
+        {
+            result[index].1.clear();
+        }
+    }
     result
 }
 
@@ -417,6 +428,21 @@ mod tests {
         assert!(result.candidates[1].picture_sources.is_empty());
         assert_eq!(result.candidates[2].picture_sources.len(), 1);
         assert!(result.candidates[3].picture_sources.is_empty());
+    }
+
+    #[test]
+    fn speculative_script_nonce_requires_unambiguous_attributes() {
+        let result = scan(concat!(
+            "<script nonce=YWJj src=a></script>",
+            "<script nonce=YWJj src=b SRC=c></script>",
+            "<script nonce=YWJj src=d title='<LiNk'></script>",
+        ), true);
+        let nonces = result.candidates.iter().map(|candidate| {
+            candidate.attributes.iter().find(|(name, _)| name == "nonce")
+                .map(|(_, value)| value.as_str())
+        }).collect::<Vec<_>>();
+        assert_eq!(nonces, [Some("YWJj"), Some(""), Some("")]);
+        assert_eq!(src(&result.candidates[1]), Some("b"));
     }
 
     #[test]

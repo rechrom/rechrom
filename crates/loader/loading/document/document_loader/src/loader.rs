@@ -519,13 +519,11 @@ impl DocumentLoader {
                 return self.Fail(error);
             }
         }
-        // Speculative tokens have no element nonce. Consult the installed
-        // policy, including policies inherited by a static replacement.
+        // HTMLDocumentParser::AllowPreloading (html_document_parser.cc:1837-1872).
+        // Response policies are already installed and checked by the resource
+        // client. A CSP meta token still stops the scanner at its boundary.
         if let (Some(scripting), Some(scanner)) = (self.preload_scripting, parser.PreloadScanner()) {
             scanner.EnablePreloadScanning(scripting);
-            if document.ContentSecurityPolicy().IsActive() {
-                scanner.DisablePreloadScanning();
-            }
         }
         if let Some(scripting) = self.diagnostic_scripting.filter(|_| !svg) {
             // Only the selected parser knows whether it supports scanning.
