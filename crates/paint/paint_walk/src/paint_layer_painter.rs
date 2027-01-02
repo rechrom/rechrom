@@ -1185,8 +1185,11 @@ impl<'a, 'c, 'o> LayerWalk<'a, 'c, 'o> {
                 && !(paint_info.GetPaintFlags() & PaintFlag::kPrivacyPreserving != 0
                     && cross_origin_to_parent)
             {
+                let fonts = frame_root.DocumentResources().map(|r| r.fonts.clone());
+                let previous = self.context.borrow_mut().ExchangeFrameFonts(fonts);
                 Self::new(frame_root, self.context, self.frames, paint_info.GetPaintFlags())
                     .Paint();
+                self.context.borrow_mut().ExchangeFrameFonts(previous);
             }
         }
         drop(contents_paint_state);

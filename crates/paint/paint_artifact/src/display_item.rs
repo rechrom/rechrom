@@ -176,6 +176,9 @@ pub struct DisplayItem {
     pub opacity: f32,
     pub transform: TransformMatrix,
     pub font_face_index: u32,
+    /// LocalFrame glyph indices refer to the immutable catalog that shaped
+    /// them. Root text uses the PaintRecord's own catalog.
+    pub frame_fonts: Option<paint_input_types::paint_resources::FontFaceCatalog>,
     /// The typeface a glyph run names directly instead of `font_face_index`
     /// into the PaintResources catalog, as a DrawTextBlobOp's SkTextBlob refs
     /// its SkTypeface (NativeThemeFluent's arrow icon, native_theme_fluent.cc:
@@ -282,6 +285,7 @@ impl Default for DisplayItem {
             opacity: 1.0,
             transform: TransformMatrix::default(),
             font_face_index: 0,
+            frame_fonts: None,
             typeface: None,
             font_variations: Vec::new(),
             font_size: 16.0,

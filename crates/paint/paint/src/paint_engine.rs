@@ -722,13 +722,9 @@ fn RecordingResources(
                 return;
             }
             let catalog = Arc::make_mut(catalog);
-            if !catalog.fonts.ptr_eq(&resources.fonts) {
-                for face in &resources.fonts {
-                    if !catalog.fonts.contains(face) {
-                        catalog.fonts.push(face.clone());
-                    }
-                }
-            }
+            // Child glyph indices are local to the shaping document. Its
+            // text ops retain that catalog; appending faces here would
+            // assign unrelated indices, unlike the shared image IDs.
             // The catalogs are shared immutable slices; append the missing
             // entries in one rebuild instead of growing them in place.
             let mut added_images: Vec<image_resource::PaintImage> = Vec::new();

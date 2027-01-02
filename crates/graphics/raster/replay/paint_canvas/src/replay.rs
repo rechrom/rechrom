@@ -848,14 +848,19 @@ fn raster_typeface(
         }
         return create_raster_typeface(item, &face, &item.font_variations);
     }
-    let catalog = resources
-        .resources
-        .as_ref()
-        .ok_or_else(|| io::Error::other("translated glyph run has no font resources"))?;
-    let face = catalog
-        .fonts
-        .get(item.font_face_index as usize)
-        .ok_or_else(|| io::Error::other("translated glyph font index is outside resources"))?;
+    let index = item.font_face_index as usize;
+    let local_face;
+    let face = if let Some(fonts) = &item.frame_fonts {
+        local_face = crate::convert::font_face(fonts.get(index).ok_or_else(|| {
+            io::Error::other("glyph font index is outside the local frame catalog")
+        })?);
+        &local_face
+    } else {
+        let catalog = resources.resources.as_ref()
+            .ok_or_else(|| io::Error::other("translated glyph run has no font resources"))?;
+        catalog.fonts.get(index)
+            .ok_or_else(|| io::Error::other("translated glyph font index is outside resources"))?
+    };
     if std::env::var_os("RECHROM_TRACE_FONT_BINDING").is_some()
         && (item.font_size - 14.0).abs() < 0.01
         && item.text_blob_origin.y < 60.0
@@ -6190,6 +6195,7 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
             }
             let typeface_item = DrawCommand {
                 font_face_index: run.font_face_index,
+                frame_fonts: item.frame_fonts.clone(),
                 font_variations: run.font_variations.clone(),
                 font_size: run.font_size,
                 ..Default::default()
@@ -6544,13 +6550,18 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                 } else {
                     self.font_render_settings.ConfigureFont(&mut font, Some(item.font_smoothing));
                     #[cfg(all(target_arch = "wasm32", target_os = "wasi"))]
-                    if let Some(subpixel) = resources
-                        .resources
-                        .as_ref()
-                        .and_then(|catalog| catalog.fonts.get(item.font_face_index as usize))
-                        .and_then(|face| face.shared_bytes()?.subpixel_positioning(face.face_index))
                     {
-                        font.setSubpixel(subpixel);
+                        let index = item.font_face_index as usize;
+                        let subpixel = match &item.frame_fonts {
+                            Some(fonts) => fonts.get(index)
+                                .and_then(|face| face.bytes.subpixel_positioning(face.face_index)),
+                            None => resources.resources.as_ref()
+                                .and_then(|catalog| catalog.fonts.get(index))
+                                .and_then(|face| face.shared_bytes()?.subpixel_positioning(face.face_index)),
+                        };
+                        if let Some(subpixel) = subpixel {
+                            font.setSubpixel(subpixel);
+                        }
                     }
                 }
                 let glyphs = item

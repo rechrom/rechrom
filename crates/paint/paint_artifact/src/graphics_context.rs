@@ -15,6 +15,7 @@
 
 use std::sync::Arc;
 
+use paint_input_types::paint_resources::FontFaceCatalog;
 
 use crate::display_item_client::{DisplayItemClient, DisplayItemClientInfo};
 use crate::display_item_id::{DisplayItemId, DisplayItemIdType};
@@ -53,6 +54,7 @@ pub struct GraphicsContext<'o> {
     output: &'o mut PaintRecording,
     paint_controller: PaintController,
     drawing_recorder: Option<OpenDrawingRecorder>,
+    frame_fonts: Option<FontFaceCatalog>,
     next_property_id: u64,
     paint_under_invalidation_checking: bool,
     skipping_cache_count: usize,
@@ -91,6 +93,7 @@ impl<'o> GraphicsContext<'o> {
             output,
             paint_controller: PaintController::default(),
             drawing_recorder: None,
+            frame_fonts: None,
             next_property_id: 1,
             paint_under_invalidation_checking:
                 foundation::RuntimeEnabledFeatures::PaintUnderInvalidationCheckingEnabled(),
@@ -114,6 +117,7 @@ impl<'o> GraphicsContext<'o> {
             output,
             paint_controller,
             drawing_recorder: None,
+            frame_fonts: None,
             next_property_id: 1,
             paint_under_invalidation_checking:
                 foundation::RuntimeEnabledFeatures::PaintUnderInvalidationCheckingEnabled(),
@@ -121,6 +125,12 @@ impl<'o> GraphicsContext<'o> {
             last_instance_fragment: 0,
             last_instance_id: 0,
         }
+    }
+
+    /// Local frames share a controller, but their glyph runs use separate
+    /// font indices. Save the previous binding for nested frames.
+    pub fn ExchangeFrameFonts(&mut self, fonts: Option<FontFaceCatalog>) -> Option<FontFaceCatalog> {
+        std::mem::replace(&mut self.frame_fonts, fonts)
     }
 
     fn FragmentInstanceIdFor<C: DisplayItemClient>(&mut self, client: C) -> u64 {
@@ -357,6 +367,15 @@ impl<'o> GraphicsContext<'o> {
     #[track_caller]
     pub fn Append<C: DisplayItemClient>(&mut self, mut item: DisplayItem, node: C) {
         item.fragment_instance_id = self.FragmentInstanceIdFor(node);
+        // ShapeResultBloberizer builds each run from its own SkFont
+        // (shape_result_bloberizer.cc:170-185). Retain the index owner
+        // with the recorded op, including cached drawings and skip-ink.
+        if self.frame_fonts.is_some()
+            && ((item.r#type == DisplayItemType::kDrawGlyphRun && item.typeface.is_none())
+                || !item.decoration_ink_runs.is_empty())
+        {
+            item.frame_fonts = self.frame_fonts.clone();
+        }
         // Blink records save/restore/clip inside PaintRecords, not as drawing
         // DisplayItems. They must neither consume a pending scope ID nor create
         // a fallback identity. The existing flat replay ABI retains the ops.

@@ -744,6 +744,8 @@ pub struct DrawCommand {
     pub opacity: f32,
     pub transform: TransformMatrix,
     pub font_face_index: u32,
+    /// Non-root glyph indices are scoped to their shaping document.
+    pub frame_fonts: Option<font_engine::description::FontFaceCatalog>,
     /// A glyph run's own typeface, replacing `font_face_index`.
     pub typeface: Option<DirectTypeface>,
     pub font_variations: Vec<FontVariation>,
@@ -817,6 +819,7 @@ impl Default for DrawCommand {
             opacity: 1.0,
             transform: TransformMatrix::default(),
             font_face_index: 0,
+            frame_fonts: None,
             typeface: None,
             font_variations: Vec::new(),
             font_size: 16.0,

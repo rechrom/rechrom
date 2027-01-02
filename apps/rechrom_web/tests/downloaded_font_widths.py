@@ -81,6 +81,54 @@ def sample(browser, host, native, main=PAGE, child=None):
         page.close()
 
 
+# Text measurements alone cannot detect replay with the wrong glyph IDs.
+# Compare the same downloaded font at the same origin, first alone and
+# then in a child whose parent has its own system-font catalog.
+GLYPHS = """<!doctype html><style>
+body { margin:0; font:32px/48px Isolated }
+</style>""" + FACE + """<body><script>
+document.fonts.load("32px Isolated").then(() => {
+  document.body.textContent = "A quick test 0123";
+  document.body.style.backgroundColor = "#e6ffdc";
+  fetch("/ink");
+});
+</script>"""
+EMBEDDED = """<!doctype html><style>
+body { margin:0; font:32px/48px Arial }
+iframe { display:block; border:0; width:480px; height:64px }
+</style><iframe src="/frame.html"></iframe>Parent document"""
+
+
+def painted_text(browser, host, embedded):
+    page = browser.new_page(viewport={"width": 920, "height": 800}, device_scale_factor=1)
+    main = EMBEDDED if embedded else GLYPHS
+    page.route("**/welcome.html", lambda r: r.fulfill(content_type="text/html", body=main))
+    page.route("**/frame.html", lambda r: r.fulfill(content_type="text/html", body=GLYPHS))
+    page.route("**/regular.ttf", lambda r: r.fulfill(content_type="font/ttf", path=FONT))
+    page.route("**/ink", lambda r: r.fulfill(status=204))
+    try:
+        with page.expect_request("**/ink", timeout=60000):
+            page.goto(host, wait_until="commit")
+        # Locate the colored strip below the browser UI. Wait for both
+        # foreground and background before comparing the pixel buffer.
+        return page.wait_for_function("""() => {
+          const ctx = document.querySelector("canvas").getContext("2d");
+          const col = ctx.getImageData(460, 0, 1, 200).data;
+          for (let y = 0; y < 200; y++) {
+            if (col[4*y] !== 230 || col[4*y+1] !== 255 || col[4*y+2] !== 220) continue;
+            const row = ctx.getImageData(0, y, 400, 48).data;
+            const ink = [];
+            for (let i = 0; i < row.length; i += 4) {
+              if (row[i] < 230) ink.push([i, row[i]]);
+            }
+            if (ink.length > 100) return ink;
+          }
+          return false;
+        }""", timeout=15000).json_value()
+    finally:
+        page.close()
+
+
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
@@ -97,5 +145,8 @@ if __name__ == "__main__":
             assert (inside[0] == inside[1]) == parent_owns_face, expected
             actual = sample(browser, host, False, main, child)
             assert actual == expected, (parent_owns_face, actual, expected)
-        print("Downloaded font widths and line breaks match Chromium", browser.version)
+        standalone = painted_text(browser, host, False)
+        framed = painted_text(browser, host, True)
+        assert framed == standalone, (len(framed), len(standalone))
+        print("Downloaded font metrics and local-frame glyph replay verified", browser.version)
         browser.close()

@@ -803,6 +803,7 @@ impl ToSkia for paint_artifact::display_item::DisplayItem {
             opacity: self.opacity.to_skia(),
             transform: self.transform.to_skia(),
             font_face_index: self.font_face_index.to_skia(),
+            frame_fonts: self.frame_fonts.clone(),
             typeface: self.typeface.map(|typeface| {
                 let face: &'static font_engine::description::FontFace = typeface.0;
                 target::DirectTypeface {
@@ -833,6 +834,19 @@ pub(crate) fn resources(list: &paint::artifact::PaintArtifact) -> target::Resour
     record_resources(list.resources.as_deref())
 }
 
+pub(crate) fn font_face(f: &font_engine::description::FontFace) -> target::FontFace<'_> {
+    target::FontFace {
+        family: &f.family,
+        resolved_family: &f.resolved_family,
+        weight: f.weight,
+        italic: f.italic,
+        bytes: &f.bytes,
+        bytes_owner: Some(std::sync::Arc::new(f.bytes.clone())),
+        face_index: f.face_index,
+        variations: f.variations.to_skia(),
+    }
+}
+
 /// The resource catalog retained by a compositor PaintRecord lease. Records
 /// carry only their operations and resources, not the producer artifact.
 pub fn record_resources(
@@ -840,20 +854,7 @@ pub fn record_resources(
 ) -> target::ResourceContext<'_> {
     target::ResourceContext {
         resources: resources.map(|r| target::ResourceCatalog {
-            fonts: r
-                .fonts
-                .iter()
-                .map(|f| target::FontFace {
-                    family: &f.family,
-                    resolved_family: &f.resolved_family,
-                    weight: f.weight,
-                    italic: f.italic,
-                    bytes: &f.bytes,
-                    bytes_owner: Some(std::sync::Arc::new(f.bytes.clone())),
-                    face_index: f.face_index,
-                    variations: f.variations.to_skia(),
-                })
-                .collect(),
+            fonts: r.fonts.iter().map(font_face).collect(),
             images: r
                 .images
                 .iter()

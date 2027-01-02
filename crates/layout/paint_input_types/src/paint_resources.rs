@@ -14,12 +14,13 @@ use std::sync::Arc;
 /// Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15); Layout never depends on
 /// the canvas rendering-context package that draws it.
 pub use canvas_resource::CanvasPaintResource;
+pub use font_engine::description::FontFaceCatalog;
 
 /// Immutable resources and host geometry retained with a fragment result.
 // cpp: layoutng_fragment_tree/fragment_tree.h:12-17
 #[derive(Clone, PartialEq)]
 pub struct PaintResources {
-    pub fonts: font_engine::description::FontFaceCatalog,
+    pub fonts: FontFaceCatalog,
     /// The vector text service selected for this document. PrePaint borrows
     /// the immutable catalog above, never the document's live FontCache.
     pub font_outlines: Option<Arc<dyn font_engine::embedder::IFontOutlineEngine>>,
@@ -48,7 +49,7 @@ pub struct PaintResources {
 impl Default for PaintResources {
     fn default() -> Self {
         Self {
-            fonts: font_engine::description::FontFaceCatalog::default(),
+            fonts: FontFaceCatalog::default(),
             font_outlines: None,
             images: Default::default(),
             canvases: Default::default(),
