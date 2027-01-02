@@ -78,7 +78,7 @@ fn viewport_media_non_inherited_change_skips_unchanged_descendants() {
     let changes = batches.rules.take();
     assert_eq!(changes.len(), 1);
     assert!(changes[0].document && changes[0].media);
-    let stats = owner.GetDocument().Query().StyleStats();
+    let stats = engine.Query().StyleStats();
     assert!(
         stats.resolved_nodes <= 2,
         "nested UA rule positions must survive a viewport-only media change: {stats:?}"
@@ -90,7 +90,7 @@ fn viewport_media_non_inherited_change_skips_unchanged_descendants() {
     engine
         .UpdateWith(&mut owner, &narrow, std::slice::from_ref(&ua))
         .unwrap();
-    let stats = owner.GetDocument().Query().StyleStats();
+    let stats = engine.Query().StyleStats();
     assert!(
         stats.resolved_nodes <= 2,
         "stable rule identities must survive a sheet insertion after the media change: {stats:?}"
@@ -3641,18 +3641,18 @@ fn incremental_inline_and_class_changes_retain_unrelated_computed_style_styles()
     assert_eq!(owner.GetDocument().SVGInstanceElements().count(), 1);
     let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
-    let full = owner.GetDocument().Query().StyleStats().resolved_nodes;
+    let full = engine.Query().StyleStats().resolved_nodes;
     let unrelated_style = owner.GetDocument().ResolvedStyleHandle(unrelated).unwrap();
     let child_pointer = pointer(&owner, descendant);
     assert!(engine.UpdateWith(&mut owner, &media(), &[]).unwrap().IsEmpty());
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 0);
-    assert_eq!(owner.GetDocument().Query().StyleStats().rule_sets_built, 0);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 0);
+    assert_eq!(engine.Query().StyleStats().rule_sets_built, 0);
     set_attribute(&mut owner, target, "class", "large");
     let impact = engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(impact.layout && !impact.reattach);
     assert_eq!(width(&owner, target), 20.0);
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 1);
-    assert!(owner.GetDocument().Query().StyleStats().resolved_nodes < full);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 1);
+    assert!(engine.Query().StyleStats().resolved_nodes < full);
     assert_eq!(pointer(&owner, descendant), child_pointer);
     assert!(std::sync::Arc::ptr_eq(
         &unrelated_style,
@@ -3661,13 +3661,13 @@ fn incremental_inline_and_class_changes_retain_unrelated_computed_style_styles()
     set_attribute(&mut owner, target, "style", "opacity:.25");
     let impact = engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(impact.paint && !impact.layout && !impact.reattach);
-    assert_eq!(owner.GetDocument().Query().StyleStats().changed_nodes, 1);
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 1);
+    assert_eq!(engine.Query().StyleStats().changed_nodes, 1);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 1);
     // A different selector state with an equal cascade preserves computed style identity.
     let target_style = pointer(&owner, target);
     set_attribute(&mut owner, target, "class", "large extra");
     assert!(engine.UpdateWith(&mut owner, &media(), &[]).unwrap().IsEmpty());
-    assert_eq!(owner.GetDocument().Query().StyleStats().changed_nodes, 0);
+    assert_eq!(engine.Query().StyleStats().changed_nodes, 0);
     assert_eq!(pointer(&owner, target), target_style);
 
     // CSSOM's computed style SetResult, not a text diff, grants MISU eligibility.
@@ -3761,18 +3761,18 @@ fn incremental_inheritance_and_combinator_invalidation_resolve_only_changed_targ
     let unrelated = node(&owner, "unrelated");
     let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
-    let full = owner.GetDocument().Query().StyleStats().resolved_nodes;
+    let full = engine.Query().StyleStats().resolved_nodes;
     let plain_pointer = pointer(&owner, plain);
     let unrelated_pointer = pointer(&owner, unrelated);
     set_attribute(&mut owner, host, "class", "active");
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 31.0);
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 2);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 2);
     assert_eq!(pointer(&owner, plain), plain_pointer);
     set_attribute(&mut owner, host, "style", "color:red");
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 3);
-    assert!(owner.GetDocument().Query().StyleStats().resolved_nodes < full);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 3);
+    assert!(engine.Query().StyleStats().resolved_nodes < full);
     assert_eq!(
         unsafe {
             &*owner
@@ -3790,7 +3790,7 @@ fn incremental_inheritance_and_combinator_invalidation_resolve_only_changed_targ
     owner.GetDocumentMut().RemoveAttributeDefault(host, "class");
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(unsafe { &*pointer(&owner, target) }.Width().IsAuto());
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 2);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 2);
 }
 #[test]
 fn attribute_invalidation_uses_compiled_keys_and_link_pseudo_dependencies() {
@@ -3820,7 +3820,7 @@ fn attribute_invalidation_uses_compiled_keys_and_link_pseudo_dependencies() {
         set_attribute(&mut owner, index, name, value);
         engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
         assert_eq!(
-            owner.GetDocument().Query().StyleStats().resolved_nodes,
+            engine.Query().StyleStats().resolved_nodes,
             1,
             "{name}"
         );
@@ -3868,7 +3868,7 @@ fn incremental_sheet_replacement_and_removal_invalidate_old_and_new_targets() {
     let batches = InvalidationBatches::default();
     let mut engine = batches.engine(&owner);
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
-    let full = owner.GetDocument().Query().StyleStats().resolved_nodes;
+    let full = engine.Query().StyleStats().resolved_nodes;
     let unrelated_pointer = pointer(&owner, unrelated);
     owner
         .GetDocumentMut()
@@ -3876,13 +3876,13 @@ fn incremental_sheet_replacement_and_removal_invalidate_old_and_new_targets() {
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(unsafe { &*pointer(&owner, first) }.Width().IsAuto());
     assert_eq!(width(&owner, second), 22.0);
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 2);
-    assert_eq!(owner.GetDocument().Query().StyleStats().rule_sets_built, 1);
-    assert!(owner.GetDocument().Query().StyleStats().resolved_nodes < full);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 2);
+    assert_eq!(engine.Query().StyleStats().rule_sets_built, 1);
+    assert!(engine.Query().StyleStats().resolved_nodes < full);
     owner.GetDocumentMut().Remove(sheet);
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(unsafe { &*pointer(&owner, second) }.Width().IsAuto());
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 1);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 1);
     assert_eq!(pointer(&owner, unrelated), unrelated_pointer);
 
     assert!(batches.traversal.take().is_empty(), "sheet changes use rule-set invalidation");
@@ -3920,7 +3920,7 @@ fn incremental_sheet_replacement_and_removal_invalidate_old_and_new_targets() {
     set_attribute(&mut owner, parent, "class", "new");
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 42.0);
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 2);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 2);
     assert_eq!(unsafe { &*pointer(&owner, other) }.Height().Pixels(), 7.0);
     owner.GetDocumentMut().Remove(sheet);
     owner.GetDocumentMut().SetAttribute(
@@ -3949,7 +3949,7 @@ fn incremental_append_and_reverse_position_invalidation_preserve_other_branches(
     let unrelated = node(&owner, "unrelated");
     let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
-    let full = owner.GetDocument().Query().StyleStats().resolved_nodes;
+    let full = engine.Query().StyleStats().resolved_nodes;
     let unrelated_pointer = pointer(&owner, unrelated);
     let inserted = owner
         .GetDocumentMut()
@@ -3960,8 +3960,8 @@ fn incremental_append_and_reverse_position_invalidation_preserve_other_branches(
     assert!(unsafe { &*pointer(&owner, last) }.Width().IsAuto());
     assert_eq!(unsafe { &*pointer(&owner, last) }.Height().Pixels(), 15.0);
     assert!(unsafe { &*pointer(&owner, first) }.Height().IsAuto());
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 3);
-    assert!(owner.GetDocument().Query().StyleStats().resolved_nodes < full);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 3);
+    assert!(engine.Query().StyleStats().resolved_nodes < full);
     assert_eq!(pointer(&owner, unrelated), unrelated_pointer);
 }
 
@@ -4044,7 +4044,7 @@ fn incremental_explicit_inheritance_and_display_suppression_follow_parent_change
         [parent, child, grandchild].map(|index| owner.GetDocument().ElementHandle(index).unwrap()),
     );
     assert_eq!(observer.scheduling.get(), scheduled, "a query entered the normal walk");
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 3);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 3);
     for target in [parent, child, grandchild] {
         let resolved = owner.GetDocument().ResolvedStyleFor(target).unwrap();
         assert!(!resolved.generates_box);
@@ -4068,7 +4068,7 @@ fn incremental_explicit_inheritance_and_display_suppression_follow_parent_change
     assert_eq!(pointer(&owner, grandchild), cached);
     set_attribute(&mut owner, parent, "style", "opacity:.15;display:none");
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 1);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 1);
     assert!(owner.GetDocument().ResolvedStyleFor(grandchild).is_none());
     engine
         .EnsureComputedStyle(owner.GetDocumentMut(), &media(), &[], grandchild)
@@ -4094,12 +4094,12 @@ fn incremental_explicit_inheritance_and_display_suppression_follow_parent_change
     );
     assert_eq!(unsafe { &*pointer(&owner, child) }.Opacity(), 0.2);
     assert_eq!(unsafe { &*pointer(&owner, grandchild) }.Opacity(), 0.2);
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 3);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 3);
     assert_eq!(pointer(&owner, unrelated), unrelated_pointer);
     set_attribute(&mut owner, parent, "style", "opacity:.3;display:contents");
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(unsafe { &*pointer(&owner, grandchild) }.Opacity(), 0.3);
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 3);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 3);
 
     // Switching the parent to flex forces descendant recalc for blockification.
     // The grandchild still has the same computed values and explicit opacity;
@@ -4107,7 +4107,7 @@ fn incremental_explicit_inheritance_and_display_suppression_follow_parent_change
     let grandchild_style = pointer(&owner, grandchild);
     set_attribute(&mut owner, parent, "style", "opacity:.3;display:flex");
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 3);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 3);
     assert_eq!(pointer(&owner, grandchild), grandchild_style);
     assert_eq!(unsafe { &*grandchild_style }.Opacity(), 0.3);
 }
@@ -4164,11 +4164,11 @@ fn incremental_child_state_and_sibling_selectors_invalidate_beyond_the_container
     owner.GetDocumentMut().AppendChild(container, inserted);
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(unsafe { &*pointer(&owner, target) }.Width().IsAuto());
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 2);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 2);
     owner.GetDocumentMut().Remove(inserted);
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 14.0);
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 1);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 1);
     assert_eq!(pointer(&owner, unrelated), unrelated_pointer);
 }
 
@@ -4229,7 +4229,7 @@ fn incremental_has_and_filtered_nth_selectors_track_mutated_selector_dependencie
     assert_eq!(width(&owner, host), 25.0);
     assert_eq!(unsafe { &*pointer(&owner, second) }.Opacity(), 0.41);
     assert!(unsafe { &*pointer(&owner, second) }.Height().IsAuto());
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 3);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 3);
     assert_eq!(pointer(&owner, unrelated), unrelated_pointer);
     // A temporary measurement node elsewhere must not promote the unrelated
     // branch through this non-subject :has descendant invalidation.
@@ -4282,8 +4282,8 @@ fn incremental_appended_sheet_resolves_its_targets_without_revisiting_older_rule
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, second), 20.0);
     assert_eq!(pointer(&owner, first), first_pointer);
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 1);
-    assert_eq!(owner.GetDocument().Query().StyleStats().rule_sets_built, 1);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 1);
+    assert_eq!(engine.Query().StyleStats().rule_sets_built, 1);
     let target = owner.GetDocument().ElementHandle(second).unwrap();
     let matches = calls.matching.take();
     let invalidation = matches.iter().position(|m| *m == (target, RuleMatchPurpose::Invalidation)).unwrap();
@@ -4495,7 +4495,7 @@ fn production_pseudo_styles_have_independent_cascade_and_computed_style_content(
         .GetColor(),
         Color::FromRGB(255, 0, 0)
     );
-    let resolved = owner.GetDocument().Query().StyleStats().resolved_nodes;
+    let resolved = engine.Query().StyleStats().resolved_nodes;
     assert!(resolved < 24, "resolved={resolved}");
     owner.GetDocumentMut().SetTextContent(
         sheet,
@@ -5018,7 +5018,7 @@ fn production_pseudo_local_invalidation_and_unchanged_frame_reuse() {
     assert_eq!(old.before.as_ref().unwrap().text, "one A");
     assert!(old.after.is_none());
     assert!(engine.UpdateWith(&mut owner, &media(), &[]).unwrap().IsEmpty());
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 0);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 0);
     assert!(std::sync::Arc::ptr_eq(
         &old,
         &owner.GetDocument().ResolvedStyleHandle(target).unwrap()
@@ -5157,7 +5157,7 @@ fn inherited_custom_property_change_skips_proven_passive_intermediaries() {
         &passive_style,
         &owner.GetDocument().ResolvedStyleHandle(passive).unwrap()
     ));
-    let stats = owner.GetDocument().Query().StyleStats();
+    let stats = engine.Query().StyleStats();
     assert!(
         stats.resolved_nodes <= 2,
         "passive variable carriers must not repeat selector matching: {stats:?}"
@@ -5194,7 +5194,7 @@ fn inherited_custom_property_change_skips_unrelated_variable_consumers() {
         &unrelated_style,
         &owner.GetDocument().ResolvedStyleHandle(unrelated).unwrap()
     ));
-    let stats = owner.GetDocument().Query().StyleStats();
+    let stats = engine.Query().StyleStats();
     assert!(
         stats.resolved_nodes <= 2,
         "unrelated var() consumers must retain their computed_style style: {stats:?}"
@@ -5233,7 +5233,7 @@ fn inherited_custom_property_change_skips_unrelated_pseudo_variable_consumers() 
         &unrelated_style,
         &owner.GetDocument().ResolvedStyleHandle(unrelated).unwrap()
     ));
-    let stats = owner.GetDocument().Query().StyleStats();
+    let stats = engine.Query().StyleStats();
     assert!(
         stats.resolved_nodes <= 2,
         "unrelated pseudo var() consumers must retain their computed_style style: {stats:?}"
@@ -5265,7 +5265,7 @@ fn inherited_custom_property_change_skips_proven_suppressed_elements() {
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, consumer), 47.0);
     assert!(owner.GetDocument().ResolvedStyleFor(suppressed).is_none());
-    let stats = owner.GetDocument().Query().StyleStats();
+    let stats = engine.Query().StyleStats();
     assert!(
         stats.resolved_nodes <= 2,
         "suppressed elements with unrelated var() dependencies must retain their proof: {stats:?}"
@@ -5327,7 +5327,7 @@ fn shadow_sheet_change_preserves_unrelated_document_dependency_proofs() {
         &owner.GetDocument().ResolvedStyleHandle(unrelated).unwrap()
     ));
     assert!(
-        owner.GetDocument().Query().StyleStats().resolved_nodes <= 2,
+        engine.Query().StyleStats().resolved_nodes <= 2,
         "a shadow-only sheet change must retain document-scope variable dependency proofs"
     );
 }
@@ -5393,7 +5393,7 @@ fn incremental_inline_update_preserves_custom_property_dependency_proof() {
         &owner.GetDocument().ResolvedStyleHandle(target).unwrap()
     ));
     assert!(
-        owner.GetDocument().Query().StyleStats().resolved_nodes <= 2,
+        engine.Query().StyleStats().resolved_nodes <= 2,
         "incremental inline style must retain unrelated variable dependency proof"
     );
 }
@@ -5843,7 +5843,7 @@ fn production_container_query_reaches_translated_style_resolver_main_entry() {
     let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
 
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
-    let full = owner.GetDocument().Query().StyleStats().resolved_nodes;
+    let full = engine.Query().StyleStats().resolved_nodes;
     let initial = owner
         .GetDocument()
         .ResolvedStyleFor(target)
@@ -5865,7 +5865,7 @@ fn production_container_query_reaches_translated_style_resolver_main_entry() {
     );
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
-        owner.GetDocument().Query().StyleStats().resolved_nodes < full,
+        engine.Query().StyleStats().resolved_nodes < full,
         "unrelated edits must not recalc the whole document because @container exists"
     );
     let root = node(&owner, "root");
@@ -5873,14 +5873,14 @@ fn production_container_query_reaches_translated_style_resolver_main_entry() {
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(unsafe { &*pointer(&owner, target) }.Height().Pixels(), 23.0);
     assert!(
-        owner.GetDocument().Query().StyleStats().resolved_nodes <= 2,
+        engine.Query().StyleStats().resolved_nodes <= 2,
         "compiled class invalidation must reach only its subject even beside conditional rules"
     );
     owner.GetDocumentMut().RemoveAttributeDefault(root, "class");
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(unsafe { &*pointer(&owner, target) }.Height().IsAuto());
     assert!(
-        owner.GetDocument().Query().StyleStats().resolved_nodes <= 2,
+        engine.Query().StyleStats().resolved_nodes <= 2,
         "removed class keys must remain available to invalidation"
     );
 
@@ -5898,7 +5898,7 @@ fn production_container_query_reaches_translated_style_resolver_main_entry() {
     };
     assert_eq!(wide.Width().Pixels(), 41.0);
     assert!(
-        owner.GetDocument().Query().StyleStats().resolved_nodes < full,
+        engine.Query().StyleStats().resolved_nodes < full,
         "a size change visits container dependents rather than the whole document"
     );
     let stats = engine.TranslatedRuleShadowStats();
@@ -7101,4 +7101,26 @@ fn style_resource_queries_keep_request_identity_and_read_live_settings() {
     assert_eq!(info.DomTreeVersion(), doc.DomTreeVersion());
     assert_eq!(info.CollectionMembershipKey(), doc.CollectionMembershipKey());
     assert_eq!(info.SelectorFilterKey(), doc.SelectorFilterKey());
+}
+
+#[test]
+fn style_ensure_keeps_unrelated_document_changes_pending() {
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML(
+        "<!doctype html><div style='display:none'><span id=query></span></div><p id=visible></p>",
+    );
+    let query = node(&owner, "query");
+    let visible = node(&owner, "visible");
+    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
+    assert!(owner.GetDocument().ResolvedStyleFor(query).is_none());
+    set_attribute(&mut owner, visible, "style", "opacity:.25");
+    assert!(owner.GetDirtyTraverser().HasNodeChanges());
+    engine.EnsureComputedStyle(owner.GetDocumentMut(), &media(), &[], query).unwrap();
+    assert!(owner.GetDocument().ResolvedStyleFor(query).is_some());
+    assert!(owner.GetDirtyTraverser().HasNodeChanges());
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
+    let current = owner.GetDocument().ResolvedStyleFor(visible).unwrap();
+    assert_eq!(current.ComputedStyle().unwrap().Opacity(), 0.25);
+    assert!(!owner.GetDirtyTraverser().HasNodeChanges());
 }

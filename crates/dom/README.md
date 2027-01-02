@@ -43,7 +43,7 @@ acknowledging work.
 
 | Consumer | Completion | Work preserved |
 | --- | --- | --- |
-| Style | `IStyleDocument::ClearDirty` publishes results after a successful pass. | Pending attachment, geometry and paint work survive another recalc. |
+| Style | `SetComputedStyle` publishes node results. `ClearDirty` clears individual flags and acknowledges the captured revision at the root after success. | Pending attachment, geometry and paint work survive another recalc. |
 | Layout | `DidApplyEditingInputs` acknowledges editing metadata. `DidApplyLocalLayout` accepts a slice of applied IDs. `DidApplyLayoutTree` finishes attachment and geometry. | Rejected IDs remain available for a broader attachment. Synchronous layout preserves frame paint work. |
 | Paint | `DidCommitPaint` retires frame impact, paint clients and completed attachment work. | New style invalidations and outstanding geometry and editing inputs remain visible. |
 

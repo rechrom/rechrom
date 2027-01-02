@@ -264,7 +264,8 @@ fn image_failure_invalidates_once() {
 
 #[test]
 fn style_layout_and_paint_acknowledge_only_their_own_work() {
-    use dom::style_state::{StyleDependencies, StyleUpdateImpact, StyleUpdateStats};
+    use dom::style_document::{DirtyType, ComputedStyleChange};
+    use dom::style_state::StyleUpdateImpact;
     let _heap = foundation::LayoutHeapScope::new();
     let (owner, first, first_id) = connected_div();
     let mut owner = owner.borrow_mut();
@@ -276,26 +277,26 @@ fn style_layout_and_paint_acknowledge_only_their_own_work() {
     doc.DidCommitPaint();
     let revision = doc.Query().GeometryRevision();
 
-    doc.SetResolvedStyle(first, Default::default());
-    doc.SetResolvedStyle(second, Default::default());
-    doc.ClearDirty(
-        StyleUpdateStats {
-            resolved_nodes: 2,
-            ..Default::default()
-        },
-        StyleUpdateImpact::LAYOUT,
-        Some(StyleDependencies {
-            counters: None,
-            reattach: [second_id].into(),
-        }),
-    );
+    let batch = doc.GetDirtyTraverser().Revision();
+    doc.SetComputedStyle(first, ComputedStyleChange::Resolved {
+        style: Default::default(),
+        impact: StyleUpdateImpact { paint: true, ..Default::default() },
+        reattach: false,
+    });
+    doc.SetComputedStyle(second, ComputedStyleChange::Resolved {
+        style: Default::default(),
+        impact: StyleUpdateImpact::TREE,
+        reattach: true,
+    });
+    assert!(doc.GetUpdate().NeedsReattach(second_id));
+    doc.ClearDirty(doc.Root(), DirtyType::StyleChanges(batch));
     assert!(!doc.Query().HasStyleChanges());
-    assert_eq!(doc.Query().StyleStats().resolved_nodes, 2);
     assert_eq!(doc.Query().GeometryRevision(), revision.wrapping_add(1));
     assert!(doc.GetUpdate().LayoutStyleNodes().eq([first_id, second_id]));
 
     doc.DidApplyLocalLayout(&[first_id]);
-    doc.ClearDirty(Default::default(), Default::default(), None);
+    let next = doc.GetDirtyTraverser().Revision();
+    doc.ClearDirty(doc.Root(), DirtyType::StyleChanges(next));
     assert!(doc.GetUpdate().LayoutStyleNodes().eq([second_id]));
     assert!(doc.GetUpdate().NeedsReattach(second_id));
     assert!(doc.GetUpdate().NeedsPaint(first_id));
@@ -309,4 +310,55 @@ fn style_layout_and_paint_acknowledge_only_their_own_work() {
     assert!(doc.Query().HasStyleChanges());
     assert!(doc.Query().StyleImpact().IsEmpty());
     assert_eq!(doc.GetUpdate().PaintNodes().len(), 0);
+}
+
+#[test]
+fn style_changes_reject_stale_batches_and_keep_repeated_node_changes() {
+    use dom::style_document::DirtyType::*;
+    let (owner, div, _) = connected_div();
+    let mut owner = owner.borrow_mut();
+    let doc = owner.GetDocumentMut();
+    let initial = doc.GetDirtyTraverser().Revision();
+    doc.InvalidateAllStyles();
+    doc.ClearDirty(doc.Root(), StyleChanges(initial));
+    assert!(doc.GetDirtyTraverser().GlobalInputsChanged());
+    let current = doc.GetDirtyTraverser().Revision();
+    doc.ClearDirty(doc.Root(), StyleChanges(current));
+
+    doc.InvalidateNodeStyle(div);
+    let old = doc.GetDirtyTraverser().Revision();
+    doc.InvalidateNodeStyle(div);
+    doc.ClearDirty(doc.Root(), StyleChanges(old));
+    assert!(doc.GetDirtyTraverser().HasNodeChanges());
+    let latest = doc.GetDirtyTraverser().Revision();
+    doc.ClearDirty(doc.Root(), StyleChanges(latest));
+    assert!(!doc.Query().HasStyleChanges());
+}
+
+#[test]
+fn style_dirty_kinds_are_independent_at_one_index() {
+    use dom::style_document::DirtyType::*;
+    let (owner, parent, _) = connected_div();
+    let mut owner = owner.borrow_mut();
+    let doc = owner.GetDocumentMut();
+    let child = doc.CreateElementDefault(DOMNamespace::kHTML, "span".into());
+    doc.AppendChild(parent, child);
+    doc.GetDirtyTraverser().SetNeedsStyleInvalidation(parent);
+    doc.GetDirtyTraverser().SetNeedsStyleInvalidation(child);
+    doc.DirtyFlags(parent).MarkStyleRecalc();
+    doc.DirtyFlags(parent).MarkChildNeedsStyleRecalc();
+
+    doc.ClearDirty(parent, StyleInvalidation);
+    assert!(!doc.DirtyFlags(parent).NeedsStyleInvalidation());
+    assert!(doc.DirtyFlags(parent).ChildNeedsStyleInvalidation());
+    assert!(doc.DirtyFlags(parent).NeedsStyleRecalc());
+    doc.ClearDirty(parent, ChildStyleInvalidation);
+    assert!(!doc.DirtyFlags(parent).ChildNeedsStyleInvalidation());
+    assert!(doc.DirtyFlags(child).NeedsStyleInvalidation());
+    doc.ClearDirty(parent, StyleRecalc);
+    assert!(!doc.DirtyFlags(parent).NeedsStyleRecalc());
+    assert!(doc.DirtyFlags(parent).ChildNeedsStyleRecalc());
+    doc.ClearDirty(parent, ChildStyleRecalc);
+    assert!(!doc.DirtyFlags(parent).IsDirtyForStyleRecalc());
+    assert!(doc.GetDirtyTraverser().GlobalInputsChanged());
 }

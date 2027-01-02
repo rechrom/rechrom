@@ -39,14 +39,17 @@ pub(super) fn ResolvedStyleChange(
     viewport_dependent_elements: &mut HashSet<usize>,
     index: usize,
     style: ResolvedNodeStyle,
-    visual_impact: Option<StyleUpdateImpact>,
+    visual_impact: Option<(StyleUpdateImpact, bool)>,
 ) -> ComputedStyleChange {
     if ResolvedStyleUsesViewportUnits(&style) {
         viewport_dependent_elements.insert(index);
     } else {
         viewport_dependent_elements.remove(&index);
     }
-    ComputedStyleChange::Resolved(style, visual_impact)
+    match visual_impact {
+        Some((impact, reattach)) => ComputedStyleChange::Resolved { style, impact, reattach },
+        None => ComputedStyleChange::Ensured(style),
+    }
 }
 
 // cpp: Element::ShouldStoreComputedStyle, SVGGElement/SVGMarkerElement::
@@ -255,13 +258,4 @@ pub(super) fn StyleFieldsNeedLayout(old: &ComputedStyle, new: &ComputedStyle, fi
     old.VisualInvalidationDiffNeedsLayout(new, fields)
         || !old.CounterDirectivesEqual(new)
         || old.ContainsStyle() != new.ContainsStyle()
-}
-
-pub(super) fn FinishUpdate(
-    document: &mut StyleDocument,
-    stats: StyleUpdateStats,
-    impact: StyleUpdateImpact,
-    dependencies: Option<dom::style_state::StyleDependencies>,
-) {
-    document.ClearDirty(stats, impact, dependencies);
 }

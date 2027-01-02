@@ -281,7 +281,7 @@ impl DocumentStyleEngine {
         let _publish_trace =
             browser_tracing::span("style_commit", "StyleEngine.PublishSVGResourceStyles");
         for (index, resources) in svg_updates {
-            document_owner.SetComputedStyle(index, ComputedStyleChange::Resources(resources), false);
+            document_owner.SetComputedStyle(index, ComputedStyleChange::Resources(resources));
         }
         Ok(())
     }

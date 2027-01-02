@@ -76,8 +76,9 @@ updates have defaults for trees without native pickers or display locks.
 | `SetUserActionTargets(hover, active)` | Synchronize the document’s hover and active chains before matching. |
 | `StyleSheets()` | Borrow the stylesheet collection. Enumerate active sheets on a cache miss. |
 | `SetStyleSheet(update)` | Publish newly parsed sheets in order or materialize pending CSSOM edits. |
-| `SetComputedStyle(index, change, ensure)` | Publish an element, viewport, generated parent or resource style change. |
-| `ClearDirty(stats, impact, dependencies)` | Publish the completed pass and acknowledge its style work together. |
+| `SetComputedStyle(index, change)` | Publish node style, its visual impact and its reattachment decision together. `Ensured` stores a query result. |
+| `SetCounterStyles(counters)` | Replace the retained definitions for scoped counter lookup. A no-work pass leaves them intact. |
+| `ClearDirty(index, kind)` | Clear a specific node bit or acknowledge the original document notifications at the root. |
 
 Resolve external handles against their owning document. Use the resulting
 indices locally. Ordinary children are borrowed in tree order. The DOM
@@ -137,8 +138,11 @@ computes its style after releasing the element borrow and publishes it with
 Implement `IStyleDocument` on the tree. The optional
 [StyleDocumentContext](../dom/dom_node/src/style_document/context.rs)
 owns storage for one tree. Delegate `GetDirtyTraverser()` to
-`self.context.GetDirtyTraverser(self)` and acknowledge successful passes
-with `self.context.ClearDirty(stats, impact, dependencies)`.
+`self.context.GetDirtyTraverser(self)` and forward `SetCounterStyles` to
+`self.context.SetCounterStyles(counters)`. For `DirtyType::StyleChanges(consumed)`
+check the root index, take `current = self.GetDirtyTraverser().Revision()`
+and call `self.context.ClearStyleChanges(current, consumed)`. For a node
+call `self.DirtyFlags(index).Clear(kind)`.
 Give the document node type `kDocument`.
 Return its local index from `Root()`. Map each stable node ID to its local
 index for the `NodeId` edge and implement scoped HTML ID lookup in tree order.
@@ -241,9 +245,25 @@ The invalidator uses `SetNeedsStyleInvalidation` and `SetNeedsStyleRecalc`
 on the traverser to mark nodes. Both browser and standalone hosts store the
 flags on the nodes themselves. `DrainStyleChanges()` consumes the sparse
 recalc queue as it yields targets. Dropping the iterator early returns
-unvisited targets to the queue and preserves newly scheduled work. After successful
-publication the engine calls `ClearDirty`. Layout and paint pending sets
-survive that acknowledgement.
+unvisited targets to the queue and preserves newly scheduled work.
+
+The shared invalidator clears the local and child invalidation bits on the
+borrowed flags independently. During recalc the engine clears `StyleRecalc`
+after publishing the node and `ChildStyleRecalc` on exiting its subtree.
+The walk retires skipped ancestor marks after the selected root finishes.
+
+```rust
+let revision = document.GetDirtyTraverser().Revision();
+// Run invalidation and recalc. Only a successful normal pass reaches here.
+document.ClearDirty(document.Root(), DirtyType::StyleChanges(revision));
+```
+
+A targeted ensure and an interrupted pass leave document notifications
+pending. Repeated changes to one node coalesce. A stale revision keeps the
+merged set for retry, including the repeated change. No node list is copied.
+Layout and paint consume their own updates. Each published layout impact
+advances the geometry revision, so compare revisions for equality only.
+Read the last successful pass's counts with `engine.Query().StyleStats()`.
 
 For example, changing a checkbox's checked state runs
 [`SetControlChecked`](../dom/dom_node/src/persistent_document.rs) and

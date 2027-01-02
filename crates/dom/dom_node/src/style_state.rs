@@ -207,13 +207,6 @@ impl StyleUpdateImpact {
     };
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct StyleUpdateStats {
-    pub resolved_nodes: usize,
-    pub changed_nodes: usize,
-    pub rule_sets_built: usize,
-}
-
 /// DOM mutation facts consumed by compiled StyleEngine invalidation sets.
 #[derive(Default)]
 pub struct AttributeStyleChange {
@@ -236,15 +229,25 @@ pub trait ICounterStyleResolver {
     ) -> Option<foundation::Persistent<layout_style::style::counter_style::CounterStyle>>;
 }
 
-/// Supplied after a successful resolver pass. No-work commits preserve the
-/// previous counter maps and all pending layout reattachment requests.
-pub struct StyleDependencies {
-    pub counters: Option<std::rc::Rc<dyn ICounterStyleResolver>>,
-    pub reattach: HashSet<u64>,
+/// Acknowledgements apply only to the observed document and generation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StyleChanges {
+    document: crate::Node,
+    revision: u64,
+    tree_version: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirtyType {
+    StyleInvalidation,
+    ChildStyleInvalidation,
+    StyleRecalc,
+    ChildStyleRecalc,
+    StyleChanges(StyleChanges),
 }
 
 mod updates;
-pub(crate) use updates::{StyleInputs, StyleResults, LayoutUpdates, PaintUpdates};
+pub(crate) use updates::{StyleInputs, LayoutUpdates, PaintUpdates};
 
 /// Borrow the inputs and sparse scheduling queue for one style pass.
 /// Layout work and published metrics stay with the host.
@@ -328,6 +331,16 @@ impl<'a> IntoIterator for StyleDirtyTraverser<'a> {
 }
 
 impl<'a> StyleDirtyTraverser<'a> {
+    /// Capture before invalidation. The token owns no queue or node borrow.
+    pub fn Revision(self) -> StyleChanges {
+        let root = self.document.Query(self.document.Root()).DocumentInfo();
+        StyleChanges {
+            document: root.handle,
+            revision: self.state.revision,
+            tree_version: root.DomTreeVersion(),
+        }
+    }
+
     /// Frame and sheet changes can require a full pass even for a clean DOM.
     pub fn ForRecalc(mut self, invalidate_all: bool) -> Self {
         self.full |= invalidate_all;
@@ -415,9 +428,22 @@ impl StyleInputs {
         StyleDirtyTraverser { state: self, document, full: self.all_dirty }
     }
 
+    pub(crate) fn Changed(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Inputs coalesce by node. On a stale acknowledgement preserve the whole
+    /// merged set, including a second notification for the very same node.
+    pub(crate) fn Acknowledge(&mut self, current: StyleChanges, consumed: StyleChanges) {
+        if current == consumed {
+            self.ClearStyleDirty();
+        }
+    }
+
     /// Commit only a completed pass. Preserve dirty inputs across an error
     /// and keep pending layout work until layout consumes it.
-    pub fn ClearStyleDirty(&mut self) {
+    pub(crate) fn ClearStyleDirty(&mut self) {
+        self.Changed();
         self.all_dirty = false;
         self.changes.clear();
         self.independent_inline_styles.clear();

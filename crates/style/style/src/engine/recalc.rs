@@ -161,7 +161,6 @@ impl DocumentStyleEngine {
         // Ordinary styles are installed on their element as soon as recalc for
         // that element finishes.
         let mut changed_style_nodes = HashSet::with_capacity(root.len());
-        let mut pending_reattach = HashSet::new();
         let mut cleared = Vec::new();
         let mut computed_style = NodeComputedStyleMap::default();
         // A resolver call can borrow the rest of the engine mutably. Hold
@@ -234,7 +233,7 @@ impl DocumentStyleEngine {
         }
         let mut walk = RecalcWalk::new(recalc.as_ref(), document, entry, style_parent, ensuring);
         drop(recalc_setup_trace);
-        while let Some((index, parent_change)) = walk.Pop() {
+        while let Some((index, parent_change)) = walk.Pop(document_owner) {
             let RecalcParent {
                 parent_index,
                 ancestor_none,
@@ -1497,10 +1496,7 @@ impl DocumentStyleEngine {
                                     let (change, reattach) =
                                         StyleImpact(document, index, difference_old, &resolved);
                                     impact.Merge(change);
-                                    if reattach {
-                                        pending_reattach.insert(node.Id());
-                                    }
-                                    Some(change)
+                                    Some((change, reattach))
                                 } else {
                                     None
                                 };
@@ -1578,12 +1574,15 @@ impl DocumentStyleEngine {
                 )
             } else if element {
                 // Membership can change even if the old style is retained.
-                ComputedStyleChange::Retain
+                ComputedStyleChange::Retain { ensure: ensuring }
             } else {
+                if reason_dirty {
+                    document_owner.ClearDirty(index, DirtyType::StyleRecalc);
+                }
                 continue;
             };
             if let Some((pseudo, parent)) = document_owner.SetComputedStyle(
-                index, change, ensure_target.is_some(),
+                index, change,
             ) {
                 let style = self.ResolveOverscrollAreaParentStyle(
                     document_owner,
@@ -1598,7 +1597,10 @@ impl DocumentStyleEngine {
                     &computed_style,
                     &custom_properties,
                 )?;
-                document_owner.SetComputedStyle(index, ComputedStyleChange::OverscrollParent(style), false);
+                document_owner.SetComputedStyle(index, ComputedStyleChange::OverscrollParent(style));
+            }
+            if reason_dirty {
+                document_owner.ClearDirty(index, DirtyType::StyleRecalc);
             }
         }
         recalc_trace.set("visited_nodes", recalc_visited_nodes as f64);
@@ -1647,15 +1649,12 @@ impl DocumentStyleEngine {
                 document_owner, &production_resolver_rule_sets.author,
             )
         });
-        let dependencies = dom::style_state::StyleDependencies {
-            counters: counter_styles.clone(),
-            reattach: pending_reattach,
-        };
+        document_owner.SetCounterStyles(counter_styles.clone());
         // style_engine.cc:4205 UpdateViewportStyle and 4237
         // PropagateStyleToViewport, after the recalc committed the document
         // element's and body's styles.
         self.UpdateViewportStyle(document_owner, media);
-        FinishUpdate(document_owner, stats, impact, Some(dependencies));
+        self.last_stats = stats;
         update_trace.set(
             "translated_resolver_attempts",
             self.translated_rule_shadow_stats

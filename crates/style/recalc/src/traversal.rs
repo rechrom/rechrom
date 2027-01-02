@@ -3,9 +3,9 @@
 //! ContainerNode::RecalcDescendantStyles (container_node.cc:1588-1621).
 //! Keep one stack per update. No node borrow spans an element commit.
 
-use dom::style_document::StyleNodeState;
 use crate::engine::{IStyleRecalcEngine, RecalcChildrenContext, RecalcTraversal};
 use dom::style_document::StyleRelation;
+use dom::style_document::{DirtyType, StyleNodeState};
 use dom::{persistent_document::DOMNodeType, style_document::StyleDocument};
 use style_invalidation::style_recalc_root::StyleRecalcRoot;
 
@@ -20,10 +20,18 @@ pub struct RecalcParent {
     pub has_scroller_ancestor_with_scroll_marker_group: bool,
 }
 
+// Keep exits on the existing stack, only for marked ancestors. Clean
+// children and leaves do not need a second traversal or a second query.
+enum Visit {
+    Enter(usize, RecalcParent),
+    Exit(usize),
+}
+
 pub struct RecalcWalk<'a> {
     engine: &'a dyn IStyleRecalcEngine,
     ensuring: bool,
-    stack: Vec<(usize, RecalcParent)>,
+    stack: Vec<Visit>,
+    entry: Option<usize>,
     pub children_probed: usize,
 }
 
@@ -36,41 +44,46 @@ impl<'a> RecalcWalk<'a> {
         ensuring: bool,
     ) -> Self {
         // StyleRecalcContext::FromAncestors. Read only two inherited flags
-        // while retiring the skipped ancestors' marks. Never enqueue them.
+        // without clearing ancestor marks before the subtree is complete.
         let mut parent = RecalcParent {
             parent_index: style_parent,
             ..Default::default()
         };
-        let mut previous = entry;
         let mut ancestor = style_parent;
         while let Some(i) = ancestor {
             let view = document.Query(i);
-            document.DirtyFlags(i).ClearStyleRecalcFlags();
             if let Some(resolved) = view.style {
                 // A hidden SVG container still generates its own box.
-                parent.ancestor_none |= !resolved.own_generates_box && !resolved.own_display_contents;
+                parent.ancestor_none |=
+                    !resolved.own_generates_box && !resolved.own_display_contents;
                 parent.has_scroller_ancestor_with_scroll_marker_group |=
                     resolved.ComputedStyle().is_some_and(|style| {
                         !style.ScrollMarkerGroupNone()
                             && (style.IsScrollContainer() || document.DocumentElement() == Some(i))
                     });
             }
-            previous = i;
             ancestor = document.FlatTreeParentElement(i);
         }
-        // Unassigned light DOM and inactive fallback have a marking
-        // parent beyond the end of the inheritance chain.
-        StyleRecalcRoot::ClearAncestors(document, previous);
         Self {
             engine,
             ensuring,
-            stack: vec![(entry, parent)],
+            stack: vec![Visit::Enter(entry, parent)],
+            entry: Some(entry),
             children_probed: 0,
         }
     }
 
-    pub fn Pop(&mut self) -> Option<(usize, RecalcParent)> {
-        self.stack.pop()
+    pub fn Pop(&mut self, document: &mut StyleDocument) -> Option<(usize, RecalcParent)> {
+        while let Some(visit) = self.stack.pop() {
+            match visit {
+                Visit::Enter(index, change) => return Some((index, change)),
+                Visit::Exit(index) => document.ClearDirty(index, DirtyType::ChildStyleRecalc),
+            }
+        }
+        if let Some(entry) = self.entry.take() {
+            StyleRecalcRoot::ClearAncestors(document, entry);
+        }
+        None
     }
 
     // cpp: flat_tree_traversal.cc:104-123,161-191. Enqueue groups in reverse
@@ -85,7 +98,9 @@ impl<'a> RecalcWalk<'a> {
         let node = view.node;
         let flags = document.DirtyFlags(index);
         let marked = node.Type() != DOMNodeType::kElement || flags.ChildNeedsStyleRecalc();
-        flags.ClearStyleRecalcFlags();
+        if flags.ChildNeedsStyleRecalc() {
+            self.stack.push(Visit::Exit(index));
+        }
         let children = document.Traverse(index, StyleRelation::Children);
         let children = children.AsSlice();
         if node.Type() == DOMNodeType::kElement {
@@ -167,7 +182,7 @@ impl<'a> RecalcWalk<'a> {
             if traversal != RecalcTraversal::Marked
                 || document.DirtyFlags(child).IsDirtyForStyleRecalc()
             {
-                self.stack.push((child, change));
+                self.stack.push(Visit::Enter(child, change));
             }
         }
     }

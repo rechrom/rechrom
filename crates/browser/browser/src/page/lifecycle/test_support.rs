@@ -283,6 +283,12 @@ thread_local! {
         RefCell::new(std::collections::HashMap::new());
 }
 
+pub(crate) fn FixtureStyleStats(owner: &DOM) -> style::mutation::StyleUpdateStats {
+    FIXTURE_STYLE_ENGINES.with(|engines| {
+        engines.borrow()[&owner.GetDocument().RootHandle()].0.borrow().Query().StyleStats()
+    })
+}
+
 /// The fixture Document's StyleEngine, created by `create` on its first
 /// style update.
 pub(crate) fn FixtureStyleEngine(

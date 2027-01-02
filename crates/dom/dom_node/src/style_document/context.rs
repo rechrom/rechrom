@@ -10,7 +10,7 @@ use layout_style::style::computed_style::ComputedStyle;
 use memory_allocator::MemoryAllocator;
 use std::{collections::BTreeMap, rc::Rc};
 
-use crate::style_state::{StyleInputs, StyleResults, LayoutUpdates, PaintUpdates};
+use crate::style_state::StyleInputs;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -19,9 +19,7 @@ use std::sync::{
 /// Per-host state, separate from the caller's tree and computed styles.
 pub struct StyleDocumentContext {
     changes: StyleInputs,
-    results: StyleResults,
-    layout: LayoutUpdates,
-    paint: PaintUpdates,
+    counters: super::CounterStyles,
     pub sheets: Vec<CSSStyleSheet>,
     arena: u64,
     versions: super::StyleTreeVersions,
@@ -50,16 +48,12 @@ impl StyleDocumentContext {
         self.changes.DirtyTraverser(document)
     }
 
-    pub fn ClearDirty(
-        &mut self,
-        stats: super::StyleUpdateStats,
-        impact: super::StyleUpdateImpact,
-        dependencies: Option<super::StyleDependencies>,
-    ) {
-        self.results.FinishStyleUpdate(
-            &mut self.changes, &mut self.layout, &mut self.paint,
-            stats, impact, dependencies,
-        );
+    pub fn ClearStyleChanges(&mut self, current: super::StyleChanges, consumed: super::StyleChanges) {
+        self.changes.Acknowledge(current, consumed);
+    }
+
+    pub fn SetCounterStyles(&mut self, counters: super::CounterStyles) {
+        self.counters = counters;
     }
 
     pub fn StyleSheets(&self, root: usize) -> super::StyleSheetCollection<'_> {
@@ -85,6 +79,7 @@ impl StyleDocumentContext {
     pub fn InvalidateAllStyles(&mut self) {
         let version = self.versions.dom_tree_version.get_mut();
         *version = version.wrapping_add(1);
+        self.changes.Changed();
         self.changes.all_dirty = true;
     }
 
@@ -143,6 +138,7 @@ impl StyleDocumentContext {
             }
         }
         self.changes.sheet_revision += 1;
+        self.changes.Changed();
         self.changes.all_dirty = true;
     }
 
@@ -153,9 +149,9 @@ impl StyleDocumentContext {
         change: ComputedStyleChange,
     ) {
         match change {
-            ComputedStyleChange::Resolved(style, _) => *slot = Some(style),
+            ComputedStyleChange::Resolved { style, .. } | ComputedStyleChange::Ensured(style) => *slot = Some(style),
             ComputedStyleChange::Clear => *slot = None,
-            ComputedStyleChange::Retain => {}
+            ComputedStyleChange::Retain { .. } => {}
             ComputedStyleChange::Viewport(style) => self.viewport = Some(style),
             ComputedStyleChange::Resources(resources) => {
                 self.resources.insert(index, resources);
@@ -176,9 +172,7 @@ impl Default for StyleDocumentContext {
         let allocator = MemoryAllocator::default();
         Self {
             changes: Default::default(),
-            results: Default::default(),
-            layout: Default::default(),
-            paint: Default::default(),
+            counters: None,
             sheets: vec![],
             arena: NEXT_ARENA_ID.fetch_add(1, Ordering::Relaxed),
             versions: super::StyleTreeVersions {

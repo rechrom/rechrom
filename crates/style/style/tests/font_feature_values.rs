@@ -144,7 +144,7 @@ fn alias_only_sheet_edits_invalidate_fonts_and_preserve_old_computed_style_snaps
     let retained = computed_style(&owner, "target");
     assert_eq!(actual(&owner, "target", "Probe"), ss(2));
     assert!(update(&mut engine, &mut owner, 800.).IsEmpty());
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 0);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 0);
     let aliases = node(&owner, "aliases");
     owner.GetDocumentMut().SetTextContent(
         aliases,

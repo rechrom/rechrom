@@ -28,6 +28,9 @@ pub type StyleQuery<'a> = &'a dyn StyleQueries;
 
 // Kept: embedders implement this query surface for their own resident state.
 pub trait StyleQueries {
+    /// Last successful pass, including a pass with no elements to resolve.
+    fn StyleStats(&self) -> StyleUpdateStats;
+
     // Synchronous lookups can populate caches. A shared view only exposes reads.
     fn EnsureElement(&mut self, element: dom::Element) -> Result<(), DocumentStyleError>;
     fn FirstLine(
@@ -159,6 +162,10 @@ fn DocumentNeedsStyleUpdate(document: &StyleDocument) -> bool {
 }
 
 impl StyleQueries for DocumentStyleEngine {
+    fn StyleStats(&self) -> StyleUpdateStats {
+        self.last_stats
+    }
+
     fn EnsureElement(&mut self, element: dom::Element) -> Result<(), DocumentStyleError> {
         let doc = self.AttachedDocument()?;
         let mut document = self.BorrowForUpdate(&doc)?;

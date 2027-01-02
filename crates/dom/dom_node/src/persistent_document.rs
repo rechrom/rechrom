@@ -1941,7 +1941,7 @@ pub struct PersistentDocument {
     // needs a document-wide rediscovery to find them.
     style_image_reference_revision: u64,
     style_inputs: crate::style_state::StyleInputs,
-    style_results: crate::style_state::StyleResults,
+    counter_styles: Option<std::rc::Rc<dyn crate::style_state::ICounterStyleResolver>>,
     layout_updates: crate::style_state::LayoutUpdates,
     paint_updates: crate::style_state::PaintUpdates,
     style_tree_scopes: std::cell::OnceCell<Box<StyleTreeScopes>>,
@@ -2241,7 +2241,7 @@ impl PersistentDocument {
             page_image_sources: Vec::new(),
             style_image_reference_revision: 0,
             style_inputs: crate::style_state::StyleInputs::new_in(allocator.child("StyleInputs")),
-            style_results: Default::default(),
+            counter_styles: None,
             layout_updates: crate::style_state::LayoutUpdates::new_in(allocator.child("LayoutUpdates")),
             paint_updates: crate::style_state::PaintUpdates::new_in(allocator.child("PaintUpdates")),
             style_tree_scopes: Default::default(),
@@ -12199,6 +12199,7 @@ impl PersistentDocument {
         self.InvalidateAllStyles();
     }
     pub fn InvalidateAllStyles(&mut self) {
+        self.style_inputs.Changed();
         self.style_inputs.all_dirty = true;
         self.style_inputs.changes.clear();
         self.style_inputs.independent_inline_styles.clear();
@@ -12311,10 +12312,12 @@ impl PersistentDocument {
         | C::Animation(node)
         | C::Resource(node)
         | C::SubtreeStyleChange(node)) = change;
-        if self.IsConnectedToDocument(node) {
-            self.lifecycle.ScheduleVisualUpdate();
+        if !self.IsConnectedToDocument(node) {
+            return;
         }
-        if self.ShouldRecordStyleChange(node) {
+        self.lifecycle.ScheduleVisualUpdate();
+        self.style_inputs.Changed();
+        if !self.style_inputs.all_dirty {
             // These producers are direct local SetNeedsStyleRecalc sources;
             // selector/pseudo/child invalidation facts remain separate.
             if matches!(
@@ -12992,6 +12995,7 @@ impl PersistentDocument {
         // update can skip clean siblings (container_node.cc:1622-1642).
         // Keep the path to this suppressed box dirty unless an ancestor
         // will actually detach its entire subtree.
+        self.RecordStyleImpact(crate::style_state::StyleUpdateImpact::TREE);
         let covered_by_attachment_ancestor = self.layout_updates.layout_inputs_require_tree || {
             let mut ancestor = self.FlatTreeParentElement(node);
             let mut covered = false;

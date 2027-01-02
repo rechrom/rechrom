@@ -851,7 +851,7 @@ fn check_class_invalidation(
             } else {
                 assert_eq!(*resolved, [subject]);
             }
-            assert_eq!(tree.Query().StyleStats().resolved_nodes, resolved.len());
+            assert_eq!(main_document(&page.state).Style().borrow().Query().StyleStats().resolved_nodes, resolved.len());
             if mutation_type == kSetAttribute {
                 assert_eq!(style.Width().Pixels(), 31.);
             } else {
@@ -860,7 +860,7 @@ fn check_class_invalidation(
         } else {
             assert_eq!(*traversal.sources.borrow(), [tree.NodeHandle(source)]);
             assert_eq!(style.Width().Pixels(), 31.);
-            assert_eq!(tree.Query().StyleStats().resolved_nodes, if subtree { 3 } else { 2 });
+            assert_eq!(main_document(&page.state).Style().borrow().Query().StyleStats().resolved_nodes, if subtree { 3 } else { 2 });
         }
         assert!(Arc::ptr_eq(
             &retained,
@@ -917,10 +917,10 @@ fn check_sheet_invalidation(page: &mut Page, rules: &RuleSetLog, traversal: &Tra
             .unwrap().ComputedStyle().unwrap();
         if replacing {
             assert_eq!(style.Width().Pixels(), 43.);
-            assert_eq!(tree.Query().StyleStats().resolved_nodes, 2);
+            assert_eq!(main_document(&page.state).Style().borrow().Query().StyleStats().resolved_nodes, 2);
         } else {
             assert!(style.Width().IsAuto());
-            assert_eq!(tree.Query().StyleStats().resolved_nodes, 1);
+            assert_eq!(main_document(&page.state).Style().borrow().Query().StyleStats().resolved_nodes, 1);
         }
         assert!(Arc::ptr_eq(
             &retained,

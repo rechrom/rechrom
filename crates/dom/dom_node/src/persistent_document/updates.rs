@@ -2,7 +2,7 @@
 //! draining it, so a rejected update can still fall back to a full attachment.
 use crate::persistent_document::PersistentDocument;
 use crate::style_state::{
-    StyleDependencies, StyleDirtyTraverser, StyleUpdateImpact, StyleUpdateStats,
+    ICounterStyleResolver, StyleChanges, StyleDirtyTraverser, StyleUpdateImpact,
 };
 
 #[derive(Clone, Copy)]
@@ -25,20 +25,30 @@ impl PersistentDocument {
         self.style_inputs.DirtyTraverser(self)
     }
 
-    pub(crate) fn FinishStyleUpdate(
+    pub(crate) fn AcknowledgeStyleChanges(&mut self, revision: StyleChanges) {
+        let current = self.StyleDirtyTraverser().Revision();
+        self.style_inputs.Acknowledge(current, revision);
+    }
+
+    pub(crate) fn PublishCounterStyles(
         &mut self,
-        stats: StyleUpdateStats,
-        impact: StyleUpdateImpact,
-        dependencies: Option<StyleDependencies>,
+        counters: Option<std::rc::Rc<dyn ICounterStyleResolver>>,
     ) {
-        self.style_results.FinishStyleUpdate(
-            &mut self.style_inputs,
-            &mut self.layout_updates,
-            &mut self.paint_updates,
-            stats,
-            impact,
-            dependencies,
-        );
+        self.counter_styles = counters;
+    }
+
+    pub(crate) fn RecordStyleImpact(&mut self, impact: StyleUpdateImpact) {
+        if impact.layout {
+            let revision = &mut self.layout_updates.measurement_geometry_revision;
+            *revision = revision.wrapping_add(1);
+        }
+        self.paint_updates.impact.Merge(impact);
+    }
+
+    pub(crate) fn RequireStyleReattachment(&mut self, index: usize) {
+        self.layout_updates
+            .layout_reattach_nodes
+            .insert(self.Node(index).Id());
     }
 
     pub(crate) fn InvalidateFontMetrics(&mut self) {
@@ -86,10 +96,6 @@ impl PersistentDocument {
 }
 
 impl<'a> DocumentQuery<'a> {
-    pub fn StyleStats(self) -> StyleUpdateStats {
-        self.0.style_results.stats
-    }
-
     pub fn StyleImpact(self) -> StyleUpdateImpact {
         self.0.paint_updates.impact
     }
@@ -119,7 +125,7 @@ impl<'a> DocumentQuery<'a> {
         scope: Option<&style_values::TreeScope>,
         name: &foundation::AtomicString,
     ) -> Option<foundation::Persistent<layout_style::style::counter_style::CounterStyle>> {
-        let styles = self.0.style_results.counter_styles.as_ref()?;
+        let styles = self.0.counter_styles.as_ref()?;
         let root = self.0.StyleTreeScopeRoot(scope)?;
         styles.FindCounterStyle(self.0.LiveNodeAt(root), name)
     }

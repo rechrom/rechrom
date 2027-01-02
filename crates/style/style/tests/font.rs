@@ -102,7 +102,7 @@ fn font_metric_completion_invalidates_only_metric_dependent_styles() {
 
     recalc(&mut owner);
     assert!(
-        owner.GetDocument().Query().StyleStats().resolved_nodes <= 2,
+        engine.Query().StyleStats().resolved_nodes <= 2,
         "font metrics must not trigger a document-wide recalc"
     );
     assert!(std::sync::Arc::ptr_eq(

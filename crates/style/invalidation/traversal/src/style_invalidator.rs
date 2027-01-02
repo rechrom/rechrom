@@ -20,6 +20,7 @@
 // The traversal walks the live dom::style_document::StyleDocument (node = arena index); the Node
 // style bits it reads and writes are stored on the borrowed nodes.
 
+use dom::style_document::DirtyType;
 use dom::style_document::{StyleNodeState, StyleRelation};
 use dom::persistent_document::StyleChangeType;
 use dom::style_document::StyleDocument;
@@ -135,7 +136,7 @@ impl<'a> StyleInvalidator<'a> {
         if document_flags.NeedsStyleInvalidation() {
             debug_assert!(root_element == document.DocumentElement());
             self.PushInvalidationSetsForContainerNode(document_node, &mut siblings, document);
-            document_flags.ClearNeedsStyleInvalidation();
+            document_flags.Clear(DirtyType::StyleInvalidation);
             debug_assert!(siblings.IsEmpty());
         }
         if let Some(root) = root_element {
@@ -149,11 +150,11 @@ impl<'a> StyleInvalidator<'a> {
             }
             let mut ancestor = Some(root);
             while let Some(node) = ancestor {
-                document.DirtyFlags(node).ClearChildNeedsStyleInvalidation();
+                document.DirtyFlags(node).Clear(DirtyType::ChildStyleInvalidation);
                 ancestor = ParentOrShadowHostNode(document, node);
             }
         }
-        document_flags.ClearChildNeedsStyleInvalidation();
+        document_flags.Clear(DirtyType::ChildStyleInvalidation);
         self.pending_invalidation_map_.clear();
         self.pending_nth_sets_.clear();
     }
@@ -311,8 +312,8 @@ impl<'a> StyleInvalidator<'a> {
         }
         self.PushNthSiblingInvalidationSets(&mut siblings);
         self.InvalidateElementChildren(root, &mut siblings, document);
-        flags.ClearChildNeedsStyleInvalidation();
-        flags.ClearNeedsStyleInvalidation();
+        flags.Clear(DirtyType::ChildStyleInvalidation);
+        flags.Clear(DirtyType::StyleInvalidation);
         self.Restore(checkpoint);
     }
 
@@ -377,8 +378,8 @@ impl<'a> StyleInvalidator<'a> {
         } else {
             self.ClearPendingNthSiblingInvalidationSets();
         }
-        flags.ClearChildNeedsStyleInvalidation();
-        flags.ClearNeedsStyleInvalidation();
+        flags.Clear(DirtyType::ChildStyleInvalidation);
+        flags.Clear(DirtyType::StyleInvalidation);
         self.Restore(checkpoint);
     }
 
