@@ -58,7 +58,7 @@ pub use paint_engine::{
 /// The committed `PaintArtifact` (PaintController's output,
 /// paint_controller.h) and the values its readers name.
 pub mod artifact {
-    pub use crate::paint_commit::DocumentImageContainerRecords;
+    pub use crate::paint_commit::{DocumentImageContainerRecords, PaintRecordForCanvas};
     pub use crate::paint_engine::drag_image;
     pub use crate::paint_engine::{
         artifact_access, downcast_document_paint_record, ArtifactAccess, ArtifactAccessScope,

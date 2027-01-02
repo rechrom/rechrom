@@ -345,7 +345,7 @@ pub use page::{
     FrameTarget, WebFrameWidget,
     InteractionModule, Page, PageConfig, ICompositorEngine,
     CompositorFactories, PageAssembly, PageFactories, PagePaint, PagePreferences, PageRendering, ScriptConfig,
-    SnapshotCompositor, SnapshotFrame, SnapshotFrameBuilder,
+    PrintedSheet, SnapshotCompositor, SnapshotFrame, SnapshotFrameBuilder,
 };
 #[cfg(test)]
 mod page_parser_invalidation_tests;

@@ -61,11 +61,11 @@ fn ToPaintRect(rect: RectF) -> PaintRect {
 
 /// ConversionContext's result for PaintArtifact::GetPaintRecord: the
 /// artifact ops of one whole-artifact record.
-pub(crate) struct ArtifactRecordResult {
-    ops: Vec<ArtifactOp>,
+struct ArtifactRecordResult<'a> {
+    ops: &'a mut Vec<ArtifactOp>,
 }
 
-impl ConversionResult for ArtifactRecordResult {
+impl ConversionResult for ArtifactRecordResult<'_> {
     const DISPLAY_LIST: bool = false;
     /// The item's own op range (DrawingDisplayItem::GetPaintRecord), never
     /// lowered.
@@ -240,16 +240,29 @@ pub fn GetPaintRecordOps(
     artifact: &Arc<PaintArtifact>,
     replay_state: &paint_artifact::paint_property_tree::PropertyTreeState,
 ) -> Vec<ArtifactOp> {
+    let mut ops = Vec::new();
+    AppendPaintRecordOps(artifact, replay_state, &mut ops);
+    ops
+}
+
+/// Append at the current canvas state. A caller can place the entire
+/// picture under a clip and transform without moving all its ops again.
+pub fn AppendPaintRecordOps(
+    artifact: &Arc<PaintArtifact>,
+    replay_state: &paint_artifact::paint_property_tree::PropertyTreeState,
+    ops: &mut Vec<ArtifactOp>,
+) {
     use crate::paint_chunks_to_cc_layer::ConversionFeatures;
     use crate::property_nodes::GeometryMapperContext;
     let mapper = GeometryMapperContext::new(
         foundation::RuntimeEnabledFeatures::GeometryMapperSingularTransformFixEnabled(),
     );
     let services = ConversionServices::WithoutPaintValues(&mapper, ConversionFeatures::default());
-    ConvertIntoArtifactOps(
+    ConvertIntoResult(
         &PaintChunkSubset::from_artifact(Arc::clone(artifact)),
         &PropertyTreeState::from_source(replay_state),
         None,
+        &mut ArtifactRecordResult { ops },
         &services,
     )
 }
@@ -262,7 +275,8 @@ pub fn ConvertIntoArtifactOps(
     cull: Option<&Rect>,
     services: &ConversionServices<'_>,
 ) -> Vec<ArtifactOp> {
-    let mut result = ArtifactRecordResult { ops: Vec::new() };
+    let mut ops = Vec::new();
+    let mut result = ArtifactRecordResult { ops: &mut ops };
     ConvertIntoResult(chunks, replay_state, cull, &mut result, services);
-    result.ops
+    ops
 }

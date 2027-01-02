@@ -132,13 +132,57 @@ page retry or total-page pass. It needs no new style resolution or layout.
   must supply the new fields on `PrintParams` and `PrintPageDescription`.
 - `orientation` records the separate `page-orientation` descriptor.
   With `size: 144px 80px` and `page-orientation: rotate-left`, layout
-  still uses 144 by 80. A print backend would rotate the finished page
-  onto an 80 by 144 surface.
+  still uses 144 by 80. The finished sheet occupies 60 by 108 points,
+  equivalent to 80 by 144 CSS pixels.
 - `margins` records the space available for browser headers and footers.
   Layout measures from the physical sheet edges to the snapped border-box
   origin and its unrounded far edges. Each strip intersected by a generated
   margin box is reported as zero. A corner box can suppress two edges.
   To read the actual content area, use `StitchedPageContentRect(i)`.
+
+## Recording an oriented sheet
+
+With Paint installed, call [Page::PrintSheet](../../../crates/browser/browser/src/page/printing.rs)
+to record one zero-based page. This example assumes a Page whose CSS
+selects `size: 320px 200px` and `page-orientation: rotate-left` for the
+first page.
+
+```rust
+page.SetPrintPageArea(Some(layout::values::Size { width: 320., height: 200. }))?;
+let sheet = page.PrintSheet(0)?;
+assert_eq!(sheet.size_in_points.width(), 150);
+assert_eq!(sheet.size_in_points.height(), 240);
+let record = sheet.record;
+```
+
+The caller can keep the `cc_paint::PaintRecord` and its resources after the
+Page closes. Replay at a uniform scale of `dpi / 72`. The enclosing target
+needs the ceiling of each scaled physical dimension in pixels. The separate
+[PrintPage](layout-paged-layout.md#recording-one-page) call still returns
+the unrotated artifact in CSS pixels.
+
+PrintSheet first records the page, which also updates dirty layout. It
+then reads the accepted description for that index. Let `s = 72 / 96`,
+`W = round(s * width)` and `H = round(s * height)`. The rotation uses the
+rounded paper edge, even when the page size in points is fractional.
+
+| Orientation | Paper in points | Destination of CSS point (x, y) |
+|---|---|---|
+| upright | W × H | (s x, s y) |
+| rotate-left | H × W | (s y, W − s x) |
+| rotate-right | H × W | (H − s y, s x) |
+
+Paint clips to the physical surface and appends the page's drawing commands
+under this transform. The same turn covers the paper background, margin
+boxes, border and document layers. Paper fitting and the page-area clip are
+already part of that picture. Applying `target_scale` again here would make
+a fitted document too small.
+
+For a 211 × 137 CSS pixel page turned left, the surface is 103 × 158 points.
+A 48 × 28 CSS pixel rectangle starting at (24, 20) occupies a 21 × 36 point
+rectangle at (15, 104). The regression checks all pixels at 72 dpi. Other
+cases replay at 96 and 144 dpi, edit the first page's orientation, and check
+that page breaks and a previously held recording survive the change.
 
 ## Checks and limits
 
@@ -149,15 +193,17 @@ metadata, positioned continuations, stylesheet edits, screen scale and
 screen restoration. The Chromium reference uses print backgrounds and
 `preferCSSPageSize` enabled for source size or disabled for fitting.
 Compare each page's projected fill rectangles in CSS pixels.
-The enclosing PDF media box may be quantized. Rechrom checks the resident
-fragments and the sheet-local translation. This validates layout geometry.
-It does not validate a Rechrom PDF writer or printed border rasterization.
+For a vector comparison use the PDF drawing transform and clip in points.
+The enclosing PDF media box may be quantized independently. For example, a
+207 × 135 point clip can be enclosed by a 206.88 × 135.12 point media box
+in Chromium output. At 96 dpi this adds one row to the PDF replay. Check
+the raster dimensions before comparing the common region.
 
 The snapped border box defines the space for
 [generated margin text](layout-margin-boxes.md). The
 [total-page pass](layout-page-counters.md) keeps this border box and
-its page area. Placing multiple pages together, rotating a print canvas
-and writing a PDF remain open. These checks use a layout zoom of one.
+its page area. Placing multiple pages together and writing a PDF remain
+open. These checks use a layout zoom of one.
 
 ## Source correspondence
 
@@ -177,7 +223,8 @@ Chromium `6c1d401fcca5e1b0030563a90c2f2bba168e0c15` under
 - `css/parser/css_parser_fast_paths.cc:1323-1326` for the orientation
   keywords and `layout/pagination_utils.cc:490-544` for the description.
   The consumer applies the transform in Chromium's
-  `printing/metafile_skia.cc:136-164`.
+  `components/printing/renderer/print_render_frame_helper.cc:2607-2646`
+  and `printing/metafile_skia.cc:132-193`.
 - `layout/paginated_root_layout_algorithm.cc:55-80,196-292` for retries,
   unusable page styles and over-constrained sheets.
 - `layout/page_container_layout_algorithm.cc:25-43,167-237,279-308` for

@@ -36,6 +36,39 @@ pub fn PaintRecordForArtifact(
     replay_state: &paint_artifact::paint_property_tree::PropertyTreeState,
 ) -> cc_paint::PaintRecord {
     let ops = paint_chunk_conversion::artifact_record::GetPaintRecordOps(artifact, replay_state);
+    RecordWithOps(artifact, ops)
+}
+
+/// Draw the entire root picture on a clipped canvas. The clip is in
+/// destination coordinates, outside the picture's own property tree.
+/// Source: printing/metafile_skia.cc:132-193 (StartPage / FinishPage).
+pub fn PaintRecordForCanvas(
+    artifact: &Arc<PaintRecording>,
+    clip: paint_artifact::PaintRect,
+    transform: foundation::TransformMatrix,
+) -> cc_paint::PaintRecord {
+    use paint_artifact::{paint_property_tree::PropertyTreeState, DisplayItem, PaintOpType};
+
+    let mut ops = Vec::with_capacity(artifact.items.len() + 4);
+    ops.push(DisplayItem { r#type: PaintOpType::kSave, ..Default::default() });
+    ops.push(DisplayItem {
+        r#type: PaintOpType::kClipRect,
+        rect: clip,
+        antialias: false,
+        ..Default::default()
+    });
+    ops.push(DisplayItem { r#type: PaintOpType::kConcat, transform, ..Default::default() });
+    PropertyTreeState::WithRoot(|root| {
+        paint_chunk_conversion::artifact_record::AppendPaintRecordOps(artifact, root, &mut ops);
+    });
+    ops.push(DisplayItem { r#type: PaintOpType::kRestore, ..Default::default() });
+    RecordWithOps(artifact, ops)
+}
+
+fn RecordWithOps(
+    artifact: &PaintRecording,
+    ops: Vec<paint_artifact::DisplayItem>,
+) -> cc_paint::PaintRecord {
     let len = ops.len();
     cc_paint::PaintRecord::new(
         Arc::new(artifact.items.adopt(ops)),

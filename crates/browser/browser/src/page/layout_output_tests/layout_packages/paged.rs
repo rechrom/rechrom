@@ -236,6 +236,162 @@ fn sheet_pixels(page: &mut Page, index: usize) -> impl Fn(usize, usize) -> [u8; 
     }
 }
 
+fn replay_sheet(sheet: &crate::PrintedSheet, dpi: u32) -> Vec<u8> {
+    let scale = f64::from(dpi) / 72.;
+    let size = sheet.size_in_points;
+    raster::RasterizePaintOpsWithScale(
+        sheet.record.ops(),
+        sheet.record.resources().map(|r| &**r),
+        (f64::from(size.width()) * scale).ceil() as u32,
+        (f64::from(size.height()) * scale).ceil() as u32,
+        scale,
+    )
+}
+
+#[test]
+fn print_sheet_rotates_the_entire_page_after_layout() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let rules = r#"html{print-color-adjust:exact} body{margin:0}
+            @page{margin:20px 24px; background:lime;
+                @top-left{content:""; width:60px; height:12px; background:blue}}
+            @page:first{page-orientation:rotate-left}
+            @page:left{page-orientation:rotate-right}
+            div{width:68px; height:385px; background:red}"#;
+        let mut page = printable_document(
+            &context,
+            &format!("<!doctype html><style id=sheet>{rules}</style><div></div>"),
+        );
+        let areas = [[0, 0, 272, 160], [0, 160, 272, 160], [0, 320, 272, 160]];
+        let first = page.PrintSheet(0).unwrap();
+        let saved = replay_sheet(&first, 96);
+        assert_eq!(stitched_pages(&page), areas);
+        let count = main_document(&page.state).full_layout_lifecycles.get();
+        for index in [2, 1, 0] {
+            let source = sheet_pixels(&mut page, index);
+            let sheet = page.PrintSheet(index).unwrap();
+            let (width, height) = if index == 2 { (320, 200) } else { (200, 320) };
+            let size = sheet.size_in_points;
+            assert_eq!(
+                (size.width(), size.height()),
+                (width * 3 / 4, height * 3 / 4)
+            );
+            let pixels = replay_sheet(&sheet, 96);
+            for y in 0..200 {
+                for x in 0..320 {
+                    let (u, v) = match index {
+                        0 => (y, 319 - x),
+                        1 => (199 - y, x),
+                        _ => (x, y),
+                    };
+                    let i = 4 * (v * width as usize + u);
+                    assert_eq!(pixels[i..i + 4], source(x, y), "page {index}, ({x},{y})");
+                }
+            }
+        }
+        assert!(page.PrintSheet(3).is_err());
+        assert_eq!(
+            main_document(&page.state).full_layout_lifecycles.get(),
+            count
+        );
+        page.ApplyDOMMutation(DOMMutation {
+            mutation_type: DOMMutationType::kSetTextContent,
+            target_node_id: id(&page.state, "sheet"),
+            value: rules.replace("rotate-left", "upright").into(),
+            ..Default::default()
+        })
+        .unwrap();
+        // The caller does not need to force a style/layout update first.
+        let revised = page.PrintSheet(0).unwrap();
+        assert_eq!(revised.size_in_points, gfx::geometry::Size::new(240, 150));
+        assert_eq!(stitched_pages(&page), areas);
+        page.SetPrintPageArea(None).unwrap();
+        assert!(page.PrintSheet(0).is_err());
+        drop(page);
+        foundation::CollectLayoutHeapForTesting();
+        assert!(saved == replay_sheet(&first, 96));
+    });
+}
+
+#[test]
+fn print_sheet_turns_about_the_rounded_point_bounds() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        for (size, turn, points, red) in [
+            ("211px 137px", "rotate-left", (103, 158), (15, 104, 21, 36)),
+            (
+                "222.5px 155.25px",
+                "rotate-right",
+                (116, 167),
+                (80, 18, 21, 36),
+            ),
+        ] {
+            let mut page = printable_document(
+                &context,
+                &format!(
+                    r#"<!doctype html><style>
+                    html {{ print-color-adjust:exact }}
+                    body {{ margin:0 }}
+                    @page {{ size:{size}; margin:20px 24px; page-orientation:{turn} }}
+                    div {{ width:48px; height:28px; background:red }}
+                    </style><div></div>"#,
+                ),
+            );
+            let sheet = page.PrintSheet(0).unwrap();
+            let bounds = sheet.size_in_points;
+            assert_eq!((bounds.width(), bounds.height()), points);
+            let (left, top, width, height) = red;
+            let rgba = replay_sheet(&sheet, 72);
+            for (i, pixel) in rgba.chunks_exact(4).enumerate() {
+                let x = i as i32 % points.0;
+                let y = i as i32 / points.0;
+                let inside = (left..left + width).contains(&x) && (top..top + height).contains(&y);
+                let expected = if inside { [255, 0, 0, 255] } else { [255; 4] };
+                assert_eq!(pixel, expected, "{turn} at ({x},{y})");
+            }
+        }
+    });
+}
+
+#[test]
+fn print_sheet_scales_from_css_pixels_to_points_once_after_paper_fitting() {
+    use layout::values::{PrintParams, PrintScalingOption};
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = printable_document(
+            &context,
+            r#"<!doctype html><style>
+            html { print-color-adjust:exact }
+            body { margin:0 }
+            @page { size:640px 400px; margin:40px 48px; page-orientation:rotate-right }
+            div { width:32px; height:16px; background:red }
+            </style><div></div>"#,
+        );
+        let mut print = PrintParams::new(Size {
+            width: 320.,
+            height: 200.,
+        });
+        print.print_scaling_option = PrintScalingOption::kCenterShrinkToFitPaper;
+        page.SetPrintParams(Some(print)).unwrap();
+        let sheet = page.PrintSheet(0).unwrap();
+        assert_eq!(sheet.size_in_points, gfx::geometry::Size::new(150, 240));
+        assert_eq!(print_descriptions(&page)[0].target_scale, 0.5);
+        // The fitted 16 by 8 px rectangle starts at (24,20) on the sheet.
+        // In points it covers [129,135) by [18,30) after clockwise rotation.
+        for (dpi, factor) in [(72, 1), (144, 2)] {
+            let rgba = replay_sheet(&sheet, dpi);
+            let pixel = |x: usize, y: usize| {
+                let i = 4 * (y * 150 * factor + x);
+                &rgba[i..i + 4]
+            };
+            assert_eq!(pixel(129 * factor, 18 * factor), [255, 0, 0, 255]);
+            assert_eq!(pixel(135 * factor - 1, 30 * factor - 1), [255, 0, 0, 255]);
+            assert_eq!(pixel(129 * factor - 1, 18 * factor), [255; 4]);
+            assert_eq!(pixel(135 * factor, 30 * factor), [255; 4]);
+        }
+    });
+}
+
 #[test]
 fn print_page_clips_overflow_from_adjacent_areas_and_repeats_fixed_content() {
     crate::test_thread::run(|| {

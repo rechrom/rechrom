@@ -228,7 +228,8 @@ follow the border box in the page container. Positioning can append
 pages to the builder. The [counter pass](layout-page-counters.md) uses
 that final sequence and retains the positioned page areas.
 [Paper fitting](layout-page-boxes.md#fitting-pages-to-paper) belongs to
-the page container. The print dialog and PDF writer remain open.
+the page container. The browser [turns the finished sheet](layout-page-boxes.md#recording-an-oriented-sheet)
+after recording. The print dialog and PDF writer remain open.
 The scheduler and both children implement `Measure` and `Layout`. A fixed
 viewport enters `Layout` directly. These tests exercise page geometry
 measurement but skip intrinsic measurement of the printed root.

@@ -1911,8 +1911,10 @@ Each margin has its own nesting depth. The font locale supplies the
 default pairs when the page has no explicit quotation style.
 After layout, [GetPageDescription](../../docs/logs/architecture/layout-page-boxes.md#reading-an-accepted-page)
 reports each sheet's size, size type, orientation and available header
-and footer margins. Applying the rotation, fitting to printer hardware
-and PDF output remain open.
+and footer margins. [Page::PrintSheet(index)](../../docs/logs/architecture/layout-page-boxes.md#recording-an-oriented-sheet)
+applies the CSS page orientation to one completed page. It returns a
+`browser::PrintedSheet` with physical dimensions and a vector recording in
+points. Multiple pages per sheet, printer drivers and PDF output remain open.
 See the [page tests](../browser/browser/src/page/layout_output_tests/layout_packages/paged.rs),
 [named pages](../../docs/logs/architecture/layout-named-pages.md)
 and [fragment repetition](../../docs/logs/architecture/layout-fragment-repetition.md).
