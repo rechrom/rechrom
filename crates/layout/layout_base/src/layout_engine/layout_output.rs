@@ -2850,32 +2850,47 @@ impl<'a> LayoutNode<'a> {
         }
     }
 
+    // core/layout/adjust_for_absolute_zoom.h:42-50. Document chooses
+    // whether CSS zoom contributes to the zoom used by both rect queries.
+    fn AbsoluteZoomForDocument(
+        &self,
+        frame_layout_zoom: f32,
+        standardized_browser_zoom: bool,
+    ) -> f32 {
+        if standardized_browser_zoom {
+            frame_layout_zoom
+        } else {
+            self.object.StyleRef().EffectiveZoom()
+        }
+    }
+
+    // document.cc:8939-8948, adjust_for_absolute_zoom.h:116-124. Apply
+    // the scale to the RectF before widening its components for DOMRect.
+    fn AdjustClientRect(mut rect: gfx::RectF, zoom: f32) -> gfx::RectF {
+        if zoom != 1.0 {
+            rect.Scale(1.0 / zoom, 1.0 / zoom);
+        }
+        rect
+    }
+
     /// Blink core/dom/element.cc:3443-3467.
     pub fn HTMLBoundingClientRectNoLifecycleUpdate(&self, absolute_zoom: f32) -> gfx::RectF {
         let mut bounds = gfx::RectF::default();
         for quad in self.ClientQuads() {
             bounds.Union(quad.BoundingBox());
         }
-        if bounds != gfx::RectF::default() && absolute_zoom != 1.0 {
-            bounds.Scale(1.0 / absolute_zoom, 1.0 / absolute_zoom);
+        if bounds == gfx::RectF::default() {
+            return bounds;
         }
-        bounds
+        Self::AdjustClientRect(bounds, absolute_zoom)
     }
 
-    /// Document::AdjustRectForScrollAndAbsoluteZoom, document.cc:8939-8948;
-    /// AdjustForAbsoluteZoom::GetAbsoluteZoom, adjust_for_absolute_zoom.h:44-50.
-    /// The frame supplies its layout zoom and Document feature policy; the
-    /// native LayoutObject remains the owner of effective CSS zoom.
     pub fn HTMLBoundingClientRectForDocument(
         &self,
         frame_layout_zoom: f32,
         standardized_browser_zoom: bool,
     ) -> gfx::RectF {
-        let zoom = if standardized_browser_zoom {
-            frame_layout_zoom
-        } else {
-            self.object.StyleRef().EffectiveZoom()
-        };
+        let zoom = self.AbsoluteZoomForDocument(frame_layout_zoom, standardized_browser_zoom);
         self.HTMLBoundingClientRectNoLifecycleUpdate(zoom)
     }
 
@@ -2889,13 +2904,9 @@ impl<'a> LayoutNode<'a> {
         frame_layout_zoom: f32,
         standardized_browser_zoom: bool,
     ) -> Vec<LayoutRect> {
-        let zoom = if standardized_browser_zoom {
-            frame_layout_zoom
-        } else {
-            self.object.StyleRef().EffectiveZoom()
-        };
-        let scale = if zoom.is_finite() && zoom > 0.0 {
-            1.0 / f64::from(zoom)
+        let zoom = self.AbsoluteZoomForDocument(frame_layout_zoom, standardized_browser_zoom);
+        let zoom = if zoom.is_finite() && zoom > 0.0 {
+            zoom
         } else {
             1.0
         };
@@ -2903,14 +2914,15 @@ impl<'a> LayoutNode<'a> {
         let mut trace = crate::layout_commit::fragment_trace::client_rects();
         let quads = self.ClientQuads();
         trace.set("rects", quads.len() as f64);
-        quads.into_iter()
+        quads
+            .into_iter()
             .map(|quad| {
-                let rect = quad.BoundingBox();
+                let rect = Self::AdjustClientRect(quad.BoundingBox(), zoom);
                 LayoutRect {
-                    x: f64::from(rect.x()) * scale,
-                    y: f64::from(rect.y()) * scale,
-                    width: f64::from(rect.width()) * scale,
-                    height: f64::from(rect.height()) * scale,
+                    x: f64::from(rect.x()),
+                    y: f64::from(rect.y()),
+                    width: f64::from(rect.width()),
+                    height: f64::from(rect.height()),
                 }
             })
             .collect()

@@ -2090,6 +2090,17 @@ let mut facts = None;
 query.Query(layout::queries::LayoutQueryRequest::Focus { node, result: &mut facts });
 ```
 
+The [node queries](layout_base/src/layout_engine/layout_output.rs)
+keep native geometry and CSSOM projection separate. `ClientRects()`
+returns the layout coordinates. For CSSOM the frame supplies its
+layout zoom and the document's zoom policy. `HTMLClientRectsForDocument`
+adjusts each quad's bounding rectangle. `HTMLBoundingClientRectForDocument`
+unites the bounds before adjustment. Both scale a `gfx::RectF` before
+converting coordinates to doubles. This order matters at fractional
+zoom, even for a box only one layout unit tall. See Blink
+`core/dom/element.cc:3373-3384,3424-3467` and
+`core/layout/adjust_for_absolute_zoom.h:42-50,116-124`.
+
 For a physical walk, keep the document lease open and borrow
 `layout.Fragments()`. `FragmentTree` retains the native pass scope privately.
 `Root()` and `Iter()` return `None` without a committed paint cursor.

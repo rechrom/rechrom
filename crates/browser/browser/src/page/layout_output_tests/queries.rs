@@ -135,6 +135,34 @@ fn selection_defers_text_overflow_layout_until_the_document_task() {
 }
 
 #[test]
+fn client_rects_apply_fractional_frame_zoom_before_widening() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut config = PageConfig::new(&context, 320., 200., layout_engines());
+        config.scale = 1.25;
+        let mut page = Page::new(config).unwrap();
+        page.ParseDocumentSource(
+            "<!doctype html><div id='thin' style='width:13px;height:0.015625px'></div>",
+        )
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let target = id(&page.state, "thin");
+        let _lease = page.LeaseLayoutDocument().unwrap();
+        let layout = page.TryGetLayoutEngine().unwrap();
+        let query = layout.Query();
+        let output = query.Output().unwrap();
+        let node = output.Node(target).unwrap();
+
+        let client = node.HTMLClientRectsForDocument(1.25, true);
+        let bounds = node.HTMLBoundingClientRectForDocument(1.25, true);
+        assert_eq!(client.len(), 1);
+        assert_eq!(client[0].height, f64::from(0.0125_f32));
+        assert_eq!(client[0].height, f64::from(bounds.height()));
+        assert_eq!(node.ClientRects()[0].height, 1.0 / 64.0);
+    });
+}
+
+#[test]
 fn resident_queries_and_published_geometry_use_the_same_optional_engines() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
