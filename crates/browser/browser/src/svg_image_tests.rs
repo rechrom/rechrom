@@ -75,7 +75,7 @@ fn document_image_timeline_publishes_immutable_changed_records_only() {
             let mut candidates = context.Candidates();
             assert_eq!(candidates.len(), 1);
             assert_ne!(candidates.next().unwrap().Sheet().owner_node_id, 0);
-            let root = context.GetDocument().Root().handle;
+            let root = context.GetDocument().NodeHandle(context.GetDocument().Root());
             let mut seen = self.seen.borrow_mut();
             if !seen.contains(&root) {
                 seen.push(root);

@@ -76,7 +76,7 @@ fn ResolveSVGLengthInputs(
     use style_parser::svg_length_parser::SVGLengthInput;
     let empty = CustomProperties::default();
     let custom = context.custom(node).unwrap_or(&empty);
-    let mode = match document.Root().mode {
+    let mode = match document.Query(document.Root()).DocumentInfo().mode {
         CompatibilityMode::kQuirks => {
             crate::parser::css_parser_mode::CSSParserMode::kHTMLQuirksMode
         }
@@ -196,7 +196,7 @@ fn ResolveSVGMarkerLengths(
                 ),
             )
         };
-        let current_resources = document.ResolvedStyleResourcesFor(node);
+        let current_resources = document.Query(node).Resources();
         if current_resources.svg_length_container_sizes == length_container_sizes
             && current_resources.svg_marker_resolved_lengths == resolved_marker_lengths
             && current_resources.svg_region_resolved_lengths == resolved_region_lengths
@@ -211,7 +211,7 @@ fn ResolveSVGMarkerLengths(
         impact.paint = true;
         updates.push((node, updated));
     }
-    trace.set("arena_nodes", document.Root().node_count as f64);
+    trace.set("arena_nodes", document.Query(document.Root()).DocumentInfo().node_count as f64);
     trace.set("markers", markers as f64);
     trace.set("updated", updates.len() as f64);
     if updates.is_empty() {
@@ -281,7 +281,7 @@ impl DocumentStyleEngine {
         let _publish_trace =
             browser_tracing::span("style_commit", "StyleEngine.PublishSVGResourceStyles");
         for (index, resources) in svg_updates {
-            document_owner.SetResolvedStyleResources(index, resources);
+            document_owner.SetComputedStyle(index, ComputedStyleChange::Resources(resources), false);
         }
         Ok(())
     }

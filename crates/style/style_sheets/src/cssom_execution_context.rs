@@ -190,7 +190,7 @@ impl DocumentCSSOMSource {
         document: &dom::style_document::StyleDocument,
         element: usize,
     ) -> Option<DocumentCSSOMContext> {
-        if self.detached.get() || !document.CSSParserEnvironment().policy.has_window {
+        if self.detached.get() || !document.StyleSheets().ParserEnvironment().policy.has_window {
             return None;
         }
         let policy = self.referrer_policy.borrow().as_ref()?.Get();
@@ -207,10 +207,10 @@ impl DocumentCSSOMSource {
     ) -> DocumentCSSOMContext {
         // Pure CSSOM is also valid on an inactive Document. This entry never
         // attaches a resolver or enters the style/layout lifecycle.
-        let parser = document.CSSParserEnvironment();
+        let parser = document.StyleSheets().ParserEnvironment();
         let facts = parser.policy;
         let has_execution = !self.detached.get() && facts.has_window;
-        let identity = document.Root().handle;
+        let identity = document.Query(document.Root()).DocumentInfo().handle;
         let secure = if facts.secure {
             SecureContextMode::kSecureContext
         } else {
@@ -266,7 +266,7 @@ impl DocumentCSSOMSource {
             execution.SynchronizeSecureContextMode(secure);
         }
         let in_quirks_mode =
-            document.Root().mode == dom::persistent_document::CompatibilityMode::kQuirks;
+            document.Query(document.Root()).DocumentInfo().mode == dom::persistent_document::CompatibilityMode::kQuirks;
         let urls = parser.urls;
         let revision = urls.revision;
         // Document::ElementSheet (document.cc:5335-5339) is created once and recreated
@@ -291,7 +291,7 @@ impl DocumentCSSOMSource {
                     &document.StyleSheets().Allocators().strings,
                 )),
                 in_quirks_mode,
-                is_html_document: document.Query(document.Root().index).Has(StyleNodeState::InHTMLDocument),
+                is_html_document: document.Query(document.Root()).Has(StyleNodeState::InHTMLDocument),
                 referrer_policy: policy,
                 execution_context: has_execution.then_some(DocumentExecutionContextSnapshot {
                     outgoing_referrer: outgoing,

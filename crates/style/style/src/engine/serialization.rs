@@ -43,7 +43,7 @@ impl DocumentStyleEngine {
         environment: Option<&dyn EnvironmentVariableResolver>,
     ) -> Result<SerializationStyleQuery<'d>, DocumentStyleError> {
         self.EnsureAttached()?;
-        if document.Root().handle != self.document {
+        if document.Query(document.Root()).DocumentInfo().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         if document.GetDirtyTraverser().GlobalInputsChanged() || document.GetDirtyTraverser().HasNodeChanges() {
@@ -103,7 +103,7 @@ impl DocumentStyleEngine {
         };
         use crate::serialization_style_query::SerializationValueError;
         self.EnsureAttached()?;
-        if document.Root().handle != self.document {
+        if document.Query(document.Root()).DocumentInfo().handle != self.document {
             return Err(DocumentStyleError::WrongDocument.into());
         }
         if document.GetDirtyTraverser().GlobalInputsChanged() || document.GetDirtyTraverser().HasNodeChanges() {
@@ -198,7 +198,7 @@ impl DocumentStyleEngine {
         DocumentStyleError,
     > {
         self.EnsureAttached()?;
-        if document.Root().handle != self.document {
+        if document.Query(document.Root()).DocumentInfo().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         let node = document.Query(index).node;

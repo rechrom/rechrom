@@ -215,7 +215,7 @@ impl CSSAnimations {
         // Document without a RenderBlockingResourceManager never records
         // the begin (Rechrom keeps rendering_has_begun_ on that owner); it
         // renders from its first lifecycle.
-        let rendering_had_begun = document.RenderingReadyForAnimations();
+        let rendering_had_begun = !document.Query(document.Root()).Has(dom::style_document::StyleNodeState::RenderBlocked);
         let old_style = old.and_then(computed).filter(|_| rendering_had_begun);
         let Some(old_style) = old_style else {
             if has_transitions {
@@ -343,7 +343,7 @@ impl DocumentStyleEngine {
         let mut seen = HashSet::with_capacity(visit.len());
         for index in visit {
             let animations = self.css_animations.first_mut().unwrap();
-            if !seen.insert(index) || index >= document.Root().node_count {
+            if !seen.insert(index) || index >= document.Query(document.Root()).DocumentInfo().node_count {
                 continue;
             }
             let node_id = document.Query(index).node.Id();
@@ -460,7 +460,7 @@ impl KeyframesRules {
         name: &str,
     ) -> Option<&Rc<crate::parsed_style_sheet::ConcreteKeyframes>> {
         let own = document.TreeScopeRoot(index);
-        let root = document.Root().index;
+        let root = document.Root();
         let mut scopes = vec![Some(own)];
         if own != root {
             scopes.push(Some(root));

@@ -21,7 +21,7 @@ impl DocumentStyleEngine {
         request: crate::FirstLineStyleRequest<'_>,
     ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError> {
         self.EnsureAttached()?;
-        if document.Root().handle != self.document {
+        if document.Query(document.Root()).DocumentInfo().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         let (element, parent, style, kind) = match request {

@@ -37,23 +37,34 @@ let mut owner = html_parser::html_parser::ParseHTML(
 let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
 engine.RecalcStyleForDocument(&mut owner).unwrap();
 
-let body = owner.GetDocument().BodyElement().unwrap();
-let document: &dyn IStyleDocument = owner.GetDocument();
+let document: &dyn IStyleDocument = &owner;
+let root = document.Root();
+let html = document.Traverse(root, StyleRelation::Children)
+    .AsSlice().iter().copied()
+    .find(|&id| document.Query(id).node.IsHTMLElement("html")).unwrap();
+let body = document.Traverse(html, StyleRelation::Children)
+    .AsSlice().iter().copied()
+    .find(|&id| document.Query(id).node.IsHTMLElement("body")).unwrap();
 let text = document.Traverse(body, StyleRelation::Children).First().unwrap();
 assert_eq!(document.Query(text).node.Data(), "text");
 let style = document.Query(body).style.unwrap().ComputedStyle().unwrap();
 assert_eq!(style.Width().Pixels(), 42.0);
 ```
 
+The full browser pass and a standalone tree implement the same ten methods.
+
 | Method | Meaning during a pass |
 |---|---|
+| `Root()` | Get the document node index. |
+| `Traverse(index, relation)` | Follow an edge to one or more indices. Use `First()` or `AsSlice()`. |
+| `Query(index)` | Borrow node facts and previous style. Query the root for document metadata. |
 | `GetDirtyTraverser()` | Iterate direct targets or borrowed notifications and inspect the sheet revision. |
-| `ClearDirty()` | Acknowledge a completed style pass and leave downstream work intact. |
-| `StyleSheets()` | Borrow a `StyleSheetCollection`. Call `Active()` on cache misses. |
-| `Root()` | Borrow root identity, index, node count, compatibility mode and settings. |
-| `Traverse(index, relation)` | Follow DOM, scope, distribution, control or layout-builder edges. Use `First()` or `AsSlice()`. |
-| `Query(index)` | Borrow the node’s style inputs, live states and previous resolved style. |
-| `SetComputedStyle(index, style, impact)` | Publish a resolved style with optional visual impact. Passing `None` for the style clears it. |
+| `InvalidateStyle(scope)` | Schedule global or font-dependent work after an environment change. |
+| `SetUserActionTargets(hover, active)` | Synchronize the document’s hover and active chains before matching. |
+| `StyleSheets()` | Borrow the stylesheet collection. Enumerate active sheets on a cache miss. |
+| `SetStyleSheet(update)` | Publish newly parsed sheets in order or materialize pending CSSOM edits. |
+| `SetComputedStyle(index, change, ensure)` | Publish an element, viewport, generated parent or resource style change. |
+| `ClearDirty(stats, impact, dependencies)` | Publish the completed pass and acknowledge its style work together. |
 
 Resolve external handles against their owning document. Use the resulting
 indices locally. Ordinary children are borrowed in tree order. The DOM
@@ -64,52 +75,37 @@ For a plain tree, implement both parent edges as `Parent` and use the same
 child and sibling order for the layout-builder edges. Release node borrows
 before publishing styles. The host remains borrowed for the pass.
 
-### The full document contract
+### Data and publication
 
-The seven tree operations cover traversal and publication of element styles.
-A full pass also uses [IStyleDocumentOwner](../dom/dom_node/src/style_document/owner.rs).
-The table lists the additional operations a browser owner must implement.
+`document.Query(document.Root()).DocumentInfo()` supplies the root handle,
+compatibility mode, node count, settings, cache allocators and version keys.
+`StyleIndex` checks the arena before following the `NodeId` edge.
+Use `FirstWithId` or `AllWithId` for HTML ID attributes within a scope.
+The browser uses its existing tree-scope index.
 
-| Responsibility | Operations |
-|---|---|
-| Resolver caches | `StyleCacheKeys`, `StyleCacheAllocators` |
-| CSS and resource lookup | `CSSParserEnvironment`, `StyleImageFor`, `ResolvedStyleResourcesFor` |
-| Lifecycle and control state | `RenderingReadyForAnimations`, `NeedsLifecycleStyleUpdate`, `SelectSourceFeatures`, `FocusForStyle` |
-| Invalidation | `InvalidateAllStyles`, `InvalidateStylesForFontMetrics`, `RecordScrollbarFontDependency` |
-| CSSOM ownership | `AppendStyleSheet`, `CommitCSSOMEdits` |
-| Viewport, interaction and resource updates | `SetViewportStyle`, `SetUserActionTargets`, `SetResolvedStyleResources` |
-| Element and pass completion | `DidStyleElement`, `SetOverscrollParent`, `FinishStyleUpdate` |
+`StyleSheets().ParserEnvironment()` borrows the policy, URL data, use counter
+and execution lifetime. `Query(index).Image(url)` borrows the image request
+and metadata in one lookup. `Resources()` reads the node’s SVG lengths.
+Scrollbar matching marks a font dependency on the queried node so later
+font changes can select just the affected elements.
 
-`Root()` returns plain metadata. Use `root.index` for traversal and
-`root.handle` for identity. `StyleIndex` checks the handle's arena before
-following the `NodeId` edge. Use `FirstWithId` or `AllWithId` for HTML ID
-attributes in a scope. The browser uses its existing tree-scope index.
-The root node view supplies iterators over focused elements and SVG
-instances. A node view also supplies control adjustments, display lock
-inputs and the UTF-16 text of a style element.
-
-The CSS parser borrows the document policy, URL data, use counter and
-execution lifetime. Retain the counter and lifetime when constructing
-the corresponding context. `StyleImageFor(url)` borrows the image request
-and metadata in one lookup.
-
-After element publication, `DidStyleElement` synchronizes the display lock
-and overscroll tracker even if the computed style is equal. When it returns
-a generated parent, the exclusive borrow has ended. The selected resolver
-computes the pseudo style and publishes it with `SetOverscrollParent`.
+`ComputedStyleChange::Retain` completes element recalc even if the style
+compares equal. The browser synchronizes display locks and overscroll
+membership as it publishes the element. An on-demand ensure skips overscroll
+membership changes. If publication returns a generated parent, the resolver
+computes its style after releasing the element borrow and publishes it with
+`ComputedStyleChange::OverscrollParent`.
 
 ### Single-scope HTML trees
 
-Implement `IStyleDocument` and `IStandaloneStyleDocument`. The latter
-supplies `Context()`, `ContextMut()` and `Len()`. This automatically gives
-the tree an `IStyleDocumentOwner` implementation. Use dense stable indices
-and keep one `StyleDocumentContext` per tree. The default `IndexForId`
-checks the dense one-based ID first and scans on a miss. Override it for
-hosts with a separate ID index. Use `self.context.Root(index, node, self.Len())`
-to construct root metadata. Route the `NodeId` relation to `IndexForId` and
-implement scoped HTML ID lookup in tree order.
-Return `self.context.StyleSheets(self.Root().index)`
-from `StyleSheets()` and supply sheets in cascade order.
+Implement `IStyleDocument` on the tree. The optional
+[StyleDocumentContext](../dom/dom_node/src/style_document/context.rs)
+owns storage for one tree. Give the document node type `kDocument`.
+Return its local index from `Root()`. Map each stable node ID to its local
+index for the `NodeId` edge and implement scoped HTML ID lookup in tree order.
+Return `self.context.StyleSheets(self.Root())` for reads and pass writes to
+`self.context.UpdateSheets(update)`. When only full invalidation is available,
+both invalidation scopes can call `self.context.InvalidateAllStyles()`.
 
 Use `DOMNode::ForStyle` to construct detached nodes. The single-scope
 adapter covers ordinary HTML trees. Shadow distribution, native controls
@@ -139,7 +135,7 @@ fn checked_input(document: &dyn IStyleDocument, index: usize) -> bool {
 The browser evaluates a state only when a selector or style adjustment
 asks for it. Reading a class name never runs form validation. The standalone
 implementation can keep a `StyleNodeFlags` value beside each element and
-return `context.NodeView(node, style, flags, text_utf16)` to include pointer targets.
+return `context.NodeView(index, count, node, style, flags, text_utf16)` to include pointer targets.
 Pass a borrowed UTF-16 slice for character data and `&[]` for elements.
 After changing a flag, record a style invalidation. The flag describes
 the current state and does not schedule work on its own.

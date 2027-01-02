@@ -101,7 +101,7 @@ impl<'a> StyleInvalidationContext<'a> {
     pub fn InvalidateAll(&mut self) {
         AddSubtree(
             self.request.document,
-            self.request.document.Root().index,
+            self.request.document.Root(),
             &mut self.dirty,
         );
         self.incremental_style_candidates.clear();

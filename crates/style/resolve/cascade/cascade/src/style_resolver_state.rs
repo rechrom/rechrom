@@ -483,7 +483,7 @@ impl<'a> StyleResolverState<'a> {
     // cpp: style_resolver_state.cc:443-469
     pub fn GetParserMode(&self) -> CSSParserMode {
         if self.document.is_some_and(|document| {
-            document.Root().mode == dom::persistent_document::CompatibilityMode::kQuirks
+            document.Query(document.Root()).DocumentInfo().mode == dom::persistent_document::CompatibilityMode::kQuirks
         }) {
             CSSParserMode::kHTMLQuirksMode
         } else {

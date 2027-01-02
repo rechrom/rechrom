@@ -117,7 +117,7 @@ impl DocumentStyleEngine {
         state: Option<ContainerState>,
     ) -> Result<bool, DocumentStyleError> {
         self.EnsureAttached()?;
-        if owner.Root().handle != self.document {
+        if owner.Query(owner.Root()).DocumentInfo().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         Ok(self.UpdateContainerState(node, state))
@@ -148,7 +148,7 @@ impl DocumentStyleEngine {
         sizes: impl IntoIterator<Item = (usize, f64, f64)>,
     ) -> Result<bool, DocumentStyleError> {
         self.EnsureAttached()?;
-        if owner.Root().handle != self.document {
+        if owner.Query(owner.Root()).DocumentInfo().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         if !TRACK_CONTAINERS {
@@ -208,12 +208,12 @@ impl DocumentStyleEngine {
         settings: style_builder::ColorSchemeSettings,
     ) -> Result<(), DocumentStyleError> {
         self.EnsureAttached()?;
-        if owner.Root().handle != self.document {
+        if owner.Query(owner.Root()).DocumentInfo().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         if self.color_scheme_settings != settings {
             self.color_scheme_settings = settings;
-            owner.InvalidateAllStyles();
+            owner.InvalidateStyle(StyleInvalidationScope::All);
         }
         Ok(())
     }
@@ -227,7 +227,7 @@ impl DocumentStyleEngine {
         registration: crate::property_registry::PropertyRegistration,
     ) -> Result<(), DocumentStyleError> {
         self.EnsureAttached()?;
-        if owner.Root().handle != self.document {
+        if owner.Query(owner.Root()).DocumentInfo().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         self.property_registry
@@ -237,7 +237,7 @@ impl DocumentStyleEngine {
         // A script registration can replace an @property initial even if no
         // matched declaration or stylesheet changed.
         self.resolver_state.InvalidateMatchedPropertiesCache();
-        owner.InvalidateAllStyles();
+        owner.InvalidateStyle(StyleInvalidationScope::All);
         Ok(())
     }
 
@@ -265,7 +265,7 @@ impl DocumentStyleEngine {
         state: UserInteractionState,
     ) -> Result<bool, DocumentStyleError> {
         self.EnsureAttached()?;
-        if owner.Root().handle != self.document {
+        if owner.Query(owner.Root()).DocumentInfo().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         let previous = self.selectors.borrow().interaction;
@@ -330,7 +330,7 @@ impl DocumentStyleEngine {
         page_is_active: bool,
     ) -> Result<bool, DocumentStyleError> {
         self.EnsureAttached()?;
-        if owner.Root().handle != self.document {
+        if owner.Query(owner.Root()).DocumentInfo().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         let changed = {
@@ -342,7 +342,7 @@ impl DocumentStyleEngine {
             changed
         };
         if changed {
-            for node in owner.Query(owner.Root().index).FocusedElements() {
+            for node in owner.Query(owner.Root()).FocusedElements() {
                 let id = owner.Query(node).node.Id();
                 self.RecordUserActionChange(owner, id, PseudoType::kPseudoFocus);
                 self.RecordUserActionChange(
@@ -400,7 +400,7 @@ impl DocumentStyleEngine {
         node: usize,
     ) -> Result<(), DocumentStyleError> {
         self.EnsureAttached()?;
-        if document.Root().handle != self.document {
+        if document.Query(document.Root()).DocumentInfo().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         if !ConnectedElement(document, node) || document.Query(node).style.is_some() {
@@ -414,7 +414,7 @@ impl DocumentStyleEngine {
             top = parent;
         }
         if FlatTreeStyleParentElement(document, top).is_none()
-            && document.Traverse(top, StyleRelation::Parent).First() != Some(IStyleDocument::Root(document).index)
+            && document.Traverse(top, StyleRelation::Parent).First() != Some(document.Root())
         {
             return Ok(());
         }
@@ -438,10 +438,10 @@ fn CommitCSSOMEdits(document: &mut StyleDocument) {
     if document.StyleSheets().HasPendingEdits() {
         let mut trace = browser_tracing::span("style_rules", "StyleEngine.CommitCSSOMEdits");
         let mut committed = 0;
-        document.CommitCSSOMEdits(&mut |sheet| {
+        document.SetStyleSheet(StyleSheetUpdate::LiveEdits(&mut |sheet| {
             committed += 1;
             crate::cssom_rules::MaterializeLiveEdits(sheet)
-        });
+        }));
         trace.set("sheets", committed as f64);
     }
 }
@@ -480,7 +480,7 @@ impl DocumentStyleEngine {
         } else {
             resolve()
         };
-        document_owner.SetViewportStyle(propagated);
+        document_owner.SetComputedStyle(document_owner.Root(), ComputedStyleChange::Viewport(propagated), false);
     }
 
     /// cpp: style_engine.cc:4195-4238 StyleEngine::UpdateStyleAndLayoutTree (from

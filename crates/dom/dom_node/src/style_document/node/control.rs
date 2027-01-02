@@ -11,14 +11,15 @@ impl<'a> StyleNodeView<'a> {
     pub fn TextUTF16(self) -> &'a [u16] {
         match self.state {
             StateSource::Live(doc, index) => doc.CharacterDataUTF16Slice(index),
-            StateSource::Stored(_, text) => text,
+            StateSource::Stored(_, text, _) => text,
+            StateSource::Document(..) => &[],
         }
     }
 
     pub fn BackgroundAttributeImage(self) -> Result<Option<ValueRef>, PropertyParseError> {
         match self.state {
             StateSource::Live(doc, index) => doc.BackgroundAttributeImage(index),
-            StateSource::Stored(..) => Ok(None),
+            StateSource::Stored(..) | StateSource::Document(..) => Ok(None),
         }
     }
 
@@ -58,7 +59,7 @@ impl<'a> StyleNodeView<'a> {
             StateSource::Live(doc, index) => {
                 doc.AdjustStyleForDisplayLock(index, style, has_scroller_ancestor)
             }
-            StateSource::Stored(..) => style,
+            StateSource::Stored(..) | StateSource::Document(..) => style,
         }
     }
 }

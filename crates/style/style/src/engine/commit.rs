@@ -35,19 +35,18 @@ pub(super) fn ResolvedStyleUsesViewportUnits(
         .any(PseudoUsesViewportUnits)
 }
 
-pub(super) fn CommitResolvedStyle(
-    document: &mut dyn IStyleDocument,
+pub(super) fn ResolvedStyleChange(
     viewport_dependent_elements: &mut HashSet<usize>,
     index: usize,
     style: ResolvedNodeStyle,
     visual_impact: Option<StyleUpdateImpact>,
-) {
+) -> ComputedStyleChange {
     if ResolvedStyleUsesViewportUnits(&style) {
         viewport_dependent_elements.insert(index);
     } else {
         viewport_dependent_elements.remove(&index);
     }
-    document.SetComputedStyle(index, Some(style), visual_impact);
+    ComputedStyleChange::Resolved(style, visual_impact)
 }
 
 // cpp: Element::ShouldStoreComputedStyle, SVGGElement/SVGMarkerElement::
@@ -250,6 +249,5 @@ pub(super) fn FinishUpdate(
     impact: StyleUpdateImpact,
     dependencies: Option<dom::style_state::StyleDependencies>,
 ) {
-    document.FinishStyleUpdate(stats, impact, dependencies);
-    document.ClearDirty();
+    document.ClearDirty(stats, impact, dependencies);
 }

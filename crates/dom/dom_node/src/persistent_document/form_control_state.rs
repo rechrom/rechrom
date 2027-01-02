@@ -527,7 +527,7 @@ impl PersistentDocument {
     /// associated by `form`, including controls outside the form subtree.
     pub fn ListedFormControlNodeIds(&self, form: usize) -> Rc<Vec<u64>> {
         let id = self.Node(form).Id();
-        let revision = self.collection_membership_revision;
+        let revision = self.tree_versions.collection_membership_revision;
         if revision != u64::MAX {
             if let Some((cached_revision, value)) =
                 self.form_collection_state.borrow().forms.get(&id)
@@ -571,7 +571,7 @@ impl PersistentDocument {
     // Source: html_select_element.cc:709-776,2339-2364.
     pub fn SelectCollection(&self, select: usize) -> Rc<DOMSelectCollection> {
         let id = self.Node(select).Id();
-        let revision = self.collection_membership_revision;
+        let revision = self.tree_versions.collection_membership_revision;
         if revision != u64::MAX {
             if let Some((cached_revision, value)) =
                 self.form_collection_state.borrow().selects.get(&id)
@@ -642,7 +642,7 @@ impl PersistentDocument {
     }
     pub fn DataListOptionNodeIds(&self, list: usize) -> Rc<Vec<u64>> {
         let key = self.Node(list).Id();
-        let revision = self.collection_membership_revision;
+        let revision = self.tree_versions.collection_membership_revision;
         if revision != u64::MAX {
             if let Some((cached_revision, nodes)) =
                 self.form_collection_state.borrow().datalists.get(&key)

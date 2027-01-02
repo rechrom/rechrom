@@ -53,7 +53,7 @@ impl ElementStyleResources<'_> {
             .First().unwrap_or(self.originating_index);
         let root = self.document.TreeScopeRoot(origin);
         layout_style::style::reference_clip_path_operation::SvgClipResourceScope {
-            document_id: self.document.Root().handle.ArenaId(),
+            document_id: self.document.Query(self.document.Root()).DocumentInfo().handle.ArenaId(),
             tree_scope_id: self.document.Query(root).node.Id(),
         }
     }
@@ -65,7 +65,7 @@ impl ElementStyleResources<'_> {
         use layout_style::style::style_mask_source_image::StyleMaskSourceImage;
         let local = value.url_data.unresolved_url.starts_with('#') || {
             let parsed = url::Url::parse(value.url_data.resolved_url.as_ref()).ok();
-            let document = url::Url::parse(self.document.CSSParserEnvironment().urls.document).ok();
+            let document = url::Url::parse(self.document.StyleSheets().ParserEnvironment().urls.document).ok();
             match (parsed, document) {
                 (Some(mut a), Some(mut b)) => {
                     a.set_fragment(None);
@@ -109,7 +109,7 @@ impl ElementStyleResources<'_> {
     ) -> Result<FetchedImageBinding, LonghandApplicationError> {
         let source = value.url_data.resolved_url.Utf8();
         use dom::style_document::StyleImageResource;
-        let (resource, content, failed, is_document_image) = match self.document.StyleImageFor(&source) {
+        let (resource, content, failed, is_document_image) = match self.document.Query(self.originating_index).Image(&source) {
             StyleImageResource::Loaded { metadata, content, is_document } =>
                 (Some(metadata), Some(content), false, is_document),
             StyleImageResource::Pending(content) => (None, Some(content), false, false),

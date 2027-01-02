@@ -664,13 +664,13 @@ impl<'d> SelectorDocument<'d> {
     }
     /// cpp: Document::documentElement.
     pub fn DocumentElement(&self, _e: &usize) -> Option<usize> {
-        self.FirstChildElement(&self.document.Root().index)
+        self.FirstChildElement(&self.document.Root())
     }
 
     // --- Element facts -----------------------------------------------------
     /// cpp: Document::InQuirksMode.
     pub fn InQuirksMode(&self, _e: &usize) -> bool {
-        self.document.Root().mode == CompatibilityMode::kQuirks
+        self.document.Query(self.document.Root()).DocumentInfo().mode == CompatibilityMode::kQuirks
     }
     /// cpp: Element::IsLink (node.h:652) via HTMLAnchorElement/link href.
     pub fn IsLink(&self, e: &usize) -> bool {
@@ -986,10 +986,10 @@ impl<'d> SelectorDocument<'d> {
         match feature {
             SelectorRuntimeFeature::CSSLangExtendedRanges => true,
             SelectorRuntimeFeature::CustomizableCombobox => {
-                self.document.SelectSourceFeatures().customizable_combobox
+                self.document.Query(self.document.Root()).DocumentInfo().settings.select_source_features.customizable_combobox
             }
             SelectorRuntimeFeature::FilterableSelect => {
-                self.document.SelectSourceFeatures().filterable_select
+                self.document.Query(self.document.Root()).DocumentInfo().settings.select_source_features.filterable_select
             }
             // runtime_enabled_features.json5 at the pinned revision, matching
             // the selector parser's SelectorRuntimeFeatures defaults (which
@@ -1493,7 +1493,7 @@ impl<'d> SelectorDocument<'d> {
     }
     /// cpp: Fullscreen::IsFullscreenElement.
     pub fn IsFullscreenElement(&self, e: &usize) -> bool {
-        self.document.Traverse(self.document.Root().index, StyleRelation::FullscreenElement).First() == Some(*e)
+        self.document.Traverse(self.document.Root(), StyleRelation::FullscreenElement).First() == Some(*e)
     }
     /// cpp: Element::IsInRange (false) / HTMLInputElement::IsInRange
     /// (html_input_element.cc:1861-1863: willValidate() &&
@@ -1622,7 +1622,7 @@ impl<'d> SelectorDocument<'d> {
         // the same ancestor rejection before it records dependency flags.
         // Without it, testing an impossible .class:hover ancestor can mark
         // html/body as hover dependencies before the class check fails.
-        if self.document.Root().mode == CompatibilityMode::kQuirks {
+        if self.document.Query(self.document.Root()).DocumentInfo().mode == CompatibilityMode::kQuirks {
             return true;
         }
         let filter = self.SelectorFilterForElement(index);
@@ -1726,7 +1726,7 @@ impl SelectorDocumentState {
     }
     /// Binds the live `document` for one lifecycle pass.
     pub fn BindDocument<'d>(&mut self, document: &'d StyleDocument) -> Rc<SelectorDocument<'d>> {
-        let root = document.Root();
+        let root = document.Query(document.Root()).DocumentInfo();
         let owner = (root.handle, root.mode);
         if self.owner.map(|previous| previous.0) != Some(owner.0) {
             self.flags = Default::default();
@@ -1738,19 +1738,18 @@ impl SelectorDocumentState {
         // Local attributes and affected ancestor paths carry their own
         // revisions. Replace the complete owner only for document/mode changes,
         // unknown NodeMut edits or exhausted revisions, never ordinary input.
-        let keys = document.StyleCacheKeys();
-        let filter_owner = keys.selector_filter
+        let filter_owner = root.SelectorFilterKey()
             .map(|(owner, generation)| (owner, generation, root.mode));
         if filter_owner.is_none() || self.filter_owner != filter_owner {
             self.element_data = Rc::new(RefCell::new(ElementDataCache::new_in(
-                document.StyleCacheAllocators().selectors,
+                &root.caches.selectors,
             )));
             self.filter_owner = filter_owner;
         }
         // Parent-stack membership is distinct from local element facts.
         // Reset its aggregate on mutations while retaining unaffected cached
         // attributes and subtree blooms. Passes borrow immutable DOM state.
-        let membership = keys.membership;
+        let membership = root.CollectionMembershipKey();
         {
             let mut data = self.element_data.borrow_mut();
             if membership.is_none() || data.ancestor_revision != membership {
@@ -1815,7 +1814,7 @@ impl SelectorDocumentState {
         selector: &str,
     ) -> Result<(Rc<SelectorQuery>, Rc<SelectorDocument<'d>>), SelectorQueryError> {
         let bound = self.BindDocument(document);
-        let root = document.Root().index;
+        let root = document.Root();
         let context = SelectorParserContext {
             html: bound.IsInHTMLDocument(&root),
             quirks: bound.InQuirksMode(&root),

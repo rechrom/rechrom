@@ -470,7 +470,7 @@ impl<'a> IntoIterator for StyleDirtyTraverser<'a> {
     #[inline]
     fn into_iter(self) -> Self::IntoIter {
         if self.full {
-            StyleDirtyNodes::Subtree(StyleSubtree::new(self.document, self.document.Root().index))
+            StyleDirtyNodes::Subtree(StyleSubtree::new(self.document, self.document.Root()))
         } else {
             StyleDirtyNodes::Changes(self.state.changes.iter())
         }
@@ -581,7 +581,8 @@ impl StyleState {
         self.inserted_style_subtrees.clear();
     }
 
-    pub(crate) fn FinishStyleUpdate(
+    /// Publish the completed pass and acknowledge its style dirtiness together.
+    pub fn FinishStyleUpdate(
         &mut self,
         stats: StyleUpdateStats,
         impact: StyleUpdateImpact,
@@ -596,5 +597,6 @@ impl StyleState {
             self.measurement_geometry_revision = self.measurement_geometry_revision.wrapping_add(1);
         }
         self.impact.Merge(impact);
+        self.ClearStyleDirty();
     }
 }

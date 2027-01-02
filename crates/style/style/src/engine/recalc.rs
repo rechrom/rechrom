@@ -192,13 +192,13 @@ impl DocumentStyleEngine {
         let mut entry = if ensuring || !recalc.NeedsAncestorTraversal() {
             root.Root().expect("nonempty invalidation")
         } else {
-            document.Root().index
+            document.Root()
         };
         // Element::EnsureComputedStyle already selected its missing chain.
         // Normal recalc also needs a usable inheritance boundary. A missing
         // or ensured parent must be resolved before its child.
         let mut style_parent = None;
-        if entry != document.Root().index {
+        if entry != document.Root() {
             while let Some(i) = document.FlatTreeParentElement(entry) {
                 let style = document.Query(i).style.and_then(|s| s.ComputedStyle());
                 if ensuring || style.is_some_and(|s| !s.IsEnsuredInDisplayNone()) {
@@ -1000,7 +1000,7 @@ impl DocumentStyleEngine {
                                 let custom = layout_style::style::menu_list_inner_style::MenuListInnerCustomStyle(
                                     parent, unsafe { option_style.Get().as_ref() },
                                     select.Has(StyleNodeState::Autofilled) || select.Has(StyleNodeState::AutofillPreview),
-                                    height, document.SelectSourceFeatures().select_remove_overflow_hidden,
+                                    height, document.Query(document.Root()).DocumentInfo().settings.select_source_features.select_remove_overflow_hidden,
                                     &layout_style::style::menu_list_inner_style::MenuListPopupTheme::default(), self.menu_list_native_theme_metrics.expect("native select styling requires actual Theme popup metrics"),
                                 );
                                 style = Persistent::from_ptr(custom as *mut ComputedStyle);
@@ -1531,13 +1531,13 @@ impl DocumentStyleEngine {
                         && child_has_scroller_with_scroll_marker_group,
                 },
             );
-            if clear_current_style {
+            let change = if clear_current_style {
                 if let Some(animations) = self.css_animations.first_mut().filter(|_| ensure_target.is_none())
                 {
                     // CSSAnimations::CalculateAnimationUpdate with no style.
                     animations.StyleCleared(index, document_owner.Query(index).node.Id());
                 }
-                document_owner.SetComputedStyle(index, None, None);
+                ComputedStyleChange::Clear
             } else if let Some((resolved, visual_impact)) = resolved_to_commit {
                 // `style_commit` / `style_diff` trace categories outlive their former crates.
                 let _commit_trace =
@@ -1565,35 +1565,36 @@ impl DocumentStyleEngine {
                         animation_style_recalc,
                     );
                 }
-                CommitResolvedStyle(
-                    document_owner,
+                changed_style_nodes.insert(index);
+                ResolvedStyleChange(
                     &mut self.viewport_dependent_elements,
                     index,
                     resolved,
                     visual_impact,
-                );
-                changed_style_nodes.insert(index);
-            }
-            if element {
-                // Membership may change even when the computed style is equal.
-                if let Some((pseudo, parent)) = document_owner.DidStyleElement(
-                    index, clear_current_style, ensure_target.is_some(),
-                ) {
-                    let style = self.ResolveOverscrollAreaParentStyle(
-                        document_owner,
-                        pseudo,
-                        index,
-                        parent,
-                        media,
-                        environment_variables,
-                        &production_resolver_rule_sets,
-                        &rule_collections,
-                        &resolver_batch,
-                        &computed_style,
-                        &custom_properties,
-                    )?;
-                    document_owner.SetOverscrollParent(index, style);
-                }
+                )
+            } else if element {
+                // Membership can change even if the old style is retained.
+                ComputedStyleChange::Retain
+            } else {
+                continue;
+            };
+            if let Some((pseudo, parent)) = document_owner.SetComputedStyle(
+                index, change, ensure_target.is_some(),
+            ) {
+                let style = self.ResolveOverscrollAreaParentStyle(
+                    document_owner,
+                    pseudo,
+                    index,
+                    parent,
+                    media,
+                    environment_variables,
+                    &production_resolver_rule_sets,
+                    &rule_collections,
+                    &resolver_batch,
+                    &computed_style,
+                    &custom_properties,
+                )?;
+                document_owner.SetComputedStyle(index, ComputedStyleChange::OverscrollParent(style), false);
             }
         }
         recalc_trace.set("visited_nodes", recalc_visited_nodes as f64);

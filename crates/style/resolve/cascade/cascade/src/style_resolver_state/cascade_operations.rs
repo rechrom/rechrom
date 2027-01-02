@@ -207,7 +207,7 @@ fn DefaultGUIFont() -> std::string::String {
     "Arial".to_owned()
 }
 fn DefaultFontSize(document: &dom::style_document::StyleDocument) -> f32 {
-    let configured_size = document.Root().settings.default_font_size;
+    let configured_size = document.Query(document.Root()).DocumentInfo().settings.default_font_size;
     if configured_size == 0.0 {
         16.0
     } else {
@@ -2219,7 +2219,7 @@ impl<'a> StyleResolverState<'a> {
                 };
                 state
                     .StyleBuilderMut()
-                    .SetResize(if document.Root().settings.text_areas_are_resizable {
+                    .SetResize(if document.Query(document.Root()).DocumentInfo().settings.text_areas_are_resizable {
                         style_values::EResize::kBoth
                     } else {
                         style_values::EResize::kNone
@@ -2248,7 +2248,7 @@ impl<'a> StyleResolverState<'a> {
                     self.text_link_text_color,
                     self.font_metrics,
                     self.document.map(|document| {
-                        let settings = document.Root().settings;
+                        let settings = document.Query(document.Root()).DocumentInfo().settings;
                         (settings.default_fixed_font_size, settings.default_font_size)
                     }),
                 )
@@ -2267,7 +2267,7 @@ impl<'a> StyleResolverState<'a> {
                     self.text_link_text_color,
                     self.font_metrics,
                     self.document.map(|document| {
-                        let settings = document.Root().settings;
+                        let settings = document.Query(document.Root()).DocumentInfo().settings;
                         (settings.default_fixed_font_size, settings.default_font_size)
                     }),
                 )

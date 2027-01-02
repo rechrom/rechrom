@@ -145,7 +145,7 @@ pub(super) fn ActiveSheetImplicitScopeTrigger(
 // Chromium ComputedStyle owner across this boundary and retains no separate
 // conversion algorithm.
 pub(super) fn DocumentParserMode(document: &StyleDocument) -> CSSParserMode {
-    if document.Root().mode == dom::persistent_document::CompatibilityMode::kQuirks {
+    if document.Query(document.Root()).DocumentInfo().mode == dom::persistent_document::CompatibilityMode::kQuirks {
         CSSParserMode::kHTMLQuirksMode
     } else {
         CSSParserMode::kHTMLStandardMode
@@ -350,7 +350,7 @@ impl DocumentStyleEngine {
         let mut active = Vec::new();
         for (index, (sheet, origin)) in sheets.iter().enumerate() {
             if *origin != CascadeOrigin::kAuthor
-                || sheet_scopes.get(index).copied().flatten() != Some(document.Root().index)
+                || sheet_scopes.get(index).copied().flatten() != Some(document.Root())
             {
                 continue;
             }
@@ -402,7 +402,7 @@ impl DocumentStyleEngine {
         active_sheets: &SheetList,
         active_sheet_scopes: &ScopeList,
     ) -> Option<Rc<ResolverRuleSets>> {
-        let structure = document.StyleCacheKeys().membership;
+        let structure = document.Query(document.Root()).DocumentInfo().CollectionMembershipKey();
         if let Some(retained) = self.retained_resolver_rule_sets.as_mut() {
             if Arc::ptr_eq(&retained.sheets, active_sheets)
                 && Arc::ptr_eq(&retained.scopes, active_sheet_scopes)
@@ -602,7 +602,7 @@ impl DocumentStyleEngine {
         // text/media/type edits revisit their existing style owner directly.
         let state = document.GetDirtyTraverser();
         let mut stack = if state.GlobalInputsChanged() {
-            vec![IStyleDocument::Root(document).index]
+            vec![document.Root()]
         } else {
             state
                 .InsertedStyleSubtrees()
@@ -651,7 +651,7 @@ impl DocumentStyleEngine {
                             && contents.source.Utf8() == source
                             && contents.contents.ParserContext() == &parser_context
                     });
-                let mut sheet = if document.CSSParserEnvironment().policy.sanitize {
+                let mut sheet = if document.StyleSheets().ParserEnvironment().policy.sanitize {
                     // serialization.cc:783-824's staging Document must retain its parser
                     // profile: CSSParserImpl rejects @import in this context.
                     // The ordinary inline-sheet cache has a different context.
@@ -704,8 +704,8 @@ impl DocumentStyleEngine {
         }
         trace.set("visited_nodes", visited.len() as f64);
         trace.set("parsed_sheets", sheets.len() as f64);
-        for sheet in sheets {
-            document_owner.AppendStyleSheet(sheet)
+        if !sheets.is_empty() {
+            document_owner.SetStyleSheet(StyleSheetUpdate::Parsed(sheets));
         }
     }
 }

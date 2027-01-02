@@ -1562,7 +1562,8 @@ impl<'d> SelectorChecker<'d> {
         if b.ProbeForcePseudoState(e, PseudoType::kPseudoFocusVisible) {
             return true;
         }
-        if !b.document().Query(*e).Has(StyleNodeState::Focus) || !self.IsFrameFocused(e) {
+        let view = b.document().Query(*e);
+        if !view.Has(StyleNodeState::Focus) || !self.IsFrameFocused(e) {
             return false;
         }
         if !b
@@ -1573,7 +1574,7 @@ impl<'d> SelectorChecker<'d> {
         {
             return false;
         }
-        let focus = b.document().FocusForStyle();
+        let focus = view.FocusForStyle();
         let accessibility = focus.always_visible;
         let option = focus.visible;
         if !accessibility && option == Some(false) {

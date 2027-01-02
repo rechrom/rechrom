@@ -120,7 +120,7 @@ impl<'a> BaseStyleInputs<'a> {
         let document = self.matching.document;
         let element = self.matching.element_index;
         let collaborators = &self.collaborators;
-        let Some(view) = (element < document.Root().node_count)
+        let Some(view) = (element < document.Query(document.Root()).DocumentInfo().node_count)
             .then(|| document.Query(element))
             .filter(|view| view.node.Type() == DOMNodeType::kElement)
         else {

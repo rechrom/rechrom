@@ -35,7 +35,7 @@ pub fn SupportsBaseAppearance(
         return view.DataListSupportsBaseAppearance(appearance);
     }
 
-    if appearance != AppearanceValue::kBase || !document.SelectSourceFeatures().appearance_base {
+    if appearance != AppearanceValue::kBase || !document.Query(document.Root()).DocumentInfo().settings.select_source_features.appearance_base {
         return false;
     }
     if node.IsHTMLElement("button")

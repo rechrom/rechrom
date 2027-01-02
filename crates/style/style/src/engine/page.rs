@@ -13,7 +13,7 @@ impl DocumentStyleEngine {
         &'a mut self,
         document: &'a StyleDocument,
     ) -> Option<Box<dyn IPageStyleResolver + 'a>> {
-        assert!(!self.detached && self.document == document.Root().handle);
+        assert!(!self.detached && self.document == document.Query(document.Root()).DocumentInfo().handle);
         let root = document.DocumentElement()?;
         let parent = document
             .Query(root).style?
@@ -34,7 +34,7 @@ impl DocumentStyleEngine {
         let mut has_pages = false;
         let mut slots = Vec::new();
         for sheet in rules.author.iter() {
-            if sheet.tree_scope_root.unwrap_or(document.Root().index) != document.Root().index {
+            if sheet.tree_scope_root.unwrap_or(document.Root()) != document.Root() {
                 continue;
             }
             for rule in sheet.rule_set.PageRules() {
@@ -112,7 +112,7 @@ impl IPageStyleResolver for PrintPageStyles<'_> {
 
     // core/css/style_engine.cc:4765-4789. @page uses the document scope.
     fn FindCounterStyle(&self, name: &AtomicString) -> Option<Persistent<CounterStyle>> {
-        self.cache.FindDocumentCounterStyle(&self.rules.author, self.document.Root().index, name)
+        self.cache.FindDocumentCounterStyle(&self.rules.author, self.document.Root(), name)
     }
 
     fn TakePageImageSources(&mut self) -> Vec<String> {

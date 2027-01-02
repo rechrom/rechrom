@@ -192,7 +192,7 @@ impl ScopedRuleCollectionCache {
         document: &StyleDocument,
         author: &Rc<Vec<ActiveStyleSheetRuleSet>>,
     ) -> Option<Rc<dyn dom::style_state::ICounterStyleResolver>> {
-        let root = document.Root().index;
+        let root = document.Root();
         let mut maps = HashMap::new();
         for sheet in author.iter().filter(|s| !s.rule_set.CounterStyleRules().is_empty()) {
             let scope = sheet.tree_scope_root.unwrap_or(root);

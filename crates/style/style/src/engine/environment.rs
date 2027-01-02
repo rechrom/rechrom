@@ -165,7 +165,7 @@ impl DocumentStyleEngine {
         document: &mut StyleDocument,
     ) -> Result<StyleEnvironmentDirty, DocumentStyleError> {
         self.EnsureAttached()?;
-        if document.Root().handle != self.document {
+        if document.Query(document.Root()).DocumentInfo().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         let dirty = self.inputs.GetDirty();
@@ -179,7 +179,7 @@ impl DocumentStyleEngine {
                     .menu_list_native_theme_metrics
                     .is_some_and(|old| old != metrics)
                 {
-                    document.InvalidateAllStyles();
+                    document.InvalidateStyle(StyleInvalidationScope::All);
                 }
                 self.SetMenuListNativeThemeMetrics(metrics);
             }
@@ -189,7 +189,7 @@ impl DocumentStyleEngine {
             if self.system_colors != colors {
                 self.system_colors = colors;
                 self.resolver_state.InvalidateMatchedPropertiesCache();
-                document.InvalidateAllStyles();
+                document.InvalidateStyle(StyleInvalidationScope::All);
             }
         }
         if dirty.fonts {
@@ -200,7 +200,7 @@ impl DocumentStyleEngine {
             }
             document.GetDirtyTraverser().TakeFontUpdate();
             self.resolver_state.InvalidateMatchedPropertiesCache();
-            document.InvalidateStylesForFontMetrics();
+            document.InvalidateStyle(StyleInvalidationScope::FontMetrics);
         }
         if dirty.interaction {
             self.SetUserInteractionState(document, self.inputs.Interaction())?;

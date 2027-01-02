@@ -145,7 +145,7 @@ impl<'a> RuleSetInvalidationContext<'a> {
 
     /// Fall back when the changed rules cannot be evaluated precisely.
     pub fn InvalidateAll(&mut self) {
-        AddSubtree(self.document, self.document.Root().index, self.dirty);
+        AddSubtree(self.document, self.document.Root(), self.dirty);
         self.matches.clear();
     }
 }
@@ -200,7 +200,7 @@ impl RuleSetInvalidationEngine {
                     .get(position)
                     .copied()
                     .flatten()
-                    .unwrap_or_else(|| document.Root().index);
+                    .unwrap_or_else(|| document.Root());
                 let typed = sheet.ParsedBacking::<ParsedStyleSheet>().or_else(|| {
                     context
                         .sheets
@@ -265,7 +265,7 @@ impl RuleSetInvalidationEngine {
                     .get(position)
                     .copied()
                     .flatten()
-                    .unwrap_or_else(|| document.Root().index);
+                    .unwrap_or_else(|| document.Root());
                 let typed = context.sheets.typed_sheets.get(&key)?;
                 if typed.HasFunctionsOrMixins() {
                     return None;
@@ -398,7 +398,7 @@ impl RuleSetInvalidationEngine {
             // cannot justify invalidating the entire document. Keep the
             // precise production matcher for document rules and confine
             // the compatibility fallback to each changed shadow scope.
-            let document_root = document.Root().index;
+            let document_root = document.Root();
             let document_rules = rules
                 .iter()
                 .filter(|(scope, _)| *scope == document_root)
@@ -528,7 +528,7 @@ fn InvalidateChangedTreeScopes(
     // assigned to.
     let mut slotted_by_scope: Option<HashMap<usize, Vec<usize>>> = None;
     for scope in document.StyleSheets().Scopes() {
-        if scope == document.Root().index {
+        if scope == document.Root() {
             continue;
         }
         let mut ancestor_scope = Some(scope);

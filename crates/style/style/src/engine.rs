@@ -88,7 +88,11 @@ mod custom_properties_test;
 pub use crate::document_style_error::DocumentStyleError;
 
 mod lifecycle;
-use dom::style_document::{IStyleDocument, StyleRelation};
+use dom::style_document::{
+    ComputedStyleChange, StyleInvalidationScope, StyleRelation, StyleSheetUpdate,
+};
+#[cfg(test)]
+use dom::style_document::IStyleDocument;
 #[cfg(test)]
 use dom::DOM;
 pub use lifecycle::{IStyleEngine, IStyleDocumentObserver};
@@ -416,7 +420,7 @@ impl DocumentStyleEngine {
         let cssom_document =
             Rc::new(crate::cssom_execution_context::DocumentCSSOMSource::default());
         Self {
-            document: owner.Root().handle,
+            document: owner.Query(owner.Root()).DocumentInfo().handle,
             source: None,
             inputs,
             detached: false,

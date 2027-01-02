@@ -62,7 +62,7 @@ pub(crate) fn LocalNameForSelectorMatching(document: &StyleDocument, element: us
 // Element::ClassAttributeChanged, SpaceSplitString::kShouldFoldCase); the id
 // is folded the same way for set matching, as the compiled sets store it.
 pub(crate) fn InQuirksMode(document: &StyleDocument) -> bool {
-    document.Root().mode == CompatibilityMode::kQuirks
+    document.Query(document.Root()).DocumentInfo().mode == CompatibilityMode::kQuirks
 }
 
 // cpp: third_party/blink/renderer/core/dom/element.h:2886-2889

@@ -86,7 +86,7 @@ impl<'a> PageStyleRequest<'a> {
         let root = inputs
             .document
             .expect("page style requires a document")
-            .Root().index;
+            .Root();
         Self {
             index,
             name,

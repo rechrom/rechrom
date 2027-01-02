@@ -42,7 +42,7 @@ impl DocumentStyleEngine {
         source: &'a RefCell<StyleDocument>,
     ) -> Result<std::cell::RefMut<'a, StyleDocument>, DocumentStyleError> {
         let document = source.borrow_mut();
-        if document.Root().handle != self.document {
+        if document.Query(document.Root()).DocumentInfo().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         Ok(document)
@@ -54,7 +54,7 @@ impl IStyleEngine for DocumentStyleEngine {
         let owner = self.AttachedDocument()?;
         {
             let document = owner.borrow();
-            if document.Root().handle != self.document {
+            if document.Query(document.Root()).DocumentInfo().handle != self.document {
                 return Err(DocumentStyleError::WrongDocument);
             }
             if !self.NeedsStyleUpdate(&*document) {

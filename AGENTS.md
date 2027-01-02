@@ -738,14 +738,15 @@ resolvers via `IStyleDocumentObserver::DidDetach` during document shutdown.
 Check for work under a shared document borrow before taking exclusive access.
 Keep traversal and element publication on
 [IStyleDocument](crates/dom/dom_node/src/style_document.rs).
-Read the root index with `Root().index`. Check `Root().handle` before
-resolving a cross-document handle. Use the `NodeId`, `FirstWithId` and
-`AllWithId` traversal edges for identity and scoped ID lookups.
-A full pass also calls the named operations on
-[IStyleDocumentOwner](crates/dom/dom_node/src/style_document/owner.rs).
-Account for these operations separately from the seven tree methods.
+Use the same contract for a standalone tree and the full browser pass.
+`Root()` returns only the document node index. `Traverse` returns indices.
+Read document data with `Query(document.Root()).DocumentInfo()` and
+check the arena before resolving a handle. Use the `NodeId`, `FirstWithId`
+and `AllWithId` traversal edges for identity and scoped ID lookups.
+Keep sheet synchronization (`SetStyleSheet`), environmental invalidation
+(`InvalidateStyle`) and pointer targets (`SetUserActionTargets`) explicit.
 Count the data and behavior accessible through returned values when
-reviewing dependencies. Keep the owner operations explicit.
+reviewing dependencies. Keep document-specific effects inside the host.
 Use the borrowed [style node view](crates/dom/dom_node/src/style_document/node.rs)
 for selector facts. Read live states on demand. Route node relationships
 through `Traverse`, including control owners and UA shadow parts.

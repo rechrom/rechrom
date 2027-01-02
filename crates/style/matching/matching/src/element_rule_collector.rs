@@ -682,7 +682,7 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
         };
         // Quirks matching folds identifiers. Disable the ancestor fast reject
         // until its hashes are built from the same folded representation.
-        let fast = document.Root().mode != CompatibilityMode::kQuirks
+        let fast = document.Query(document.Root()).DocumentInfo().mode != CompatibilityMode::kQuirks
             && filter.ParentStackIsConsistent(parent);
         Self {
             matching,
@@ -927,7 +927,7 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
         }
         let (mut layer_cursor, mut query_cursor, mut scope_cursor) = (0, 0, 0);
         let element = context.context.element;
-        let bloom = if self.selector_document_.document().Root().mode
+        let bloom = if self.selector_document_.document().Query(self.selector_document_.document().Root()).DocumentInfo().mode
             == CompatibilityMode::kQuirks
         {
             u32::MAX
@@ -1836,7 +1836,7 @@ pub fn CollectRuleMatchesInto<'d>(
         // All active document sheets belong to the document tree scope.  The
         // translated StyleCascade consults this exact MatchResult ownership
         // when applying author declarations.
-        collector.BeginAddingAuthorRulesForTreeScope(document.Root().index);
+        collector.BeginAddingAuthorRulesForTreeScope(document.Root());
     }
     for group in groups {
         let request = MatchRequest::new(group, None, None, scoped_resolver);
@@ -2026,9 +2026,9 @@ pub fn AnyRuleCausesInvalidation(
         &mut result,
         EInsideLink::kNotInsideLink,
     );
-    collector.BeginAddingAuthorRulesForTreeScope(document.Root().index);
+    collector.BeginAddingAuthorRulesForTreeScope(document.Root());
     for group in groups {
-        let request = MatchRequest::new(group, Some(document.Root().index), None, scoped_resolver);
+        let request = MatchRequest::new(group, Some(document.Root()), None, scoped_resolver);
         if collector.CheckIfAnyRuleMatches(&request)
             || [
                 MatchFlag::kAffectedByDrag,

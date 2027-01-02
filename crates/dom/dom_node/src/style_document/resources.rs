@@ -19,9 +19,9 @@ pub enum StyleImageResource<'a> {
     },
 }
 
-pub struct StyleCacheAllocators<'a> {
-    pub selectors: &'a MemoryAllocator,
-    pub properties: &'a MemoryAllocator,
+pub struct StyleCacheAllocators {
+    pub selectors: MemoryAllocator,
+    pub properties: MemoryAllocator,
 }
 
 /// DocumentCSSOMContext needs these facts, never the full SecurityContext.

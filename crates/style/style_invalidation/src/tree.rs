@@ -26,7 +26,7 @@ pub fn ConnectedElements(document: &StyleDocument) -> impl Iterator<Item = usize
 }
 
 pub fn ConnectedElement(document: &StyleDocument, index: usize) -> bool {
-    if index >= document.Root().node_count {
+    if index >= document.Query(document.Root()).DocumentInfo().node_count {
         return false;
     }
     let view = document.Query(index);

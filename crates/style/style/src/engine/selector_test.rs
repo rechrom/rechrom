@@ -603,7 +603,7 @@ fn style_document_standalone_traversal_tracks_siblings_and_publication() {
         assert_eq!(sheets.Active().len(), 1);
         assert_eq!(sheets.Registered().len(), 1);
         assert!(std::ptr::eq(sheets.Active().next().unwrap().1, &sheets.Registered()[0]));
-        assert!(document.Traverse(document.Root().index, Children).First().is_some());
+        assert!(document.Traverse(document.Root(), Children).First().is_some());
         let children = document.Traverse(parent, Children);
         let text = children.AsSlice()[1];
         assert_eq!(children.AsSlice(), &[before, text, after]);
@@ -629,7 +629,7 @@ fn style_document_standalone_traversal_tracks_siblings_and_publication() {
     assert_eq!(style(&owner, after).Width().Pixels(), 17.0);
 
     let document: &mut dyn IStyleDocument = owner.GetDocumentMut();
-    document.SetComputedStyle(after, None, None);
+    document.SetComputedStyle(after, ComputedStyleChange::Clear, false);
     assert!(document.Query(after).style.is_none());
 }
 
@@ -654,7 +654,7 @@ fn style_document_distinguishes_dom_children_and_slot_assignment() {
         ..Default::default()
     });
     let document: &dyn IStyleDocument = tree;
-    let root = document.Root().index;
+    let root = document.Root();
     // Stable IDs are document-wide. HTML IDs follow the supplied tree scope
     // even when distribution gives the two nodes the same flat parent.
     let fallback_id = document.Query(fallback).node.Id();
@@ -730,7 +730,7 @@ fn invalidation_uses_node_flags_and_preserves_unvisited_targets() {
 #[test]
 fn standalone_host_recalculates_without_a_browser_document() {
     use crate::embedder::{
-        IStandaloneStyleDocument, IStyleDocument, IStyleDocumentOwner,
+        IStyleDocument,
         StyleDocumentContext, StyleNodeFlags, StyleNodeState, StyleNodeView, StyleNodes,
         StyleRelation, StyleSheetCollection,
     };
@@ -744,59 +744,61 @@ fn standalone_host_recalculates_without_a_browser_document() {
         subject: StyleNodeFlags,
         styles: Vec<Option<ResolvedNodeStyle>>,
     }
-    impl IStandaloneStyleDocument for Tree {
-        fn Context(&self) -> &StyleDocumentContext {
-            &self.context
-        }
-        fn ContextMut(&mut self) -> &mut StyleDocumentContext {
-            &mut self.context
-        }
-        fn Len(&self) -> usize {
-            self.nodes.len()
-        }
-    }
     impl IStyleDocument for Tree {
         fn GetDirtyTraverser(&self) -> dom::style_document::StyleDirtyTraverser<'_> {
             self.context.changes.DirtyTraverser(self)
         }
-        fn ClearDirty(&mut self) {
-            self.context.changes.ClearStyleDirty();
+        fn ClearDirty(&mut self, stats: StyleUpdateStats, impact: StyleUpdateImpact, dependencies: Option<dom::style_state::StyleDependencies>) {
+            self.context.changes.FinishStyleUpdate(stats, impact, dependencies);
+        }
+        fn InvalidateStyle(&mut self, _: StyleInvalidationScope) {
+            self.context.InvalidateAllStyles();
+        }
+        fn SetUserActionTargets(&mut self, hover: Option<dom::Element>, active: Option<dom::Element>) {
+            self.context.SetUserActionTargets(hover, active);
+        }
+        fn SetStyleSheet(&mut self, update: StyleSheetUpdate<'_>) {
+            self.context.UpdateSheets(update);
         }
         fn StyleSheets(&self) -> StyleSheetCollection<'_> {
-            self.context.StyleSheets(self.Root().index)
+            self.context.StyleSheets(self.Root())
         }
-        fn Root(&self) -> dom::style_document::StyleRoot<'_> {
-            self.context.Root(0, &self.nodes[0], self.nodes.len())
+        fn Root(&self) -> usize {
+            0
         }
         fn Traverse(&self, i: usize, edge: StyleRelation) -> StyleNodes<'_> {
             StyleNodes::Single(match edge {
-                StyleRelation::NodeId(id) => self.IndexForId(id),
+                StyleRelation::NodeId(id) => id
+                    .checked_sub(10)
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|&i| i < self.nodes.len() && self.nodes[i].Id() == id),
                 StyleRelation::FirstWithId(id) => self.nodes.iter().position(|node| {
                     node.FindAttribute("id").is_some_and(|a| a.value == id)
                 }),
                 StyleRelation::AllWithId(id) => {
-                    let matches = (0..self.Len()).filter(|&i| {
+                    let matches = (0..self.nodes.len()).filter(|&i| {
                         self.nodes[i].FindAttribute("id").is_some_and(|a| a.value == id)
                     });
                     return StyleNodes::Owned(matches.collect());
                 }
                 StyleRelation::Parent | StyleRelation::FlatParent | StyleRelation::LayoutParent => i.checked_sub(1),
-                StyleRelation::LayoutFirstChild | StyleRelation::LayoutLastChild => (i + 1 < self.Len()).then_some(i + 1),
-                StyleRelation::Children => (i + 1 < self.Len()).then_some(i + 1),
+                StyleRelation::LayoutFirstChild | StyleRelation::LayoutLastChild => (i + 1 < self.nodes.len()).then_some(i + 1),
+                StyleRelation::Children => (i + 1 < self.nodes.len()).then_some(i + 1),
                 _ => None,
             })
         }
         fn Query(&self, i: usize) -> StyleNodeView<'_> {
             let flags = if i == 3 { self.subject } else { StyleNodeFlags::default() };
-            self.context.NodeView(&self.nodes[i], self.styles[i].as_ref(), flags, &[])
+            self.context.NodeView(i, self.nodes.len(), &self.nodes[i], self.styles[i].as_ref(), flags, &[])
         }
         fn SetComputedStyle(
             &mut self,
             i: usize,
-            style: Option<ResolvedNodeStyle>,
-            _: Option<StyleUpdateImpact>,
-        ) {
-            self.styles[i] = style;
+            change: ComputedStyleChange,
+            _: bool,
+        ) -> Option<(usize, foundation::Persistent<ComputedStyle>)> {
+            self.context.StoreStyle(i, &mut self.styles[i], change);
+            None
         }
     }
     let _heap = foundation::LayoutHeapScope::new();
@@ -822,12 +824,16 @@ fn standalone_host_recalculates_without_a_browser_document() {
     // browser without allocating a second table for dense IDs.
     {
         let owner: &dom::style_document::StyleDocument = &tree;
-        let root = owner.Root();
-        assert_eq!(root.handle.StyleIndex(owner), Some(0));
+        let id: usize = owner.Root();
+        let root = owner.Query(id).DocumentInfo();
+        assert_eq!(root.handle.StyleIndex(owner), Some(id));
+        assert_eq!(root.node_count, tree.nodes.len());
+        assert_eq!(root.CollectionMembershipKey(), None);
+        assert_eq!(root.SelectorFilterKey(), None);
         assert_eq!(owner.FindNodeById(owner.Query(3).node.Id()), Some(3));
         assert_eq!(owner.FindNodeById(u64::MAX), None);
-        assert_eq!(owner.Query(root.index).FocusedElements().next(), None);
-        assert_eq!(owner.Query(root.index).SVGInstances().next(), None);
+        assert_eq!(owner.Query(owner.Root()).FocusedElements().next(), None);
+        assert_eq!(owner.Query(owner.Root()).SVGInstances().next(), None);
         assert!(std::ptr::eq(root.settings, &tree.context.settings));
     }
     check_invalidation_batch(&tree, 2, 3);
@@ -835,7 +841,7 @@ fn standalone_host_recalculates_without_a_browser_document() {
         "body > div { width: 19px } div:hover { width: 27px }",
         tree.StyleSheets().Allocators(),
     );
-    tree.AppendStyleSheet(sheet);
+    tree.SetStyleSheet(StyleSheetUpdate::Parsed(vec![sheet]));
     let source = Rc::new(RefCell::new(tree));
     let inputs = Rc::new(StyleEnvironment::default());
     let weak = Rc::downgrade(&source);
@@ -879,14 +885,14 @@ fn standalone_host_recalculates_without_a_browser_document() {
     let read = source.borrow();
     let sheets = read.StyleSheets();
     assert!(std::ptr::eq(sheets.Active().next().unwrap().1, &read.context.sheets[0]));
-    assert_eq!(sheets.Scopes(), [read.Root().index]);
+    assert_eq!(sheets.Scopes(), [read.Root()]);
     assert!(!sheets.HasPendingEdits());
     assert!(!sheets.HasMediaElements());
     assert!(!sheets.HasFullscreenElements());
     assert!(engine.RecalcStyle().unwrap().impact.IsEmpty());
     drop(read);
     source.borrow_mut().subject.Set(StyleNodeState::Hover, true);
-    source.borrow_mut().InvalidateAllStyles();
+    source.borrow_mut().InvalidateStyle(StyleInvalidationScope::All);
     engine.RecalcStyle().unwrap();
     assert_eq!(width(), 27.);
     assert_eq!(collections.0.get(), 1);
@@ -895,7 +901,7 @@ fn standalone_host_recalculates_without_a_browser_document() {
         "body > div { width: 31px }",
         source.borrow().StyleSheets().Allocators(),
     );
-    source.borrow_mut().AppendStyleSheet(sheet);
+    source.borrow_mut().SetStyleSheet(StyleSheetUpdate::Parsed(vec![sheet]));
     engine.RecalcStyle().unwrap();
     assert_eq!(width(), 31.);
     assert_eq!(collections.0.get(), 2);
@@ -906,15 +912,37 @@ fn standalone_host_recalculates_without_a_browser_document() {
     tree.context.MarkCSSOMEditsPending();
     assert!(tree.StyleSheets().HasPendingEdits());
     let mut seen = 0;
-    tree.CommitCSSOMEdits(&mut |_| {
+    tree.SetStyleSheet(StyleSheetUpdate::LiveEdits(&mut |_| {
         seen += 1;
         None
-    });
+    }));
     assert_eq!(seen, 2);
     assert!(!tree.StyleSheets().HasPendingEdits());
     assert_eq!(collections.0.get(), 2);
 }
 
+
+#[test]
+fn style_document_font_invalidation_marks_only_dependent_elements() {
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML(
+        "<!doctype html><div id=dependent></div><div id=independent></div>",
+    );
+    let mut engine = DocumentStyleEngine::for_document(&owner, Default::default(), Default::default());
+    update(&mut engine, &mut owner);
+    let tree: &mut dyn IStyleDocument = &mut owner;
+    let root = tree.Root();
+    let dependent = tree.Traverse(root, StyleRelation::FirstWithId("dependent")).First().unwrap();
+    let independent = tree.Traverse(root, StyleRelation::FirstWithId("independent")).First().unwrap();
+    tree.Query(dependent).RecordScrollbarFontDependency();
+    tree.InvalidateStyle(StyleInvalidationScope::FontMetrics);
+    let dirty = tree.GetDirtyTraverser();
+    assert!(!dirty.GlobalInputsChanged());
+    assert!(dirty.Notifications().any(|c| matches!(c, StyleChange::Node(i) if *i == dependent)));
+    assert!(!dirty.Notifications().any(|c| matches!(c, StyleChange::Node(i) if *i == independent)));
+    update(&mut engine, &mut owner);
+    assert!(!owner.GetDirtyTraverser().HasNodeChanges());
+}
 
 #[test]
 fn dirty_traverser_borrows_pending_changes_until_publication() {
@@ -960,7 +988,7 @@ fn full_dirty_traversal_is_lazy_and_style_ack_preserves_downstream_work() {
     assert!(elements.iter().all(|&i| tree.ElementHandle(i).is_some()));
     tree.StyleStateMut().layout_style_nodes.insert(id);
     tree.StyleStateMut().paint_style_nodes.insert(id);
-    tree.ClearDirty();
+    tree.ClearDirty(Default::default(), Default::default(), None);
     assert_eq!(tree.GetDirtyTraverser().into_iter().count(), 0);
     assert!(tree.StyleState().layout_style_nodes.contains(&id));
     assert!(tree.StyleState().paint_style_nodes.contains(&id));

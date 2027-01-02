@@ -7056,22 +7056,22 @@ mod style_cascade_document_tests {
 
 #[test]
 fn style_resource_queries_keep_request_identity_and_read_live_settings() {
-    use crate::embedder::{IStyleDocumentOwner, IStyleDocument, StyleImageResource};
+    use crate::embedder::{IStyleDocument, StyleImageResource};
     use std::rc::Rc;
 
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = dom::DOM::new();
     let url = "https://example.test/a.svg";
-    assert!(matches!(owner.StyleImageFor(url), StyleImageResource::Missing));
+    assert!(matches!(owner.Query(owner.Root()).Image(url), StyleImageResource::Missing));
     let request = owner.GetDocumentMut().EnsureImageResourceContent(url);
     let before = Rc::strong_count(&request);
-    let StyleImageResource::Pending(pending) = owner.StyleImageFor(url) else {
+    let StyleImageResource::Pending(pending) = owner.Query(owner.Root()).Image(url) else {
         panic!("expected a pending request");
     };
     assert!(Rc::ptr_eq(&request, pending));
     assert_eq!(Rc::strong_count(&request), before);
     assert!(owner.GetDocumentMut().SetImageResourceFailed(url.into()));
-    assert!(matches!(owner.StyleImageFor(url),
+    assert!(matches!(owner.Query(owner.Root()).Image(url),
         StyleImageResource::Failed(failed) if Rc::ptr_eq(&request, failed)));
 
     let doc = owner.GetDocumentMut();
@@ -7088,7 +7088,7 @@ fn style_resource_queries_keep_request_identity_and_read_live_settings() {
         known_to_be_opaque: false,
         is_cors_same_origin: false,
     });
-    let StyleImageResource::Loaded { metadata, content, is_document } = owner.StyleImageFor(url) else {
+    let StyleImageResource::Loaded { metadata, content, is_document } = owner.Query(owner.Root()).Image(url) else {
         panic!("expected the successful retry");
     };
     assert!(is_document && Rc::ptr_eq(content, &retry));
@@ -7096,7 +7096,14 @@ fn style_resource_queries_keep_request_identity_and_read_live_settings() {
     let doc = owner.GetDocumentMut();
     doc.SetDefaultFontSize(18.);
     doc.SetAccessibilityFontScaleFactor(1.5);
-    assert!(std::ptr::eq(owner.Root().settings, owner.GetDocument().StyleSettings()));
-    assert_eq!(owner.Root().settings.default_font_size, 18.);
-    assert_eq!(owner.Root().settings.accessibility_scale_factor, 1.5);
+    let info = owner.Query(owner.Root()).DocumentInfo();
+    let doc = owner.GetDocument();
+    assert!(std::ptr::eq(info.settings, doc.StyleSettings()));
+    assert_eq!(info.settings.default_font_size, 18.);
+    assert_eq!(info.settings.accessibility_scale_factor, 1.5);
+    assert!(std::ptr::eq(&info.caches.selectors, doc.SelectorCacheAllocator()));
+    assert!(std::ptr::eq(&info.caches.properties, doc.MatchedPropertiesAllocator()));
+    assert_eq!(info.DomTreeVersion(), doc.DomTreeVersion());
+    assert_eq!(info.CollectionMembershipKey(), doc.CollectionMembershipKey());
+    assert_eq!(info.SelectorFilterKey(), doc.SelectorFilterKey());
 }

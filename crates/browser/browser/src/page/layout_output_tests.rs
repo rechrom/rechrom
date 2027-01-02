@@ -1186,7 +1186,7 @@ fn document_page_styles_child_frames_without_begin_frames() {
             &self,
             context: crate::RuleSetSynchronizationContext<'a>,
         ) -> crate::RuleSetUpdateResult<'a> {
-            let root = context.GetDocument().Root().handle;
+            let root = context.GetDocument().NodeHandle(context.GetDocument().Root());
             assert!(self.collections.borrow().contains(&root));
             self.synchronized.borrow_mut().push(root);
             context.RebuildAll()
@@ -1197,7 +1197,7 @@ fn document_page_styles_child_frames_without_begin_frames() {
             &self,
             context: &mut crate::ActiveStyleSheetsContext<'_>,
         ) -> Result<(), crate::StyleSheetError> {
-            self.collections.borrow_mut().push(context.GetDocument().Root().handle);
+            self.collections.borrow_mut().push(context.GetDocument().NodeHandle(context.GetDocument().Root()));
             // Only inline styles should reach this fixture's child document.
             for entry in context.Candidates() {
                 if entry.Sheet().owner_node_id == 0 {
@@ -1209,7 +1209,7 @@ fn document_page_styles_child_frames_without_begin_frames() {
     }
     impl crate::IStyleInvalidationEngine for AllElements {
         fn InvalidateStyle(&self, context: &mut crate::StyleInvalidationContext<'_>) {
-            self.0.borrow_mut().push(context.GetDocument().Root().handle);
+            self.0.borrow_mut().push(context.GetDocument().NodeHandle(context.GetDocument().Root()));
             context.InvalidateAll();
         }
     }

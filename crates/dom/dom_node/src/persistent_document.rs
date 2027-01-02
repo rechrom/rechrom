@@ -675,7 +675,7 @@ struct ElementStyleSlot {
     // Only nodes with nonempty style resources need an owned record.
     resources: Option<Box<ResolvedStyleResources>>,
     // cpp: NodeRareData's scrollbar_pseudo_element_styles_depend_on_font_metrics.
-    scrollbar_pseudo_element_styles_depend_on_font_metrics: bool,
+    scrollbar_pseudo_element_styles_depend_on_font_metrics: std::cell::Cell<bool>,
 }
 
 impl ElementStyleSlot {
@@ -1795,7 +1795,7 @@ pub struct PersistentDocument {
         Vec<std::rc::Weak<std::cell::RefCell<crate::node_iterator::NodeIteratorData>>>,
     pub(crate) mutation_observers: crate::mutation_observers::MutationObservers,
     pub(crate) mutation_record_captures: crate::mutation_observers::MutationRecordCaptures,
-    collection_membership_revision: u64,
+    pub(crate) tree_versions: crate::style_document::StyleTreeVersions,
     // ChildrenChangeSource::kParser (container_node.h): set while the HTML
     // parser inserts through ParserAppendChild / ParserInsertBefore, so the
     // children change it records is ChildrenChange::ByParser().
@@ -1807,13 +1807,11 @@ pub struct PersistentDocument {
     form_collection_state: RefCell<form_control_state::FormCollectionState>,
     pending_control_validity: BTreeSet<u64>,
     overscroll_document: OverscrollDocumentData,
-    selector_filter_generation: u64,
     resolved_style_revision: u64,
     root: usize,
     next_id: u64,
     editing_mutations: Option<Vec<DocumentEditingMutation>>,
     layout_tree_detachments: Vec<DocumentLayoutTreeDetachment>,
-    dom_tree_version: std::cell::Cell<u64>,
     compatibility: CompatibilityMode,
     style_settings: StyleSettings,
     user_action_elements: UserActionElements,
@@ -1856,7 +1854,6 @@ pub struct PersistentDocument {
     /// Element? reflection, any number for a FrozenArray<Element>? one).
     explicitly_set_element_attributes: HashMap<(usize, String), Vec<usize>>,
     shadow_root_reference_target_enabled: bool,
-    select_source_features: DOMSelectSourceFeatures,
     select_elements_allocated: usize,
     details_summary_label: Option<String>,
     details_toggle_during_parsing: bool,
@@ -2019,8 +2016,7 @@ pub struct PersistentDocument {
     // CharacterData retains exact code units on the same canonical DOM node.
     // The existing DOMNode::data is the scalar rendering/parser projection.
     character_data_utf16: HashMap<u64, CharacterData, TrustedIdentityBuildHasher, MemoryAllocator>,
-    selector_allocator: MemoryAllocator,
-    matched_properties_allocator: MemoryAllocator,
+    pub(crate) style_caches: crate::style_document::StyleCacheAllocators,
     attribute_allocator: MemoryAllocator,
     style_allocator: MemoryAllocator,
     character_data_allocator: MemoryAllocator,
@@ -2097,11 +2093,11 @@ impl PersistentDocument {
     }
 
     pub fn SelectorCacheAllocator(&self) -> &MemoryAllocator {
-        &self.selector_allocator
+        &self.style_caches.selectors
     }
 
     pub fn MatchedPropertiesAllocator(&self) -> &MemoryAllocator {
-        &self.matched_properties_allocator
+        &self.style_caches.properties
     }
 
     pub fn StyleSheetAllocators(&self) -> &cssom::StyleSheetAllocators {
@@ -2114,8 +2110,10 @@ impl PersistentDocument {
             character_data_allocator: allocator.child("CharacterData"),
             html_parser_allocator: allocator.child("HTMLParser"),
             style_sheet_allocators: cssom::StyleSheetAllocators::new(allocator.child("StyleSheets")),
-            selector_allocator: allocator.child("SelectorCache"),
-            matched_properties_allocator: allocator.child("MatchedProperties"),
+            style_caches: crate::style_document::StyleCacheAllocators {
+                selectors: allocator.child("SelectorCache"),
+                properties: allocator.child("MatchedProperties"),
+            },
             attribute_allocator: allocator.child("Attributes"),
             style_allocator: allocator.child("ResolvedStyle"),
             arena: Vec::new_in(allocator.clone()),
@@ -2179,7 +2177,7 @@ impl PersistentDocument {
             sequential_focus_navigation_starting_point: None,
             mutation_observers: Default::default(),
             mutation_record_captures: Default::default(),
-            collection_membership_revision: 0,
+            tree_versions: Default::default(),
             parser_child_insertion: false,
             stateful_form_control_revision: 0,
             form_controller: RefCell::new(None),
@@ -2187,13 +2185,11 @@ impl PersistentDocument {
             form_collection_state: RefCell::new(Default::default()),
             pending_control_validity: BTreeSet::new(),
             overscroll_document: Default::default(),
-            selector_filter_generation: 0,
             resolved_style_revision: 0,
             root: 0,
             next_id: 1,
             editing_mutations: Some(Vec::new()),
             layout_tree_detachments: Vec::new(),
-            dom_tree_version: std::cell::Cell::new(0),
             execution_context_isolation: ExecutionContextIsolation::ForNonIsolatedAgentCluster(),
             navigation_security_initialized: false,
             mobile_metrics: RefCell::new(Vec::new()),
@@ -2221,7 +2217,6 @@ impl PersistentDocument {
             explicitly_set_element_attributes: HashMap::new(),
             // runtime_enabled_features.json5:5685-5687: stable.
             shadow_root_reference_target_enabled: true,
-            select_source_features: DOMSelectSourceFeatures::default(),
             select_elements_allocated: 0,
             details_summary_label: None,
             details_toggle_during_parsing: false,
@@ -2662,11 +2657,10 @@ impl PersistentDocument {
     // The arena key moves with parser document swaps. Exhaustion permanently
     // disables reuse; an old cached revision can never become valid again.
     pub fn CollectionMembershipKey(&self) -> Option<(crate::Node, u64)> {
-        (self.collection_membership_revision != u64::MAX)
-            .then(|| (self.RootHandle(), self.collection_membership_revision))
+        self.tree_versions.membership(self.RootHandle())
     }
     fn BumpCollectionMembershipRevision(&mut self) {
-        self.collection_membership_revision = self.collection_membership_revision.saturating_add(1);
+        self.tree_versions.collection_membership_revision = self.tree_versions.collection_membership_revision.saturating_add(1);
         // Structural, character-data and unknown edits may change any use
         // element's instance inputs.
         if foundation::WEB_MODULES.svg.is_some() {
@@ -2681,7 +2675,7 @@ impl PersistentDocument {
     // IdTargetObserver watches (svg_use_element.cc UpdateTargetReference); a
     // <base> change moves the base URL a use href resolves against.
     fn BumpCollectionMembershipRevisionForAttribute(&mut self, element: usize, local_name: &str) {
-        self.collection_membership_revision = self.collection_membership_revision.saturating_add(1);
+        self.tree_versions.collection_membership_revision = self.tree_versions.collection_membership_revision.saturating_add(1);
         if foundation::WEB_MODULES.svg.is_none() {
             return;
         }
@@ -2730,9 +2724,7 @@ impl PersistentDocument {
     // cannot change these attribute/class facts. Unknown NodeMut edits revoke
     // the complete generation instead of publishing possibly stale revisions.
     pub fn SelectorFilterKey(&self) -> Option<(crate::Node, u64)> {
-        (self.collection_membership_revision != u64::MAX
-            && self.selector_filter_generation != u64::MAX)
-            .then(|| (self.RootHandle(), self.selector_filter_generation))
+        self.tree_versions.filter(self.RootHandle())
     }
 
     pub fn SelectorAttributeRevision(&self, index: usize) -> u64 {
@@ -2740,7 +2732,7 @@ impl PersistentDocument {
     }
 
     fn InvalidateSelectorSubtree(&mut self, node: usize) {
-        let revision = self.collection_membership_revision;
+        let revision = self.tree_versions.collection_membership_revision;
         let mut current = Some(node);
         while let Some(index) = current {
             self.arena[index].selector_subtree_revision = revision;
@@ -2749,14 +2741,14 @@ impl PersistentDocument {
     }
 
     fn InvalidateSelectorAttributes(&mut self, node: usize, name: &str, presence_changed: bool) {
-        self.arena[node].selector_attribute_revision = self.collection_membership_revision;
+        self.arena[node].selector_attribute_revision = self.tree_versions.collection_membership_revision;
         // cpp: Element::AppendAttributeInternal/ClassAttributeChanged and
         // SelectorFilter::CollectElementIdentifierHashes. Ordinary attribute
         // values do not enter identifier hashes or subtree filters; style is
         // excluded entirely. Attribute-value matching still observes every
         // change through its separate local revision above.
         if name != "style" && (presence_changed || matches!(name, "id" | "class")) {
-            self.arena[node].selector_identifier_revision = self.collection_membership_revision;
+            self.arena[node].selector_identifier_revision = self.tree_versions.collection_membership_revision;
             self.InvalidateSelectorSubtree(node);
         }
     }
@@ -3487,7 +3479,7 @@ impl PersistentDocument {
         // This escape hatch can replace the whole node, including its tag.
         self.form_observer_elements = None;
         self.BumpCollectionMembershipRevision();
-        self.selector_filter_generation = self.selector_filter_generation.saturating_add(1);
+        self.tree_versions.selector_filter_generation = self.tree_versions.selector_filter_generation.saturating_add(1);
         self.InvalidateNodeStyle(index);
         self.MarkStyleElementTextDirty(index);
         if self.IsConnectedToDocument(index) {
@@ -3648,7 +3640,7 @@ impl PersistentDocument {
         let node = DOMNode::NewIn(
             NodeKind { node_type, namespace, class, svg_element_kind },
             id, index, self.root, owner_document_handle, name, data, attributes,
-            text_content_child, self.collection_membership_revision,
+            text_content_child, self.tree_versions.collection_membership_revision,
             &self.attribute_allocator, &self.character_data_allocator, self.arena.allocator(),
         );
         if index == self.arena.len() {
@@ -12183,16 +12175,16 @@ impl PersistentDocument {
         self.arena[node].ResourceInvalidatedStyle()
     }
     // cpp: element.cc:9414-9416; node_rare_data.h:425-430.
-    pub fn SetScrollbarPseudoElementStylesDependOnFontMetrics(&mut self, node: usize, value: bool) {
+    pub fn SetScrollbarPseudoElementStylesDependOnFontMetrics(&self, node: usize, value: bool) {
         assert!(self.arena[node].node_type == DOMNodeType::kElement);
         self.arena[node]
             .resolved_style
-            .scrollbar_pseudo_element_styles_depend_on_font_metrics = value;
+            .scrollbar_pseudo_element_styles_depend_on_font_metrics.set(value);
     }
     pub fn ScrollbarPseudoElementStylesDependOnFontMetrics(&self, node: usize) -> bool {
         self.arena[node]
             .resolved_style
-            .scrollbar_pseudo_element_styles_depend_on_font_metrics
+            .scrollbar_pseudo_element_styles_depend_on_font_metrics.get()
     }
 
     pub fn ResolvedStyleResourcesFor(&self, node: usize) -> &ResolvedStyleResources {
@@ -13918,8 +13910,8 @@ mod collection_membership_epoch_tests {
     fn membership_epoch_identity_moves_with_document_swap_and_never_wraps() {
         let mut a = DOM::new();
         let mut b = PersistentDocument::new();
-        a.document.collection_membership_revision = 21;
-        b.collection_membership_revision = 21;
+        a.document.tree_versions.collection_membership_revision = 21;
+        b.tree_versions.collection_membership_revision = 21;
         assert_ne!(
             a.GetDocument().CollectionMembershipKey(),
             b.CollectionMembershipKey()
@@ -13929,13 +13921,13 @@ mod collection_membership_epoch_tests {
         a.SwapDocument(&mut b);
         assert_eq!(a.GetDocument().CollectionMembershipKey(), kb);
         assert_eq!(b.CollectionMembershipKey(), ka);
-        b.collection_membership_revision = u64::MAX - 1;
+        b.tree_versions.collection_membership_revision = u64::MAX - 1;
         assert!(b.CollectionMembershipKey().is_some());
         let root = b.Root();
         let _ = b.NodeMut(root);
         assert!(b.CollectionMembershipKey().is_none());
         let _ = b.NodeMut(root);
-        assert_eq!(b.collection_membership_revision, u64::MAX);
+        assert_eq!(b.tree_versions.collection_membership_revision, u64::MAX);
         assert!(b.CollectionMembershipKey().is_none());
     }
 }

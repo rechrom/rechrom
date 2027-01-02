@@ -314,7 +314,7 @@ impl crate::IActiveStyleSheetsEngine for FixtureSheets {
         context: &mut crate::ActiveStyleSheetsContext<'_>,
     ) -> Result<(), crate::StyleSheetError> {
         let document = context.GetDocument();
-        let root = document.Root().handle;
+        let root = document.NodeHandle(document.Root());
         assert!(!self.detached.borrow().contains(&root));
         for candidate in context.Candidates() {
             let sheet = candidate.Sheet();
@@ -348,7 +348,7 @@ impl crate::IRuleSetSynchronizationEngine for FreshRuleSets {
         &self,
         context: crate::RuleSetSynchronizationContext<'a>,
     ) -> crate::RuleSetUpdateResult<'a> {
-        let root = context.GetDocument().Root().handle;
+        let root = context.GetDocument().NodeHandle(context.GetDocument().Root());
         assert!(!self.detached.borrow().contains(&root));
         let result = context.RebuildAll();
         self.builds.borrow_mut().push((root, result.RuleSetsBuilt()));
@@ -375,7 +375,7 @@ impl crate::IInvalidationTraversalEngine for ChildTraversal {
     fn Invalidate(&self, context: &mut crate::InvalidationTraversalContext<'_>) {
         let document = context.GetDocument();
         assert_eq!(context.RootElement().unwrap().StyleIndex(document), document.DocumentElement());
-        assert!(!self.0.detached.borrow().contains(&document.Root().handle));
+        assert!(!self.0.detached.borrow().contains(&document.NodeHandle(document.Root())));
         for source in context.PendingNodes() {
             self.0.sources.borrow_mut().push(source);
             assert!(!context.HasSiblingInvalidations(source));
@@ -412,7 +412,7 @@ struct FixtureRules(Rc<RuleSetLog>);
 impl crate::IRuleSetInvalidationEngine for FixtureRules {
     fn InvalidateForRuleSetChanges(&self, context: &mut crate::RuleSetInvalidationContext<'_>) {
         let document = context.GetDocument();
-        let root = document.Root().handle;
+        let root = document.NodeHandle(document.Root());
         assert!(!self.0.detached.borrow().contains(&root));
         assert!(context.DocumentRulesChanged() && !context.MediaRulesChanged());
         assert_eq!(context.ChangedTreeScopes().collect::<Vec<_>>(), [root]);
@@ -425,7 +425,7 @@ impl crate::IRuleSetInvalidationEngine for FixtureRules {
         };
         let element = |id| {
             let index = document
-                .Traverse(document.Root().index, style::embedder::StyleRelation::FirstWithId(id))
+                .Traverse(document.Root(), style::embedder::StyleRelation::FirstWithId(id))
                 .First()
                 .unwrap();
             document.ElementHandle(index).unwrap()
@@ -455,7 +455,7 @@ struct ObservedInvalidation {
 
 impl IStyleInvalidationEngine for ObservedInvalidation {
     fn InvalidateStyle(&self, context: &mut crate::StyleInvalidationContext<'_>) {
-        let document = context.GetDocument().Root().handle;
+        let document = context.GetDocument().NodeHandle(context.GetDocument().Root());
         assert!(!self.detached.borrow().contains(&document));
         self.calls.set(self.calls.get() + 1);
         self.last.set(Some(document));
@@ -486,7 +486,7 @@ pub(super) struct FixtureMatching {
 
 impl crate::IStyleRuleMatchingEngine for FixtureMatching {
     fn Match(&self, context: crate::RuleMatchingContext<'_, '_>) -> bool {
-        let root = context.GetDocument().Root().handle;
+        let root = context.GetDocument().NodeHandle(context.GetDocument().Root());
         assert!(!self.detached.borrow().contains(&root));
         if context.IsUserAgent() {
             return crate::IStyleRuleMatchingEngine::Match(&self.inner, context);
@@ -527,7 +527,7 @@ impl crate::IStyleCascadeEngine for FixtureCascade {
         context: &mut crate::StyleCascadeContext<'_, '_>,
     ) -> Result<crate::CascadeEffects, crate::CascadeFallback> {
         let (document, element) = context.target.Element().unwrap();
-        let root = document.Root().handle;
+        let root = document.NodeHandle(document.Root());
         assert!(!self.0.detached.borrow().contains(&root));
         let node = document.Query(element.StyleIndex(document).unwrap()).node;
         if node.FindAttribute("id").is_some_and(|id| id.value == "cascade") {
@@ -569,7 +569,7 @@ impl crate::IControlAppearanceEngine for FixtureAppearance {
     ) -> Result<(), &'static str> {
         use layout_style::style::appearance::AppearanceValue;
         let document = context.document;
-        assert!(!self.0.detached.borrow().contains(&document.Root().handle));
+        assert!(!self.0.detached.borrow().contains(&document.NodeHandle(document.Root())));
         assert_ne!(context.builder.Appearance(), AppearanceValue::kNone);
         let element = context.GetElement();
         let node = document.Query(element.StyleIndex(document).unwrap()).node;
@@ -599,7 +599,7 @@ impl crate::IStyleAdjusterEngine for FixtureAdjuster {
         &self,
         context: &mut crate::StyleAdjustmentContext<'_>,
     ) -> Result<(), &'static str> {
-        assert!(!self.detached.borrow().contains(&context.document.Root().handle));
+        assert!(!self.detached.borrow().contains(&context.document.Query(context.document.Root()).DocumentInfo().handle));
         if let Some(element) = context.GetElement() {
             let node = context.document.Query(element.StyleIndex(context.document).unwrap()).node;
             if node.FindAttribute("id").is_some_and(|id| id.value == "cascade") {
@@ -672,7 +672,7 @@ impl crate::IStyleResolverEngine for FixtureResolver {
         &self,
         request: crate::ViewportStyleRequest<'_>,
     ) -> crate::ComputedStyleHandle {
-        let root = request.GetDocument().Root().handle;
+        let root = request.GetDocument().NodeHandle(request.GetDocument().Root());
         assert!(!self.detached.borrow().contains(&root));
         self.viewports.borrow_mut().push(root);
         self.inner.ResolveViewportStyle(request)
@@ -681,7 +681,7 @@ impl crate::IStyleResolverEngine for FixtureResolver {
     fn ResolveStyle(&self, request: crate::StyleResolveRequest<'_>) -> crate::StyleResolutionResult {
         use layout_style::style::computed_style_constants::PseudoId;
         let document = request.GetDocument();
-        let root = document.Root().handle;
+        let root = document.NodeHandle(document.Root());
         assert!(!self.detached.borrow().contains(&root));
         let index = request.GetElement().StyleIndex(document).unwrap();
         let id = document.Query(index).node.FindAttribute("id");
@@ -724,7 +724,7 @@ struct FixtureRecalc {
 
 impl crate::IStyleRecalcEngine for FixtureRecalc {
     fn ShouldRecalcStyleFor(&self, context: &crate::StyleRecalcContext<'_>) -> bool {
-        assert!(!self.detached.borrow().contains(&context.document.Root().handle));
+        assert!(!self.detached.borrow().contains(&context.document.Query(context.document.Root()).DocumentInfo().handle));
         if context.dirty
             || context.missing_style
             || context.ensured_style

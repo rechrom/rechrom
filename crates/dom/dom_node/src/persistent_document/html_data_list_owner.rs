@@ -33,7 +33,7 @@ impl PersistentDocument {
         node: usize,
         appearance: foundation::AppearanceValue,
     ) -> bool {
-        self.select_source_features.customizable_combobox
+        self.style_settings.select_source_features.customizable_combobox
             && matches!(self.arena[node].class, C::HTMLDataListElement(_))
             && appearance == foundation::AppearanceValue::kBase
     }
@@ -129,10 +129,10 @@ impl PersistentDocument {
         self.SetResolvedStyle(inner, resolved);
     }
     pub fn SelectSourceFeatures(&self) -> super::DOMSelectSourceFeatures {
-        self.select_source_features
+        self.style_settings.select_source_features
     }
     pub(super) fn InitializeDataListElement(&mut self, element: usize) {
-        if self.select_source_features.customizable_combobox
+        if self.style_settings.select_source_features.customizable_combobox
             && matches!(self.arena[element].class, C::HTMLDataListElement(_))
         {
             self.popup_lifecycle_state
@@ -161,7 +161,7 @@ impl PersistentDocument {
     // html_select_element.cc:2157-2195. The insertion owner maintains counts;
     // this query reads the retained source association, including its barriers.
     pub fn InputFilterTarget(&self, input: usize) -> Option<usize> {
-        if !self.select_source_features.filterable_select {
+        if !self.style_settings.select_source_features.filterable_select {
             return None;
         }
         if let Some(select) = self.InputOwnerSelectForFiltering(input) {
@@ -199,8 +199,8 @@ impl PersistentDocument {
     // HTMLOptionElement::SetFiltered cc:944-956. Admission reads the same
     // document RuntimeEnabledFeatures snapshot as the source owners.
     pub fn SetOptionFiltered(&mut self, option: usize, filtered: bool) {
-        if !self.select_source_features.customizable_combobox
-            && !self.select_source_features.filterable_select
+        if !self.style_settings.select_source_features.customizable_combobox
+            && !self.style_settings.select_source_features.filterable_select
         {
             return;
         }

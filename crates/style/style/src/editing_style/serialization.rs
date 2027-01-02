@@ -16,7 +16,7 @@ fn Empty(document: &dom::style_document::StyleDocument) -> ComputedPropertySet {
     ComputedPropertySet::new(Mode(document))
 }
 fn Mode(document: &dom::style_document::StyleDocument) -> crate::parser::css_parser_mode::CSSParserMode {
-    if document.Root().mode == dom::persistent_document::CompatibilityMode::kQuirks {
+    if document.Query(document.Root()).DocumentInfo().mode == dom::persistent_document::CompatibilityMode::kQuirks {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLQuirksMode
     } else {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode

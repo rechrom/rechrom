@@ -34,7 +34,7 @@ impl PersistentDocument {
         let C::HTMLSelectElement(data) = &self.arena[select].class else {
             unreachable!("native select")
         };
-        self.select_source_features.filterable_select && data.num_descendant_inputs != 0
+        self.style_settings.select_source_features.filterable_select && data.num_descendant_inputs != 0
             || data.content_model_violations_count != 0
     }
     pub fn SelectPickerAppearanceState(&self, picker: usize) -> Option<bool> {
@@ -126,7 +126,7 @@ impl PersistentDocument {
         }
     }
     pub fn SelectRemoveOverflowHiddenEnabled(&self) -> bool {
-        self.select_source_features.select_remove_overflow_hidden
+        self.style_settings.select_source_features.select_remove_overflow_hidden
     }
     pub fn InstallSelectOptionStyleOwner(
         &mut self,
@@ -282,7 +282,7 @@ impl PersistentDocument {
         let old = std::mem::take(&mut data.shadow);
         let menu = data.uses_menu_list;
         let has_inputs = data.num_descendant_inputs != 0;
-        assert!(!has_inputs || self.select_source_features.filterable_select);
+        assert!(!has_inputs || self.style_settings.select_source_features.filterable_select);
         let root = self.ShadowRoot(select).unwrap_or_else(|| {
             self.AttachShadowRootWithSlotAssignment(
                 select,
@@ -358,7 +358,7 @@ impl PersistentDocument {
         let options = self.CreateSelectShadowElement(select, "slot", None, None);
         self.SetSelectShadowAttribute(options, "id", "select-options");
         shadow.options_slot = Some(options);
-        if menu && !self.select_source_features.select_autofill_popover_preview {
+        if menu && !self.style_settings.select_source_features.select_autofill_popover_preview {
             self.CreateSelectAutofillPopover(select, root, &mut shadow);
         }
         // ListBoxSelectType::CreateShadowSubtree, select_type.cc:1948-1973.
@@ -376,7 +376,7 @@ impl PersistentDocument {
         } else {
             self.AppendChild(options_parent, options);
         }
-        if !menu || self.select_source_features.select_autofill_popover_preview {
+        if !menu || self.style_settings.select_source_features.select_autofill_popover_preview {
             self.CreateSelectAutofillPopover(select, root, &mut shadow);
         }
         let C::HTMLSelectElement(data) = &mut self.arena[select].class else {
@@ -393,7 +393,7 @@ impl PersistentDocument {
         root: usize,
         shadow: &mut SelectShadowData,
     ) {
-        if !self.select_source_features.select_autofill_popover_preview
+        if !self.style_settings.select_source_features.select_autofill_popover_preview
             && !self.SelectHasBaseAppearance(select)
         {
             return;
@@ -433,10 +433,10 @@ impl PersistentDocument {
         use foundation::AppearanceValue;
         match appearance {
             AppearanceValue::kBaseSelect => (),
-            AppearanceValue::kBase if self.select_source_features.appearance_base => (),
+            AppearanceValue::kBase if self.style_settings.select_source_features.appearance_base => (),
             _ => return false,
         }
-        self.select_source_features
+        self.style_settings.select_source_features
             .customizable_select_multiple_popup
             || !(self.SelectUsesMenuList(select) && self.SelectIsMultiple(select))
     }
@@ -581,7 +581,7 @@ impl PersistentDocument {
             .map(|parts| parts.select)
     }
     pub fn OptionOwnerDataList(&self, option: usize) -> Option<usize> {
-        if !self.select_source_features.customizable_combobox {
+        if !self.style_settings.select_source_features.customizable_combobox {
             let mut ancestor = self.arena[option].parent;
             while let Some(node) = ancestor {
                 if matches!(self.arena[node].class, C::HTMLDataListElement(_)) {
@@ -662,7 +662,7 @@ impl PersistentDocument {
         if !input && !list_item {
             return;
         }
-        let related = if list_item || self.select_source_features.filterable_select {
+        let related = if list_item || self.style_settings.select_source_features.filterable_select {
             self.SelectRelatedPartsFor(node)
         } else {
             (None, None)
@@ -689,7 +689,7 @@ impl PersistentDocument {
                 data.was_option_inserted = true;
             }
         }
-        if !self.select_source_features.filterable_select {
+        if !self.style_settings.select_source_features.filterable_select {
             return;
         }
         let new = related.0;

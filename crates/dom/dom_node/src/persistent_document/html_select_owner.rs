@@ -117,7 +117,7 @@ impl PersistentDocument {
         );
         assert!(!features.selectedcontent_multiple || features.selectedcontent_spec);
         assert!(!features.selectedcontentelement_attribute || features.selectedcontent_spec);
-        self.select_source_features = features;
+        self.style_settings.select_source_features = features;
     }
     // html_select_element.cc:98-105,436-455,1290-1316,219-235.
     pub(super) fn InitializeSelectElement(&mut self, select: usize) {
@@ -172,7 +172,7 @@ impl PersistentDocument {
         matches!(&self.arena[select].class, C::HTMLSelectElement(data) if data.was_option_inserted)
     }
     pub fn InputInSelectEnabled(&self) -> bool {
-        self.select_source_features.input_in_select
+        self.style_settings.select_source_features.input_in_select
     }
     fn FirstAncestorSelectClass(&self, node: usize) -> Option<usize> {
         let mut ancestor = self.arena[node].parent;
@@ -229,7 +229,7 @@ impl PersistentDocument {
             .descendant_selectedcontents
             .iter()
             .position(|&node| node == selectedcontent);
-        if self.select_source_features.selectedcontent_spec {
+        if self.style_settings.select_source_features.selectedcontent_spec {
             assert!(existing.is_none());
         }
         // Legacy DidNotify runs again when an already-associated select subtree
@@ -245,7 +245,7 @@ impl PersistentDocument {
             data.descendant_selectedcontents
                 .insert(offset, selectedcontent);
         }
-        if !self.select_source_features.selectedcontent_spec && offset == 0 {
+        if !self.style_settings.select_source_features.selectedcontent_spec && offset == 0 {
             self.UpdateIndividualSelectedcontent(select, selectedcontent);
             let C::HTMLSelectElement(data) = &self.arena[select].class else {
                 unreachable!()
@@ -268,7 +268,7 @@ impl PersistentDocument {
         let next = (offset == 0)
             .then(|| data.descendant_selectedcontents.first().copied())
             .flatten();
-        if !self.select_source_features.selectedcontent_spec {
+        if !self.style_settings.select_source_features.selectedcontent_spec {
             if let Some(next) = next {
                 self.UpdateIndividualSelectedcontent(select, next);
             }
@@ -280,7 +280,7 @@ impl PersistentDocument {
         if !matches!(self.arena[node].class, C::HTMLSelectedContentElement(_)) {
             return false;
         }
-        if self.select_source_features.selectedcontent_spec {
+        if self.style_settings.select_source_features.selectedcontent_spec {
             let (nearest, disabled) = self.SelectedContentAncestorFacts(node);
             let C::HTMLSelectedContentElement(data) = &mut self.arena[node].class else {
                 unreachable!()
@@ -298,7 +298,7 @@ impl PersistentDocument {
     }
     // html_selected_content_element.cc:132-155.
     pub(super) fn SelectedContentDidNotifySubtreeInsertions(&mut self, node: usize) {
-        if self.select_source_features.selectedcontent_spec {
+        if self.style_settings.select_source_features.selectedcontent_spec {
             self.SelectedContentUpdateFromAncestorSelect(node);
         } else {
             // The legacy branch calls the first select before a later select
@@ -342,7 +342,7 @@ impl PersistentDocument {
             return;
         }
         let nearest = self.FirstAncestorSelectClass(node);
-        if self.select_source_features.selectedcontent_spec {
+        if self.style_settings.select_source_features.selectedcontent_spec {
             let C::HTMLSelectedContentElement(data) = &self.arena[node].class else {
                 unreachable!()
             };
@@ -417,7 +417,7 @@ impl PersistentDocument {
     // html_selected_content_element.cc:50-76.
     fn CloneSelectedContentFromMultiple(&mut self, target: usize, select: usize) {
         assert!(
-            self.select_source_features.selectedcontent_multiple && self.SelectIsMultiple(select)
+            self.style_settings.select_source_features.selectedcontent_multiple && self.SelectIsMultiple(select)
         );
         let C::HTMLSelectedContentElement(data) = &self.arena[target].class else {
             return;
@@ -443,14 +443,14 @@ impl PersistentDocument {
     // html_select_element.cc:2068-2088. This is GetElementAttribute, without
     // reference-target retargeting; external selectedcontent retains identity.
     pub fn SelectSelectedContentElement(&self, select: usize) -> Option<usize> {
-        if !self.select_source_features.selectedcontentelement_attribute {
+        if !self.style_settings.select_source_features.selectedcontentelement_attribute {
             return None;
         }
         self.GetElementAttribute(select, "selectedcontentelement")
             .filter(|&node| matches!(self.arena[node].class, C::HTMLSelectedContentElement(_)))
     }
     pub fn SetSelectSelectedContentElement(&mut self, select: usize, target: Option<usize>) {
-        if !self.select_source_features.selectedcontentelement_attribute {
+        if !self.style_settings.select_source_features.selectedcontentelement_attribute {
             return;
         }
         if let Some(node) = target {
@@ -475,7 +475,7 @@ impl PersistentDocument {
         let C::HTMLSelectElement(data) = &self.arena[select].class else {
             return;
         };
-        let targets = if self.select_source_features.selectedcontent_spec {
+        let targets = if self.style_settings.select_source_features.selectedcontent_spec {
             data.descendant_selectedcontents.iter().copied().filter(|&node| {
                 matches!(&self.arena[node].class, C::HTMLSelectedContentElement(data) if !data.disabled)
             }).collect::<Vec<_>>()
@@ -496,7 +496,7 @@ impl PersistentDocument {
     // html_select_element.cc:2130-2141.
     pub fn SelectUpdateAllSelectedcontentsMultiple(&mut self, select: usize) {
         assert!(self.SelectIsMultiple(select));
-        if !self.select_source_features.selectedcontent_multiple {
+        if !self.style_settings.select_source_features.selectedcontent_multiple {
             return;
         }
         let C::HTMLSelectElement(data) = &self.arena[select].class else {
@@ -509,7 +509,7 @@ impl PersistentDocument {
     }
     fn UpdateIndividualSelectedcontent(&mut self, select: usize, target: usize) {
         if self.SelectIsMultiple(select) {
-            if self.select_source_features.selectedcontent_multiple {
+            if self.style_settings.select_source_features.selectedcontent_multiple {
                 self.CloneSelectedContentFromMultiple(target, select);
             }
         } else {
@@ -518,7 +518,7 @@ impl PersistentDocument {
     }
     // html_option_element.cc:636-645,923-931.
     pub(super) fn OptionDidNotifySubtreeInsertions(&mut self, option: usize) {
-        if !self.select_source_features.selectedcontent_spec || !self.OptionSelected(option) {
+        if !self.style_settings.select_source_features.selectedcontent_spec || !self.OptionSelected(option) {
             return;
         }
         if let Some(select) = self.OptionOwnerSelect(option) {
@@ -594,7 +594,7 @@ impl PersistentDocument {
         if let C::HTMLSelectElement(data) = &mut self.arena[element].class {
             data.finished_parsing_children = true;
             if self.SelectIsMultiple(element)
-                && self.select_source_features.selectedcontent_multiple
+                && self.style_settings.select_source_features.selectedcontent_multiple
             {
                 self.SelectUpdateAllSelectedcontentsMultiple(element);
             }

@@ -98,7 +98,7 @@ pub fn InspectorInlineDeclarations(tree: &dom::style_document::StyleDocument, in
     use dom::style_document::IStyleDocument;
     let element = tree.Query(index).node;
     let mode = if element.Namespace() == dom::DOMNamespace::kHTML
-        && tree.Root().mode != dom::persistent_document::CompatibilityMode::kQuirks
+        && tree.Query(tree.Root()).DocumentInfo().mode != dom::persistent_document::CompatibilityMode::kQuirks
     {
         CSSParserMode::kHTMLStandardMode
     } else {

@@ -196,6 +196,8 @@ pub enum StyleNodeState {
     InHTMLDocument,
     UserValid,
     ImageFallback,
+    LifecycleDirty,
+    RenderBlocked,
     UserInvalid,
 }
 
@@ -232,7 +234,8 @@ impl StyleNodeFlags {
 #[derive(Clone, Copy)]
 enum StateSource<'a> {
     Live(&'a Document, usize),
-    Stored(StyleNodeFlags, &'a [u16]),
+    Document(&'a super::StyleDocumentContext, usize, StyleNodeFlags),
+    Stored(StyleNodeFlags, &'a [u16], &'a ResolvedStyleResources),
 }
 
 /// All borrows end before SetComputedStyle. Read only the states requested
@@ -254,16 +257,82 @@ impl<'a> StyleNodeView<'a> {
         }
     }
 
+    pub(super) fn document_node(
+        context: &'a super::StyleDocumentContext,
+        node: &'a DOMNode,
+        style: Option<&'a ResolvedNodeStyle>,
+        count: usize,
+        flags: StyleNodeFlags,
+    ) -> Self {
+        Self {
+            node: StyleNode(node),
+            style,
+            state: StateSource::Document(context, count, flags),
+        }
+    }
+
+    /// Metadata belongs to the document node. No tree access escapes this view.
+    #[inline]
+    pub fn DocumentInfo(self) -> super::StyleDocumentInfo<'a> {
+        match self.state {
+            StateSource::Live(doc, index) => {
+                assert_eq!(index, doc.Root(), "expected the document node");
+                super::StyleDocumentInfo {
+                    handle: doc.RootHandle(),
+                    node_count: doc.NodeCount(),
+                    mode: doc.GetCompatibilityMode(),
+                    settings: doc.StyleSettings(),
+                    versions: &doc.tree_versions,
+                    caches: &doc.style_caches,
+                }
+            }
+            StateSource::Document(context, count, _) => context.info(self.node.0, count),
+            StateSource::Stored(..) => panic!("expected the document node"),
+        }
+    }
+
     pub fn new(
         node: &'a DOMNode,
         style: Option<&'a ResolvedNodeStyle>,
         flags: StyleNodeFlags,
         text: &'a [u16],
+        resources: &'a ResolvedStyleResources,
     ) -> Self {
         Self {
             node: StyleNode(node),
             style,
-            state: StateSource::Stored(flags, text),
+            state: StateSource::Stored(flags, text, resources),
+        }
+    }
+
+    /// Like the recalc bits, this dependency is monotonic during matching.
+    pub fn RecordScrollbarFontDependency(self) {
+        if let StateSource::Live(doc, index) = self.state {
+            doc.SetScrollbarPseudoElementStylesDependOnFontMetrics(index, true);
+        }
+    }
+
+    pub fn Resources(self) -> &'a ResolvedStyleResources {
+        match self.state {
+            StateSource::Live(doc, index) => doc.ResolvedStyleResourcesFor(index),
+            StateSource::Stored(_, _, resources) => resources,
+            StateSource::Document(context, ..) => &context.no_resources,
+        }
+    }
+
+    pub fn Image(self, source: &str) -> super::StyleImageResource<'a> {
+        match self.state {
+            StateSource::Live(doc, _) => doc.StyleImageFor(source),
+            StateSource::Stored(..) | StateSource::Document(..) => {
+                super::StyleImageResource::Missing
+            }
+        }
+    }
+
+    pub fn FocusForStyle(self) -> super::StyleFocus {
+        match self.state {
+            StateSource::Live(doc, _) => doc.FocusForStyle(),
+            StateSource::Stored(..) | StateSource::Document(..) => Default::default(),
         }
     }
 
@@ -274,7 +343,9 @@ impl<'a> StyleNodeView<'a> {
         crate::Node {
             arena_id: match self.state {
                 StateSource::Live(document, _) => document.ArenaId(),
-                StateSource::Stored(..) => host.Root().handle.ArenaId(),
+                StateSource::Stored(..) | StateSource::Document(..) => {
+                    host.Query(host.Root()).DocumentInfo().handle.ArenaId()
+                }
             },
             node_id: self.node.Id(),
         }
@@ -287,7 +358,14 @@ impl<'a> StyleNodeView<'a> {
 
     /// The popup owns the option style. Borrow only for the duration of
     /// MenuListInnerElement::CustomStyleForLayoutObject.
-    pub fn SelectOptionStyle(&self) -> Option<std::cell::Ref<'a, foundation::Persistent<layout_style::style::computed_style::ComputedStyle>>> {
+    pub fn SelectOptionStyle(
+        &self,
+    ) -> Option<
+        std::cell::Ref<
+            'a,
+            foundation::Persistent<layout_style::style::computed_style::ComputedStyle>,
+        >,
+    > {
         Some(self.node.0.SelectOptionStyleOwner()?.borrow())
     }
 
@@ -302,7 +380,7 @@ impl<'a> StyleNodeView<'a> {
     pub fn CachedDirectionality(&self) -> foundation::TextDirection {
         match self.state {
             StateSource::Live(document, index) => document.CachedDirectionality(index),
-            StateSource::Stored(..) => foundation::TextDirection::kLtr,
+            StateSource::Stored(..) | StateSource::Document(..) => foundation::TextDirection::kLtr,
         }
     }
 
@@ -310,7 +388,7 @@ impl<'a> StyleNodeView<'a> {
     pub fn DirectionalityPresentationalHint(&self) -> Option<foundation::TextDirection> {
         match self.state {
             StateSource::Live(document, index) => document.DirectionalityPresentationalHint(index),
-            StateSource::Stored(..) => None,
+            StateSource::Stored(..) | StateSource::Document(..) => None,
         }
     }
 
@@ -318,7 +396,9 @@ impl<'a> StyleNodeView<'a> {
     pub fn CustomElementState(&self) -> crate::custom_elements::CustomElementState {
         match self.state {
             StateSource::Live(document, index) => document.CustomElementState(index),
-            StateSource::Stored(..) => crate::custom_elements::CustomElementState::Uncustomized,
+            StateSource::Stored(..) | StateSource::Document(..) => {
+                crate::custom_elements::CustomElementState::Uncustomized
+            }
         }
     }
 
@@ -326,7 +406,7 @@ impl<'a> StyleNodeView<'a> {
     pub fn ElementInternalsHasState(&self, name: &str) -> bool {
         match self.state {
             StateSource::Live(document, index) => document.ElementInternalsHasState(index, name),
-            StateSource::Stored(..) => false,
+            StateSource::Stored(..) | StateSource::Document(..) => false,
         }
     }
 
@@ -334,7 +414,7 @@ impl<'a> StyleNodeView<'a> {
     pub fn PartNamesMap(&self) -> Option<&'a DOMPartNamesMap> {
         match self.state {
             StateSource::Live(document, index) => document.PartNamesMap(index),
-            StateSource::Stored(..) => None,
+            StateSource::Stored(..) | StateSource::Document(..) => None,
         }
     }
 
@@ -342,7 +422,7 @@ impl<'a> StyleNodeView<'a> {
     pub fn PseudoElementFacts(&self) -> Option<DOMPseudoElementFacts> {
         match self.state {
             StateSource::Live(document, index) => document.PseudoElementFacts(index),
-            StateSource::Stored(..) => None,
+            StateSource::Stored(..) | StateSource::Document(..) => None,
         }
     }
 
@@ -350,7 +430,7 @@ impl<'a> StyleNodeView<'a> {
     pub fn ShadowPseudoId(&self) -> Option<&'a str> {
         match self.state {
             StateSource::Live(document, index) => document.ShadowPseudoId(index),
-            StateSource::Stored(..) => None,
+            StateSource::Stored(..) | StateSource::Document(..) => None,
         }
     }
 
@@ -358,7 +438,7 @@ impl<'a> StyleNodeView<'a> {
     pub fn ShadowRootMode(&self) -> Option<DOMShadowRootMode> {
         match self.state {
             StateSource::Live(document, index) => document.ShadowRootMode(index),
-            StateSource::Stored(..) => None,
+            StateSource::Stored(..) | StateSource::Document(..) => None,
         }
     }
 
@@ -366,7 +446,7 @@ impl<'a> StyleNodeView<'a> {
     pub fn Has(&self, state: StyleNodeState) -> bool {
         match self.state {
             StateSource::Live(document, index) => live_state(document, index, state),
-            StateSource::Stored(flags, _) => flags.Has(state),
+            StateSource::Stored(flags, ..) | StateSource::Document(_, _, flags) => flags.Has(state),
         }
     }
 }
@@ -377,7 +457,10 @@ fn live_state(doc: &Document, i: usize, state: StyleNodeState) -> bool {
         CustomStyleCallbacks => doc.HasCustomStyleCallbacks(i) || doc.HasDateTimeEditCustomStyle(i),
         Target => doc.CssTarget() == Some(i),
         PictureInPicture => doc.PictureInPictureState().element.get() == Some(doc.NodeHandle(i)),
-        HasInterest => doc.PopupLifecycleState().interest_invokers.get(&doc.Node(i).Id())
+        HasInterest => doc
+            .PopupLifecycleState()
+            .interest_invokers
+            .get(&doc.Node(i).Id())
             .is_some_and(|data| data.state != dom_values::popup_types::InterestState::NoInterest),
         ColorPopupOpen => doc.ColorInputHasOpenedPopup(i),
         Checked => doc.ControlChecked(i),
@@ -440,6 +523,17 @@ fn live_state(doc: &Document, i: usize, state: StyleNodeState) -> bool {
         InHTMLDocument => doc.IsInHTMLDocument(i),
         UserValid => doc.MatchesUserValidityPseudoClass(i, true),
         ImageFallback => doc.Node(i).HTMLImageUsesFallbackContent(),
+        LifecycleDirty => {
+            i == doc.Root()
+                && (doc.Lifecycle().GetState()
+                    < crate::document_lifecycle::LifecycleState::StyleClean
+                    || doc.NeedsSVGUseInstanceUpdate())
+        }
+        RenderBlocked => {
+            i == doc.Root()
+                && !doc.RenderingHasBegun()
+                && doc.GetRenderBlockingResourceManager().is_some()
+        }
         UserInvalid => doc.MatchesUserValidityPseudoClass(i, false),
     }
 }
@@ -453,21 +547,21 @@ impl<'a> StyleNodeView<'a> {
     pub fn AnimationStyles(self) -> &'a StyleSamples {
         match self.state {
             StateSource::Live(doc, _) => doc.AnimationStyles(self.node.Id()),
-            StateSource::Stored(..) => &EMPTY_SAMPLES,
+            StateSource::Stored(..) | StateSource::Document(..) => &EMPTY_SAMPLES,
         }
     }
 
     pub fn TransitionStyles(self) -> &'a StyleSamples {
         match self.state {
             StateSource::Live(doc, _) => doc.TransitionStyles(self.node.Id()),
-            StateSource::Stored(..) => &EMPTY_SAMPLES,
+            StateSource::Stored(..) | StateSource::Document(..) => &EMPTY_SAMPLES,
         }
     }
 
     pub fn AnimationPropertyFlags(self) -> (bool, bool) {
         match self.state {
             StateSource::Live(doc, _) => doc.AnimationPropertyFlags(self.node.Id()),
-            StateSource::Stored(..) => (false, false),
+            StateSource::Stored(..) | StateSource::Document(..) => (false, false),
         }
     }
 
@@ -488,7 +582,7 @@ impl<'a> StyleNodeView<'a> {
     ) -> Option<std::rc::Rc<foundation::Persistent<style_values::TreeScope>>> {
         match self.state {
             StateSource::Live(doc, i) => doc.StyleTreeScope(i),
-            StateSource::Stored(..) => None,
+            StateSource::Stored(..) | StateSource::Document(..) => None,
         }
     }
 }

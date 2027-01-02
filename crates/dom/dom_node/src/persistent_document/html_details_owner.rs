@@ -439,7 +439,7 @@ impl PersistentDocument {
     // revision invalidates this query, so repeated default actions do not walk.
     pub fn HTMLDocumentBaseTarget(&self) -> String {
         if let Some((revision, value)) = self.html_base_target.borrow().as_ref() {
-            if *revision == self.collection_membership_revision && *revision != u64::MAX {
+            if *revision == self.tree_versions.collection_membership_revision && *revision != u64::MAX {
                 return value.clone();
             }
         }
@@ -456,7 +456,7 @@ impl PersistentDocument {
             pending.extend(element.Children().iter().rev().copied());
         }
         *self.html_base_target.borrow_mut() =
-            Some((self.collection_membership_revision, target.clone()));
+            Some((self.tree_versions.collection_membership_revision, target.clone()));
         target
     }
     // Element::GetShadowReferenceTarget, element.cc:1420-1439.

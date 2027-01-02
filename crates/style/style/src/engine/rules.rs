@@ -178,7 +178,7 @@ pub(super) fn UserAgentSheetAppliesToDocument(
         Some(CSSUserAgentStyleSheetRole::kHTML) => namespace == DOMNamespace::kHTML,
         Some(CSSUserAgentStyleSheetRole::kHTMLQuirks) => {
             namespace == DOMNamespace::kHTML
-                && document.Root().mode == CompatibilityMode::kQuirks
+                && document.Query(document.Root()).DocumentInfo().mode == CompatibilityMode::kQuirks
         }
         Some(CSSUserAgentStyleSheetRole::kForcedColors) => {
             namespace == DOMNamespace::kHTML

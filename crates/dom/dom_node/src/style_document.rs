@@ -3,38 +3,117 @@
 //! to the current document. Keep handles, not indices, across documents.
 
 use crate::persistent_document::ResolvedNodeStyle;
+use crate::persistent_document::ResolvedStyleResources;
+use crate::style_state::{StyleDependencies, StyleState, StyleUpdateImpact, StyleUpdateStats};
 pub use crate::style_state::{StyleDirtyNode, StyleDirtyTraverser};
-use crate::style_state::{StyleState, StyleUpdateImpact};
 use crate::Document;
+use foundation::Persistent;
+use layout_style::style::computed_style::ComputedStyle;
+use layout_style::style::computed_style_constants::PseudoId;
+
+pub type StyleDocument = dyn IStyleDocument;
+
+/// External changes that can invalidate matching before a traversal starts.
+pub enum StyleInvalidationScope {
+    All,
+    FontMetrics,
+}
+
+/// Synchronize the author collection before selecting active sheets.
+pub enum StyleSheetUpdate<'a> {
+    Parsed(Vec<cssom::CSSStyleSheet>),
+    LiveEdits(&'a mut dyn FnMut(&cssom::CSSStyleSheet) -> Option<cssom::CSSStyleSheet>),
+}
+
+/// A computed style or a change to one of its retained parts. Retaining the
+/// old style still completes element recalc (display lock and overscroll).
+pub enum ComputedStyleChange {
+    Resolved(ResolvedNodeStyle, Option<StyleUpdateImpact>),
+    Retain,
+    Clear,
+    Viewport(Persistent<ComputedStyle>),
+    OverscrollParent(Persistent<ComputedStyle>),
+    Resources(ResolvedStyleResources),
+}
+
 mod sheets;
 pub use sheets::StyleSheetCollection;
 
+/// The canonical DOM counters. Exhaustion permanently disables cache reuse.
+#[derive(Default)]
+pub(crate) struct StyleTreeVersions {
+    pub(crate) dom_tree_version: std::cell::Cell<u64>,
+    pub(crate) collection_membership_revision: u64,
+    pub(crate) selector_filter_generation: u64,
+}
+
+impl StyleTreeVersions {
+    pub(crate) fn membership(&self, root: crate::Node) -> Option<(crate::Node, u64)> {
+        (self.collection_membership_revision != u64::MAX)
+            .then_some((root, self.collection_membership_revision))
+    }
+
+    pub(crate) fn filter(&self, root: crate::Node) -> Option<(crate::Node, u64)> {
+        (self.collection_membership_revision != u64::MAX
+            && self.selector_filter_generation != u64::MAX)
+            .then_some((root, self.selector_filter_generation))
+    }
+}
+
 /// Identity and document settings shared by every element of the tree.
 #[derive(Clone, Copy)]
-pub struct StyleRoot<'a> {
-    pub index: usize,
+pub struct StyleDocumentInfo<'a> {
     pub handle: crate::Node,
     pub node_count: usize,
     pub mode: crate::persistent_document::CompatibilityMode,
     pub settings: &'a crate::persistent_document::StyleSettings,
+    pub caches: &'a StyleCacheAllocators,
+    versions: &'a StyleTreeVersions,
 }
 
-/// StyleSheets lends its collection. Only Active() enumerates the scoped
-/// candidates, and only on a cache miss.
+impl StyleDocumentInfo<'_> {
+    pub fn DomTreeVersion(&self) -> u64 {
+        self.versions.dom_tree_version.get()
+    }
+
+    pub fn CollectionMembershipKey(&self) -> Option<(crate::Node, u64)> {
+        self.versions.membership(self.handle)
+    }
+
+    pub fn SelectorFilterKey(&self) -> Option<(crate::Node, u64)> {
+        self.versions.filter(self.handle)
+    }
+}
+
+/// One contract for the whole pass. Root and Traverse return only indices.
+/// Query the document node for compatibility mode, identity and settings.
+/// Borrowing StyleSheets does not enumerate the active collection.
 pub trait IStyleDocument {
     fn GetDirtyTraverser(&self) -> StyleDirtyTraverser<'_>;
+    fn InvalidateStyle(&mut self, cause: StyleInvalidationScope);
+    fn SetUserActionTargets(
+        &mut self,
+        hover: Option<crate::Element>,
+        active: Option<crate::Element>,
+    );
     /// Acknowledge a completed style pass. Layout and paint have separate dirty sets.
-    fn ClearDirty(&mut self);
+    fn ClearDirty(
+        &mut self,
+        stats: StyleUpdateStats,
+        impact: StyleUpdateImpact,
+        dependencies: Option<StyleDependencies>,
+    );
     fn StyleSheets(&self) -> StyleSheetCollection<'_>;
-    fn Root(&self) -> StyleRoot<'_>;
+    fn SetStyleSheet(&mut self, update: StyleSheetUpdate<'_>);
+    fn Root(&self) -> usize;
     fn Traverse(&self, index: usize, relation: StyleRelation<'_>) -> StyleNodes<'_>;
     fn Query(&self, index: usize) -> StyleNodeView<'_>;
     fn SetComputedStyle(
         &mut self,
         index: usize,
-        style: Option<ResolvedNodeStyle>,
-        impact: Option<StyleUpdateImpact>,
-    );
+        change: ComputedStyleChange,
+        ensure: bool,
+    ) -> Option<(usize, Persistent<ComputedStyle>)>;
 }
 
 /// DOM relatives and distribution edges are separate. A selector walks DOM
@@ -130,8 +209,42 @@ impl IStyleDocument for Document {
         self.StyleState().DirtyTraverser(self)
     }
 
-    fn ClearDirty(&mut self) {
-        self.StyleStateMut().ClearStyleDirty();
+    fn InvalidateStyle(&mut self, cause: StyleInvalidationScope) {
+        match cause {
+            StyleInvalidationScope::All => self.InvalidateAllStyles(),
+            StyleInvalidationScope::FontMetrics => {
+                self.InvalidateStylesForFontMetrics();
+            }
+        }
+    }
+
+    fn SetUserActionTargets(
+        &mut self,
+        hover: Option<crate::Element>,
+        active: Option<crate::Element>,
+    ) {
+        Document::SetUserActionTargets(self, hover, active);
+    }
+
+    fn ClearDirty(
+        &mut self,
+        stats: StyleUpdateStats,
+        impact: StyleUpdateImpact,
+        dependencies: Option<StyleDependencies>,
+    ) {
+        self.StyleStateMut()
+            .FinishStyleUpdate(stats, impact, dependencies);
+    }
+
+    fn SetStyleSheet(&mut self, update: StyleSheetUpdate<'_>) {
+        match update {
+            StyleSheetUpdate::Parsed(sheets) => {
+                for sheet in sheets {
+                    self.AppendStyleSheet(sheet);
+                }
+            }
+            StyleSheetUpdate::LiveEdits(materialize) => self.CommitCSSOMEdits(materialize),
+        }
     }
 
     fn StyleSheets(&self) -> StyleSheetCollection<'_> {
@@ -139,14 +252,8 @@ impl IStyleDocument for Document {
     }
 
     #[inline]
-    fn Root(&self) -> StyleRoot<'_> {
-        StyleRoot {
-            index: Document::Root(self),
-            handle: self.RootHandle(),
-            node_count: self.NodeCount(),
-            mode: self.GetCompatibilityMode(),
-            settings: self.StyleSettings(),
-        }
+    fn Root(&self) -> usize {
+        Document::Root(self)
     }
 
     #[inline]
@@ -231,33 +338,97 @@ impl IStyleDocument for Document {
     fn SetComputedStyle(
         &mut self,
         index: usize,
-        style: Option<ResolvedNodeStyle>,
-        impact: Option<StyleUpdateImpact>,
-    ) {
-        match (style, impact) {
-            (Some(style), Some(impact)) => self.SetResolvedStyleWithImpact(index, style, impact),
-            (Some(style), None) => self.SetResolvedStyle(index, style),
-            (None, _) => self.ClearResolvedStyle(index),
+        change: ComputedStyleChange,
+        ensure: bool,
+    ) -> Option<(usize, Persistent<ComputedStyle>)> {
+        use ComputedStyleChange::*;
+        let cleared = matches!(change, Clear);
+        match change {
+            Resolved(style, Some(impact)) => self.SetResolvedStyleWithImpact(index, style, impact),
+            Resolved(style, None) => self.SetResolvedStyle(index, style),
+            Retain => {}
+            Clear => self.ClearResolvedStyle(index),
+            Viewport(style) => {
+                debug_assert_eq!(index, self.Root());
+                self.SetViewportStyle(style);
+                return None;
+            }
+            OverscrollParent(style) => {
+                self.SetOverscrollAreaParentStyle(index, Some(style));
+                return None;
+            }
+            Resources(resources) => {
+                self.SetResolvedStyleResources(index, resources);
+                return None;
+            }
         }
+        if self.Node(index).Type() != crate::DOMNodeType::kElement {
+            return None;
+        }
+        // Blink Element::RecalcOwnStyle, element.cc:5725-5752. A generated
+        // parent is styled after the exclusive element borrow ends.
+        let kind = PseudoId::kPseudoIdOverscrollAreaParent;
+        if cleared && self.GeneratedPseudoElement(index, kind).is_some() {
+            self.SetOverscrollAreaParentStyle(index, None);
+        }
+        self.DisplayLockDidStyleSelf(index);
+        if cleared || ensure {
+            return None;
+        }
+        self.OverscrollDidStyleSelf(index);
+        let pseudo = self.GeneratedPseudoElement(index, kind);
+        if self.GetOverscrollContainer(index).is_none() {
+            if pseudo.is_some() {
+                self.SetOverscrollAreaParentStyle(index, None);
+            }
+            return None;
+        }
+        let parent = self
+            .ResolvedStyleFor(index)
+            .expect("overscroll area style")
+            .computed_style_owner
+            .clone();
+        let pseudo = pseudo
+            .unwrap_or_else(|| self.EnsureGeneratedPseudoElement(index, kind, parent.clone()));
+        Some((pseudo, parent))
     }
 }
 
 mod resources;
 pub use resources::*;
-mod owner;
-pub use owner::*;
+mod context;
+pub use context::StyleDocumentContext;
 
 impl IStyleDocument for crate::DOM {
     fn GetDirtyTraverser(&self) -> StyleDirtyTraverser<'_> {
         self.GetDocument().GetDirtyTraverser()
     }
-    fn ClearDirty(&mut self) {
-        self.GetDocumentMut().ClearDirty();
+    fn InvalidateStyle(&mut self, cause: StyleInvalidationScope) {
+        self.GetDocumentMut().InvalidateStyle(cause);
+    }
+    fn SetUserActionTargets(
+        &mut self,
+        hover: Option<crate::Element>,
+        active: Option<crate::Element>,
+    ) {
+        self.GetDocumentMut().SetUserActionTargets(hover, active);
+    }
+    fn ClearDirty(
+        &mut self,
+        stats: StyleUpdateStats,
+        impact: StyleUpdateImpact,
+        dependencies: Option<StyleDependencies>,
+    ) {
+        self.GetDocumentMut()
+            .ClearDirty(stats, impact, dependencies);
+    }
+    fn SetStyleSheet(&mut self, update: StyleSheetUpdate<'_>) {
+        self.GetDocumentMut().SetStyleSheet(update)
     }
     fn StyleSheets(&self) -> StyleSheetCollection<'_> {
         IStyleDocument::StyleSheets(self.GetDocument())
     }
-    fn Root(&self) -> StyleRoot<'_> {
+    fn Root(&self) -> usize {
         IStyleDocument::Root(self.GetDocument())
     }
     fn Traverse(&self, index: usize, relation: StyleRelation<'_>) -> StyleNodes<'_> {
@@ -269,19 +440,20 @@ impl IStyleDocument for crate::DOM {
     fn SetComputedStyle(
         &mut self,
         index: usize,
-        style: Option<ResolvedNodeStyle>,
-        impact: Option<StyleUpdateImpact>,
-    ) {
-        self.GetDocumentMut().SetComputedStyle(index, style, impact)
+        change: ComputedStyleChange,
+        ensure: bool,
+    ) -> Option<(usize, Persistent<ComputedStyle>)> {
+        self.GetDocumentMut()
+            .SetComputedStyle(index, change, ensure)
     }
 }
 
 // Shared projections of the borrowed tree. None of these require a
 // separate host implementation or another entry in the document vtable.
-impl dyn IStyleDocumentOwner {
+impl dyn IStyleDocument {
     #[inline]
     pub fn FindNodeById(&self, id: u64) -> Option<usize> {
-        self.Traverse(self.Root().index, StyleRelation::NodeId(id))
+        self.Traverse(self.Root(), StyleRelation::NodeId(id))
             .First()
     }
 
@@ -298,7 +470,7 @@ impl dyn IStyleDocumentOwner {
     }
 
     pub fn DocumentElement(&self) -> Option<usize> {
-        self.Traverse(self.Root().index, StyleRelation::Children)
+        self.Traverse(self.Root(), StyleRelation::Children)
             .AsSlice()
             .iter()
             .copied()
@@ -323,7 +495,7 @@ impl dyn IStyleDocumentOwner {
     pub fn TreeScopeRoot(&self, node: usize) -> usize {
         self.Traverse(node, StyleRelation::TreeScopeRoot)
             .First()
-            .unwrap_or_else(|| self.Root().index)
+            .unwrap_or_else(|| self.Root())
     }
 
     pub fn OwnerShadowHost(&self, node: usize) -> Option<usize> {

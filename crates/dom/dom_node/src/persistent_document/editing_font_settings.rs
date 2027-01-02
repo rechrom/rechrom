@@ -4,6 +4,7 @@
 use super::*;
 /// Settings read by Style. The document owns the only live copy.
 pub struct StyleSettings {
+    pub select_source_features: DOMSelectSourceFeatures,
     pub default_font_size: f32,
     pub default_fixed_font_size: f32,
     pub text_areas_are_resizable: bool,
@@ -15,6 +16,7 @@ pub struct StyleSettings {
 impl Default for StyleSettings {
     fn default() -> Self {
         Self {
+            select_source_features: Default::default(),
             default_font_size: 16.,
             default_fixed_font_size: 13.,
             text_areas_are_resizable: true,

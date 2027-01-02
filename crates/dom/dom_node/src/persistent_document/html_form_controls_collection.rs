@@ -70,7 +70,7 @@ impl FormControlsCollection {
 impl PersistentDocument {
     fn FormControlsCollection(&self, form: usize) -> Rc<FormControlsCollection> {
         let key = self.Node(form).Id();
-        let revision = self.collection_membership_revision;
+        let revision = self.tree_versions.collection_membership_revision;
         if revision != u64::MAX {
             if let Some((version, items)) = self.form_collection_state.borrow().controls.get(&key) {
                 if *version == revision {

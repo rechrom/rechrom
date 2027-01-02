@@ -3,6 +3,7 @@
 //! pending bit, a parser allocator or a scope never collects active sheets.
 //! Blink StyleSheetCollection::PrepareUpdateActiveStyleSheets and
 //! ScopedStyleResolver::ImplicitScopeTrigger.
+use super::{CSSParserEnvironment, StyleDocumentContext};
 use crate::Document;
 use cssom::{CSSStyleSheet, StyleSheetAllocators};
 
@@ -11,9 +12,7 @@ enum Source<'a> {
     Native(&'a Document),
     Single {
         root: usize,
-        sheets: &'a [CSSStyleSheet],
-        allocators: &'a StyleSheetAllocators,
-        pending: bool,
+        context: &'a StyleDocumentContext,
     },
 }
 
@@ -51,18 +50,15 @@ impl<'a> StyleSheetCollection<'a> {
     }
 
     /// The caller supplies active sheets in cascade order for a single tree.
-    pub fn new(
-        root: usize,
-        sheets: &'a [CSSStyleSheet],
-        allocators: &'a StyleSheetAllocators,
-        pending: bool,
-    ) -> Self {
-        Self(Source::Single {
-            root,
-            sheets,
-            allocators,
-            pending,
-        })
+    pub fn new(root: usize, context: &'a StyleDocumentContext) -> Self {
+        Self(Source::Single { root, context })
+    }
+
+    pub fn ParserEnvironment(self) -> CSSParserEnvironment<'a> {
+        match self.0 {
+            Source::Native(document) => document.CSSParserEnvironment(),
+            Source::Single { context, .. } => context.parser_environment(),
+        }
     }
 
     /// Called only on an active-sheet cache miss. Keep one entry for each
@@ -73,28 +69,28 @@ impl<'a> StyleSheetCollection<'a> {
             Source::Native(document) => {
                 ActiveSheets::Scoped(document.ActiveStyleSheetsWithTreeScopes().into_iter())
             }
-            Source::Single { root, sheets, .. } => ActiveSheets::Single(root, sheets.iter()),
+            Source::Single { root, context } => ActiveSheets::Single(root, context.sheets.iter()),
         }
     }
 
     pub fn Registered(self) -> &'a [CSSStyleSheet] {
         match self.0 {
             Source::Native(document) => document.StyleSheets(None),
-            Source::Single { sheets, .. } => sheets,
+            Source::Single { context, .. } => &context.sheets,
         }
     }
 
     pub fn Allocators(self) -> &'a StyleSheetAllocators {
         match self.0 {
             Source::Native(document) => document.StyleSheetAllocators(),
-            Source::Single { allocators, .. } => allocators,
+            Source::Single { context, .. } => &context.sheet_allocator,
         }
     }
 
     pub fn HasPendingEdits(self) -> bool {
         match self.0 {
             Source::Native(document) => document.HasPendingCSSOMEdits(),
-            Source::Single { pending, .. } => pending,
+            Source::Single { context, .. } => context.pending,
         }
     }
 

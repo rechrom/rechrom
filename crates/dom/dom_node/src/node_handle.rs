@@ -56,10 +56,10 @@ impl Node {
     /// another arena or the node is gone.
     pub fn StyleIndex(self, document: &crate::style_document::StyleDocument) -> Option<usize> {
         let root = document.Root();
-        if root.handle.ArenaId() != self.ArenaId() {
+        if document.Query(root).DocumentInfo().handle.ArenaId() != self.ArenaId() {
             return None;
         }
-        document.Traverse(root.index, crate::style_document::StyleRelation::NodeId(self.Id())).First()
+        document.Traverse(root, crate::style_document::StyleRelation::NodeId(self.Id())).First()
     }
 
     pub fn Index(self, document: &PersistentDocument) -> Option<usize> {

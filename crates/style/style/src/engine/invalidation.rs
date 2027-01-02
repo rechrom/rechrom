@@ -421,7 +421,7 @@ impl DocumentStyleEngine {
     ) -> RuleCandidateIndex {
         let mut trace = browser_tracing::span("style_rules", "StyleEngine.BuildRuleCandidateIndex");
         trace.set("sheets", sheets.len() as f64);
-        let quirks = document.Root().mode == CompatibilityMode::kQuirks;
+        let quirks = document.Query(document.Root()).DocumentInfo().mode == CompatibilityMode::kQuirks;
         let mut index = RuleCandidateIndex {
             targets: std::array::from_fn(|_| RuleCandidateBuckets::default()),
             locations: Vec::new(),
@@ -548,12 +548,12 @@ impl DocumentStyleEngine {
         let values = DocumentMediaValues::new(document, media);
         let evaluator = crate::media_queries::MediaQueryEvaluator::new(&values);
         let mut matches = vec![];
-        let document_scope = document.TreeScopeRoot(index) == document.Root().index;
+        let document_scope = document.TreeScopeRoot(index) == document.Root();
         if document_scope && self.rule_candidate_index.is_none() {
             self.rule_candidate_index = Some(self.BuildRuleCandidateIndex(document, sheets));
         }
         let had_index = document_scope && self.rule_candidate_index.is_some();
-        let quirks = document.Root().mode == CompatibilityMode::kQuirks;
+        let quirks = document.Query(document.Root()).DocumentInfo().mode == CompatibilityMode::kQuirks;
         let work = if had_index {
             let candidate_index = self.rule_candidate_index.as_ref().unwrap();
             candidate_index

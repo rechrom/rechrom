@@ -1076,7 +1076,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                 // subject-feature scan; every other pseudo change stays on the
                 // set-based route above and never walks the document.
                 if whole_scope || !buckets.is_empty() {
-                    let quirks = document.Root().mode == CompatibilityMode::kQuirks;
+                    let quirks = document.Query(document.Root()).DocumentInfo().mode == CompatibilityMode::kQuirks;
                     for index in ConnectedElements(document) {
                         if whole_scope
                             || buckets
@@ -1234,7 +1234,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
         // already invalidate their exposed TreeScopes above.
         let mut svg_instance_dependents = 0;
         if !all_dirty {
-            for index in document.Query(document.Root().index).SVGInstances() {
+            for index in document.Query(document.Root()).SVGInstances() {
                 if ConnectedElement(document, index)
                     && document
                         .Traverse(index, StyleRelation::CorrespondingSVGElement).First()
