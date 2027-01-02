@@ -36,31 +36,18 @@ pub fn SvgTransformToPixelSnappedBorderBox(
         return None;
     }
     let viewport = fragment.GetLayoutObject()?.PaintSvgViewport()?;
-    let pixel_snap_scale = if pixel_snap_scale.is_finite() && pixel_snap_scale > 0.0 {
-        pixel_snap_scale
-    } else {
-        1.0
-    };
-    // Chromium snaps this rect after effective zoom/device scale has entered
-    // layout coordinates. Rechrom retains CSS paint coordinates, so project
-    // through the same artifact-to-device scale as every other pixel-snapped
-    // paint rect.
-    let snapped_x = SnapToPixel(paint_offset.x, pixel_snap_scale);
-    let snapped_y = SnapToPixel(paint_offset.y, pixel_snap_scale);
-    let snap_size = |size: f64, location: f64| {
-        let mut snapped = SnapToPixel(location + size, pixel_snap_scale)
-            - SnapToPixel(location, pixel_snap_scale);
-        // foundation/blink_geometry/geometry/layout_unit.h:807-815.
-        // Keep a non-trivial LayoutUnit extent from disappearing when both
-        // edges round to the same CSS pixel.
-        if snapped == 0.0 && size.abs() * pixel_snap_scale > 4.0 / 64.0 {
-            snapped = size.signum() / pixel_snap_scale;
-        }
-        snapped
-    };
-    let snapped_width = snap_size(fragment.ViewSize().width, paint_offset.x);
-    let snapped_height = snap_size(fragment.ViewSize().height, paint_offset.y);
-    let mut offset_to_border_box = TranslationTransform(snapped_x, snapped_y);
+    let snapped = PixelSnappedRect(
+        &PaintRect {
+            x: paint_offset.x,
+            y: paint_offset.y,
+            width: fragment.ViewSize().width,
+            height: fragment.ViewSize().height,
+        },
+        pixel_snap_scale,
+    );
+    let snapped_width = snapped.width;
+    let snapped_height = snapped.height;
+    let mut offset_to_border_box = TranslationTransform(snapped.x, snapped.y);
     if fragment.ViewSize().width != 0.0 && fragment.ViewSize().height != 0.0 {
         let scale = if viewport.is_document_element {
             Some((
@@ -797,26 +784,37 @@ pub fn ResolveChildGeometryOrigin(
     }
 }
 
-pub fn SnapToPixel(value: f64, scale: f64) -> f64 {
-    let scale = if scale.is_finite() && scale > 0.0 {
+fn PixelSnapScale(scale: f64) -> f64 {
+    if scale.is_finite() && scale > 0.0 {
         scale
     } else {
         1.0
-    };
+    }
+}
+
+pub fn SnapToPixel(value: f64, scale: f64) -> f64 {
+    let scale = PixelSnapScale(scale);
     (value * scale + 0.5).floor() / scale
 }
 
-/// ToPixelSnappedRect of a local rect, at the device `scale`.
+/// core/layout/geometry/physical_rect.h:157-167,228-230,
+/// core/paint/box_painter_base.cc:1043,1251. Blink snaps the offset and
+/// the size in device space. Rechrom retains CSS paint coordinates, so
+/// project the local rect through the device scale before snapping.
 pub fn PixelSnappedRect(rect: &PaintRect, scale: f64) -> PaintRect {
-    let left = SnapToPixel(rect.x, scale);
-    let top = SnapToPixel(rect.y, scale);
-    let right = SnapToPixel(rect.x + rect.width, scale);
-    let bottom = SnapToPixel(rect.y + rect.height, scale);
+    let scale = PixelSnapScale(scale);
+    let unit = |value: f64| foundation::LayoutUnit::FromDoubleRound(value * scale);
+    let snapped = foundation::ToPixelSnappedRect(foundation::PhysicalRect::from_units(
+        unit(rect.x),
+        unit(rect.y),
+        unit(rect.width),
+        unit(rect.height),
+    ));
     PaintRect {
-        x: left,
-        y: top,
-        width: right - left,
-        height: bottom - top,
+        x: snapped.x() as f64 / scale,
+        y: snapped.y() as f64 / scale,
+        width: snapped.width() as f64 / scale,
+        height: snapped.height() as f64 / scale,
     }
 }
 
@@ -1065,4 +1063,32 @@ pub(crate) fn ResolveFilterImages(
     // record layers; a pending mask stays an empty/transparent reflected
     // branch and can never become the visually much stronger unmasked form.
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thin_boxes_snap_their_size_at_the_device_scale() {
+        let rect = PaintRect {
+            x: -0.5,
+            y: 34.5,
+            width: 4.0 / 64.0,
+            height: 0.5,
+        };
+        let snapped = PixelSnappedRect(&rect, 1.0);
+        assert_eq!((snapped.x, snapped.y), (0.0, 35.0));
+        assert_eq!((snapped.width, snapped.height), (0.0, 1.0));
+
+        let rect = PaintRect {
+            width: 5.0 / 64.0,
+            height: 0.0,
+            ..rect
+        };
+        let snapped = PixelSnappedRect(&rect, 1.0);
+        assert_eq!((snapped.width, snapped.height), (1.0, 0.0));
+        let snapped = PixelSnappedRect(&rect, 2.0);
+        assert_eq!((snapped.width, snapped.height), (0.5, 0.0));
+    }
 }

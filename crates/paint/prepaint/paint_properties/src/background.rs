@@ -189,23 +189,6 @@ fn ResolveClampedHeightForRatio(width: f64, natural_size: Size) -> f64 {
     }
 }
 
-fn PixelSnappedSize(rect: &PaintRect) -> Size {
-    // LayoutUnit::SnapSizeToPixel preserves a non-zero size once the fixed
-    // point magnitude exceeds four raw units (4 / 64 CSS px).
-    let snap = |size: f64, origin: f64| {
-        let result = (origin.fract() + size).round() - origin.fract().round();
-        if result == 0.0 && size.abs() > 4.0 / 64.0 {
-            size.signum()
-        } else {
-            result
-        }
-    };
-    Size {
-        width: snap(rect.width, rect.x).max(0.0),
-        height: snap(rect.height, rect.y).max(0.0),
-    }
-}
-
 pub fn ResolveBackgroundTileSize(
     layer: &BackgroundImageLayer,
     positioning_area: &PaintRect,
@@ -234,7 +217,7 @@ pub fn ResolveBackgroundTileSize(
         panic!("explicit background size must be finite and non-negative");
     }
 
-    let snapped_positioning_size = PixelSnappedSize(positioning_area);
+    let snapped_positioning_size = crate::PixelSnappedRect(positioning_area, 1.0);
     let mut width = positioning_area.width;
     let mut height = positioning_area.height;
     // Fixed and percentage components are additive for calculated lengths.
@@ -431,7 +414,7 @@ pub fn ResolveBackgroundTile(
         .repeat_rule_y
         .unwrap_or(LegacyRule(layer.repeat, false));
     let original_size = tile_size;
-    let snapped_positioning_size = PixelSnappedSize(positioning_area);
+    let snapped_positioning_size = crate::PixelSnappedRect(positioning_area, 1.0);
     // Chromium computes both available extents before either round axis mutates
     // the tile. Repeat/no-repeat resolve against the unsnapped extent; round
     // resolves against the snapped extent. An orthogonal auto-size change does
