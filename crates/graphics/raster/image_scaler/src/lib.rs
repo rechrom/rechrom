@@ -14,25 +14,6 @@ use std::io;
 
 pub struct ImageScalerEngine;
 
-// A Chromium mip target rounds each axis up, while Skia's generated mip chain
-// halves each axis.  Only request a mip when both axes land on the same exact
-// power-of-two level.  Otherwise mip-nearest can select a smaller allocation
-// (for example 247 -> 123) and then enlarge it to Chromium's 124px target.
-fn IsExactMipScale(source_size: Size, target_size: Size) -> bool {
-    if source_size.width() <= 0
-        || source_size.height() <= 0
-        || target_size.width() <= 0
-        || target_size.height() <= 0
-        || source_size.width() % target_size.width() != 0
-        || source_size.height() % target_size.height() != 0
-    {
-        return false;
-    }
-    let width_scale = source_size.width() / target_size.width();
-    let height_scale = source_size.height() / target_size.height();
-    width_scale == height_scale && width_scale > 1 && (width_scale as u32).is_power_of_two()
-}
-
 // Source: cc/tiles/software_image_decode_cache_utils.cc:189-263.
 impl IImageScaler for ImageScalerEngine {
     fn ScaleImage(
@@ -81,15 +62,12 @@ impl IImageScaler for ImageScalerEngine {
             SkAlphaType::kPremul_SkAlphaType,
         );
         let target_pixmap = SkPixmap::new(&target_info, target.as_mut_ptr(), target_row_bytes);
-        // Source PaintFlags::FilterQualityToSkSamplingOptions(kMedium). Chromium's
-        // rounded-up cache dimensions can sit between generated mip levels; use
-        // the bilinear component directly for that case instead of selecting a
-        // smaller mip and scaling it back up.
-        let sampling = if IsExactMipScale(source_rect.size(), target_size) {
-            SkSamplingOptions::with_filter_mipmap(SkFilterMode::kLinear, SkMipmapMode::kNearest)
-        } else {
-            SkSamplingOptions::with_filter(SkFilterMode::kLinear)
-        };
+        // cc/tiles/software_image_decode_cache_utils.cc:251-262 and
+        // cc/paint/paint_flags.cc:172-176,193-197. Always pass kMedium.
+        // SkMipmapAccessor selects the level from the actual inverse scale,
+        // including when the cache rounded the target dimensions up.
+        let sampling =
+            SkSamplingOptions::with_filter_mipmap(SkFilterMode::kLinear, SkMipmapMode::kNearest);
         // The lengths match the N32 layouts and the mutable destination is
         // exclusive for the lifetime of both pixmaps and the synchronous draw.
         if !unsafe { source_subset.scalePixels(&target_pixmap, &sampling) }
@@ -159,11 +137,23 @@ mod tests {
     }
 
     #[test]
-    fn exact_mip_scale_rejects_rounded_up_axes() {
-        assert!(IsExactMipScale(Size::new(160, 56), Size::new(80, 28)));
-        assert!(IsExactMipScale(Size::new(234, 60), Size::new(117, 30)));
-        assert!(IsExactMipScale(Size::new(160, 64), Size::new(40, 16)));
-        assert!(!IsExactMipScale(Size::new(247, 64), Size::new(124, 32)));
-        assert!(!IsExactMipScale(Size::new(247, 64), Size::new(62, 16)));
+    fn rounded_cache_size_still_uses_the_intermediate_mip() {
+        // An opaque black 16x9 image with a white top row, drawn at 4x3
+        // in Chromium. The 8x4 mip retains the line. Sampling level zero
+        // directly misses it, and going to 4x2 attenuates it too much.
+        let mut source = [[0u8, 0, 0, 255]; 16 * 9];
+        source[..16].fill([255; 4]);
+        let mut target = [[0u8; 4]; 4 * 3];
+        ImageScalerEngine
+            .ScaleImage(
+                source.as_flattened(),
+                Size::new(16, 9),
+                Rect::FromXYWH(0, 0, 16, 9),
+                target.as_flattened_mut(),
+                Size::new(4, 3),
+            )
+            .unwrap();
+        assert_eq!(target[..4], [[53, 53, 53, 255]; 4]);
+        assert_eq!(target[4..], [[0, 0, 0, 255]; 8]);
     }
 }
