@@ -766,7 +766,10 @@ edges with `Traverse`, borrow nodes with
 `Query` and publish or clear styles with `SetComputedStyle`. Publish parents
 before their descendants. Keep borrows local, preserve sibling order, shadow
 scopes and slot fallback. Call `ClearDirty` only after a successful pass.
-The document retains changed layout IDs until layout consumes them. Merge
+The document retains changed layout IDs until layout consumes them. Only
+the DOM host and its layout-tree implementation access raw `StyleState` in
+production. Use `GetDirtyTraverser()` for pending style inputs. Ask the
+document about pending layout work and scoped counter styles. Merge
 animation changes across font retries before dispatch.
 Outside `crates/style` code names only these doors, their values
 and the `style::{embedder, mutation, queries}` and value topics (`style::testing` in

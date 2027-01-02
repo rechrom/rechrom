@@ -5954,6 +5954,18 @@ impl PersistentDocument {
         crate::Node { arena_id: scope.arena_id, node_id: scope.node_id }.Index(self)
     }
 
+    /// LayoutCounter::NullableCounterStyle (layout_counter.cc:112). Look
+    /// up the published definitions from the declaring sheet's tree scope.
+    pub fn FindCounterStyle(
+        &self,
+        name: &foundation::AtomicString,
+        scope: Option<&style_values::TreeScope>,
+    ) -> Option<foundation::Persistent<layout_style::style::counter_style::CounterStyle>> {
+        let styles = self.style_state.counter_styles.as_ref()?;
+        let root = self.StyleTreeScopeRoot(scope)?;
+        styles.FindCounterStyle(self.LiveNodeAt(root), name)
+    }
+
     /// The current ordinary-tree root is distinct from retained TreeScope.
     /// Connectivity and TreeScope element registration use this live relation.
     fn TreeRoot(&self, node: usize) -> usize {
@@ -12197,6 +12209,18 @@ impl PersistentDocument {
     }
     pub fn StyleState(&self) -> &crate::style_state::StyleState {
         &self.style_state
+    }
+    /// Document::UpdateStyleAndLayoutTree (document.cc:2625-2672).
+    /// The layout-tree host consumes these queues after style publication.
+    pub fn HasPendingLayoutTreeUpdate(&self) -> bool {
+        let state = &self.style_state;
+        state.layout_inputs_require_tree
+            || !state.layout_tree_roots.is_empty()
+            || !state.layout_reattach_nodes.is_empty()
+            || !state.layout_style_nodes.is_empty()
+            || self.HasPendingGeometryInputs()
+            || self.HasLayoutTreeDetachments()
+            || self.HasPendingSVGResourceInvalidations()
     }
     /// Element state a LayoutObject reads from its node is pending for the
     /// next layout-tree update: Element::AttributeChanged and the resource

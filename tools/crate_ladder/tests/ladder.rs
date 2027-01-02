@@ -2034,18 +2034,22 @@ fn crate_rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+fn is_test_source(file: &Path) -> bool {
+    let name = file.file_name().unwrap().to_string_lossy();
+    file.components().any(|c| c.as_os_str() == "tests")
+        || name == "tests.rs"
+        || name.ends_with("_tests.rs")
+        || name.ends_with("_test.rs")
+        || declared_under_cfg_test(file)
+}
+
 /// Records in `found` every path in `file` that names the facade crate
 /// `krate` through a root segment `allowed(segment, in_test)` rejects.
 fn check_facade_names(file: &Path, krate: &str, allowed: &dyn Fn(&str, bool) -> bool, found: &mut Vec<String>) {
     let module = format!("mod {krate}");
     let prefix = format!("{krate}::");
     let text = std::fs::read_to_string(file).expect("read Rust source");
-    let name = file.file_name().unwrap().to_string_lossy();
-    let test_file = file.components().any(|c| c.as_os_str() == "tests")
-        || name == "tests.rs"
-        || name.ends_with("_tests.rs")
-        || name.ends_with("_test.rs")
-        || declared_under_cfg_test(file);
+    let test_file = is_test_source(file);
     // Rust line comments may cite anything; code may not name it.
     let lines: Vec<&str> = text.lines().map(|line| line.split("//").next().unwrap_or("")).collect();
 
@@ -2336,6 +2340,36 @@ fn manifest_path_deps(manifest: &Path) -> (String, Vec<PathBuf>) {
 fn style_three_doors() {
     let style_root = normalize(&root().join("crates/style"));
     let mut violations = Vec::new();
+
+    // A caller can bypass the facade without depending on Style at all.
+    // Only the document and its layout-tree host own the raw update queues.
+    let node_host = root().join("crates/dom/dom_node/src");
+    let layout_host = root().join("crates/dom/dom/src/layout_mapping");
+    for top in ["crates", "apps", "devtools", "tools"] {
+        let mut sources = Vec::new();
+        all_rust_files(&root().join(top), &mut sources);
+        for file in sources {
+            if file.starts_with(&node_host) || file.starts_with(&layout_host) {
+                continue;
+            }
+            let text = std::fs::read_to_string(&file).expect("read Rust source");
+            if !text.contains("StyleState")
+                || is_test_source(&file)
+                || file.parent().is_some_and(declared_under_cfg_test)
+            {
+                continue;
+            }
+            let code = text.lines().map(strip_rust_line_comment).collect::<Vec<_>>().join("\n");
+            for (number, code) in blank_rust_strings(&code).lines().enumerate() {
+                if names_identifier(code, "StyleState") || names_identifier(code, "StyleStateMut") {
+                    violations.push(format!(
+                        "{}:{}: query the document or style engine instead of accessing raw StyleState",
+                        file.display(), number + 1
+                    ));
+                }
+            }
+        }
+    }
 
     // (c) Assembly subtrees can group packages at any depth. Use each
     // manifest's package name, including for renamed path dependencies.

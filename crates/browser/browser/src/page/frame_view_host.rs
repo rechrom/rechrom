@@ -347,12 +347,13 @@ impl FrameHost for FrameViewHost {
             })
             .fold(0u64, u64::wrapping_add);
         let cursor_cache_key = {
+            use dom::style_document::IStyleDocument;
             let dom_document = dom_ref.GetDocument();
-            let style_state = dom_document.StyleState();
+            let dirty = dom_document.GetDirtyTraverser();
             let clean = !page.widget.NeedsBeginMainFrame()
-                && !style_state.all_dirty
-                && style_state.changes.is_empty()
-                && style_state.dirty_style_elements.is_empty()
+                && !dirty.GlobalInputsChanged()
+                && !dirty.HasNodeChanges()
+                && dirty.DirtyStyleElements().is_empty()
                 && page.FrameStyleAndImpactClean(&doc)
                 && page.AllFramesPaintClean();
             if clean {

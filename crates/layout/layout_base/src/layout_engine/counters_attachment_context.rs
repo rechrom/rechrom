@@ -145,10 +145,7 @@ impl<'a> CountersAttachmentContext<'a> {
                         counter.Separator().IsNull(),
                     );
                     changed |= counter.SetCounterText(values, |name, scope| {
-                        let document = element.GetDocument();
-                        let styles = document.StyleState().counter_styles.as_ref()?;
-                        let root = document.StyleTreeScopeRoot(scope)?;
-                        styles.FindCounterStyle(document.LiveNodeAt(root), name)
+                        element.GetDocument().FindCounterStyle(name, scope)
                     });
                 }
             }
