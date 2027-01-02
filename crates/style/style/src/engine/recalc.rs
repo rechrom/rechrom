@@ -834,7 +834,7 @@ impl DocumentStyleEngine {
                         let mut pseudo_match_trace =
                             browser_tracing::span("style", "StyleEngine.MatchGeneratedPseudoRules");
                         let element_scope = document.TreeScopeRoot(
-                            document.CorrespondingSVGElement(index).unwrap_or(index),
+                            document.Traverse(index, StyleRelation::CorrespondingSVGElement).First().unwrap_or(index),
                         );
                         let element_sheets = active.sheet_index.ForScope(active_sheets, element_scope);
                         let mut pseudo_rules = Vec::new();
@@ -1012,7 +1012,7 @@ impl DocumentStyleEngine {
                                         let option = document.Query(select);
                                         option.Has(StyleNodeState::Autofilled) || option.Has(StyleNodeState::AutofillPreview)
                                     },
-                                    height, document.SelectRemoveOverflowHiddenEnabled(),
+                                    height, document.SelectSourceFeatures().select_remove_overflow_hidden,
                                     &layout_style::style::menu_list_inner_style::MenuListPopupTheme::default(), self.menu_list_native_theme_metrics.expect("native select styling requires actual Theme popup metrics"),
                                 );
                                 style = Persistent::from_ptr(custom as *mut ComputedStyle);

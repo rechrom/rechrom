@@ -1808,20 +1808,10 @@ pub struct PersistentDocument {
     layout_tree_detachments: Vec<DocumentLayoutTreeDetachment>,
     dom_tree_version: std::cell::Cell<u64>,
     compatibility: CompatibilityMode,
-    // cpp: Settings::GetTextAreasAreResizable. Resize::ApplyValue consumes
-    // this document setting for the UA-only -internal-textarea-auto value.
-    text_areas_are_resizable: bool,
-    scripting_enabled: bool,
+    style_settings: StyleSettings,
     user_action_elements: UserActionElements,
-    // cpp: Settings::GetDefaultFontSize/GetDefaultFixedFontSize. The
-    // proportional value is also consumed by LayoutThemeFontProvider for
-    // system-font shorthands; both values belong to the document settings
-    // owner and are passed into Style's FontBuilder conversion boundary.
     anchor_metrics_owner:
         RefCell<Option<Rc<dyn anchor_metrics_supplement::DocumentAnchorMetricsOwner>>>,
-    default_font_size: f32,
-    default_fixed_font_size: f32,
-    editing_font_settings: editing_font_settings::EditingFontSettings,
     document_types: TrustedIdMap<u64, DOMDocumentType>,
     pub(crate) content_security_policy:
         std::sync::Arc<crate::content_security_policy::DocumentContentSecurityPolicy>,
@@ -2202,13 +2192,9 @@ impl PersistentDocument {
             navigation_security_initialized: false,
             mobile_metrics: RefCell::new(Vec::new()),
             compatibility: CompatibilityMode::kNoQuirks,
-            text_areas_are_resizable: true,
-            scripting_enabled: false,
+            style_settings: StyleSettings::default(),
             user_action_elements: UserActionElements::default(),
             anchor_metrics_owner: RefCell::new(None),
-            default_font_size: 16.0,
-            default_fixed_font_size: 13.0,
-            editing_font_settings: editing_font_settings::EditingFontSettings::new(),
             document_types: Default::default(),
             content_security_policy: Default::default(),
             document_metadata: Default::default(),
@@ -2960,31 +2946,31 @@ impl PersistentDocument {
     // cpp: settings.json5 TextAreasAreResizable; Settings getter/setter.
     /// Execution-context setting used by HTMLNoScriptElement::LayoutObjectIsNeeded.
     pub fn ScriptingEnabled(&self) -> bool {
-        self.scripting_enabled
+        self.style_settings.scripting_enabled
     }
     pub fn SetScriptingEnabled(&mut self, value: bool) {
-        self.scripting_enabled = value;
+        self.style_settings.scripting_enabled = value;
     }
     pub fn TextAreasAreResizable(&self) -> bool {
-        self.text_areas_are_resizable
+        self.style_settings.text_areas_are_resizable
     }
     pub fn SetTextAreasAreResizable(&mut self, value: bool) {
-        self.text_areas_are_resizable = value;
+        self.style_settings.text_areas_are_resizable = value;
     }
     pub fn DefaultFontSize(&self) -> f32 {
-        self.default_font_size
+        self.style_settings.default_font_size
     }
     pub fn SetDefaultFontSize(&mut self, value: f32) {
         // Settings stores the requested value verbatim.  The system-font
         // provider applies its zero/uninitialised fallback and minimum when it
         // resolves the pending value, not when the setting changes.
-        self.default_font_size = value;
+        self.style_settings.default_font_size = value;
     }
     pub fn DefaultFixedFontSize(&self) -> f32 {
-        self.default_fixed_font_size
+        self.style_settings.default_fixed_font_size
     }
     pub fn SetDefaultFixedFontSize(&mut self, value: f32) {
-        self.default_fixed_font_size = value;
+        self.style_settings.default_fixed_font_size = value;
     }
     pub fn SetCompatibilityMode(&mut self, mode: CompatibilityMode) {
         self.compatibility = mode;
@@ -11894,6 +11880,21 @@ impl PersistentDocument {
             }
         }
     }
+    // ElementStyleResources needs the status, metadata and retained content
+    // from the same request. Look up the URL once, including failed requests.
+    pub(crate) fn StyleImageFor(&self, source: &str) -> crate::style_document::StyleImageResource<'_> {
+        use crate::style_document::StyleImageResource;
+        match self.image_resources.get(source) {
+            None => StyleImageResource::Missing,
+            Some(ImageResourceState::Pending(owner)) => StyleImageResource::Pending(owner),
+            Some(ImageResourceState::Failed(owner)) => StyleImageResource::Failed(owner),
+            Some(ImageResourceState::Loaded(metadata, owner)) => StyleImageResource::Loaded {
+                metadata,
+                content: owner,
+                is_document: self.ImageResourceIsDocument(metadata.id),
+            },
+        }
+    }
     pub fn ImageResourceContentFor(&self, source: &str) -> Option<Rc<DOMImageResourceContent>> {
         self.image_resources.get(source).map(|state| match state {
             ImageResourceState::Pending(owner)
@@ -13976,6 +13977,7 @@ mod speculation_rules_supplement;
 pub use speculation_rules_supplement::DocumentSpeculationRules;
 
 mod editing_font_settings;
+pub use editing_font_settings::StyleSettings;
 
 mod anchor_metrics_supplement;
 pub use anchor_metrics_supplement::{

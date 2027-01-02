@@ -4,7 +4,7 @@
 //! frame lend its existing RefCell without a second allocation or proxy.
 use super::IStyleDocument;
 use crate::persistent_document::*;
-use crate::{document_base_url::DocumentURLValue, Document, ImageResourceMetadata, DOM};
+use crate::{document_base_url::DocumentURLValue, Document, DOM};
 use cssom::{CSSDeclaration, CSSStyleSheet};
 use foundation::{Persistent, TextDirection};
 use layout_style::style::{computed_style::ComputedStyle, computed_style_constants::PseudoId};
@@ -60,7 +60,6 @@ pub trait IStyleDocumentHost:
     + IStyleSheets
     + IStyleResources
     + IStyleControls
-    + IStyleMedia
     + IStyleInteraction
     + IStyleTree
     + 'static
@@ -72,7 +71,6 @@ impl<
             + IStyleSheets
             + IStyleResources
             + IStyleControls
-            + IStyleMedia
             + IStyleInteraction
             + IStyleTree
             + 'static,
@@ -122,9 +120,9 @@ pub struct StyleDocumentContext {
     pending: bool,
     base: Rc<DocumentURLValue>,
     security: SecurityContext,
+    pub settings: StyleSettings,
     lifetime: Arc<AtomicBool>,
     counter: Rc<style_values::css_use_counter::CSSUseCounter>,
-    popup: crate::popup_state::PopupLifecycleState,
     empty: BTreeMap<u64, Vec<CSSDeclaration>>,
     resources: BTreeMap<usize, ResolvedStyleResources>,
     no_resources: ResolvedStyleResources,
@@ -174,9 +172,13 @@ impl Default for StyleDocumentContext {
             pending: false,
             base: DocumentURLValue::Absolute("about:blank"),
             security: SecurityContext::NewInitial(Rc::new(SecurityOriginSchemeRegistry::default())),
+            settings: {
+                let mut settings = StyleSettings::default();
+                settings.text_areas_are_resizable = false;
+                settings
+            },
             lifetime: Arc::new(AtomicBool::new(true)),
             counter: Default::default(),
-            popup: Default::default(),
             empty: Default::default(),
             resources: Default::default(),
             no_resources: Default::default(),
@@ -389,13 +391,49 @@ service! { IStyleSheets {
 }}
 
 service! { IStyleResources {
+    fn StyleSettings(self: &Self) -> &StyleSettings {
+        &self.Context().settings
+    }
+    fn StyleImageFor(self: &Self, source: &str) -> super::StyleImageResource<'_> {
+        super::StyleImageResource::Missing
+    }
+    fn StyleCacheAllocators(self: &Self) -> super::StyleCacheAllocators<'_>
+        => { super::StyleCacheAllocators {
+            selectors: self.SelectorCacheAllocator(),
+            properties: self.MatchedPropertiesAllocator(),
+        } }
+        { super::StyleCacheAllocators {
+            selectors: &self.Context().allocator,
+            properties: &self.Context().allocator,
+        } }
+    fn StylePolicy(self: &Self) -> super::StylePolicy
+        => { super::StylePolicy {
+            has_window: self.HasDOMWindow(),
+            secure: self.SecurityContext().IsSecureContext(),
+            opaque_origin: self.SecurityContext().Origin().IsOpaque(),
+            sanitize: self.IsForMarkupSanitization(),
+        } }
+        { super::StylePolicy {
+            has_window: false,
+            secure: self.Context().security.IsSecureContext(),
+            opaque_origin: self.Context().security.Origin().IsOpaque(),
+            sanitize: false,
+        } }
+    fn StyleURLs(self: &Self) -> super::StyleURLs<'_>
+        => { super::StyleURLs {
+            document: self.DocumentURL(),
+            base: self.base_url.base.as_deref(),
+            revision: self.BaseURLRevision(),
+        } }
+        { super::StyleURLs {
+            document: self.Context().base.AsStr(),
+            base: Some(&self.Context().base),
+            revision: 0,
+        } }
+
     fn RenderingReadyForAnimations(self: &Self) -> bool
         => { self.RenderingHasBegun() || self.GetRenderBlockingResourceManager().is_none() }
         { true }
-    fn AccessibilityFontScaleFactor(self: &Self) -> f64 {
-        1.
-    }
-
     fn BackgroundAttributeImage(
         self: &Self,
         element: usize
@@ -403,74 +441,13 @@ service! { IStyleResources {
         Ok(None)
     }
 
-    fn BaseURL(self: &Self) -> Rc<DocumentURLValue> {
-        self.Context().base.clone()
-    }
-
-    fn BaseURLRevision(self: &Self) -> u64 {
-        Default::default()
-    }
-
     fn CSSUseCounter(self: &Self) -> Rc<style_values::css_use_counter::CSSUseCounter> {
         self.Context().counter.clone()
     }
 
-    fn CompleteURLValue(self: &Self, value: &str) -> Rc<DocumentURLValue> {
-        DocumentURLValue::Resolve(&self.Context().base, value)
-    }
-
-    fn CorrespondingSVGElement(self: &Self, element: usize) -> Option<usize> {
-        None
-    }
-
-    fn CountUse(self: &Self, feature: crate::use_counter::WebFeature) {}
-
-    fn DefaultFixedFontSize(self: &Self) -> f32 {
-        13.
-    }
-
-    fn DefaultFontSize(self: &Self) -> f32 {
-        16.
-    }
-
-    fn DocumentURL(self: &Self) -> &str {
-        self.Context().base.AsStr()
-    }
-
-    fn HasDOMWindow(self: &Self) -> bool {
-        false
-    }
-
-    fn ImageResourceContentFor(self: &Self, source: &str) -> Option<Rc<DOMImageResourceContent>> {
-        None
-    }
-
-    fn ImageResourceFailedFor(self: &Self, source: &str) -> bool {
-        false
-    }
-
-    fn ImageResourceFor(self: &Self, source: &str) -> Option<&ImageResourceMetadata> {
-        None
-    }
-
-    fn ImageResourceIsDocument(self: &Self, id: u64) -> bool {
-        false
-    }
-
-    fn IsForMarkupSanitization(self: &Self) -> bool {
-        false
-    }
 
     fn NeedsLifecycleStyleUpdate(self: &Self) -> bool => { self.Lifecycle().GetState() < crate::document_lifecycle::LifecycleState::StyleClean }
         { false }
-    fn MatchedPropertiesAllocator(self: &Self) -> &MemoryAllocator {
-        &self.Context().allocator
-    }
-
-    fn MinimumLogicalFontSize(self: &Self) -> i32 {
-        Default::default()
-    }
-
     fn NativeExecutionContextLifetime(
         self: &Self
     ) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
@@ -500,25 +477,10 @@ service! { IStyleResources {
         }
     }
 
-    fn ScriptingEnabled(self: &Self) -> bool {
-        false
-    }
-
-    fn SecurityContext(self: &Self) -> &SecurityContext {
-        &self.Context().security
-    }
-
-    fn SelectorCacheAllocator(self: &Self) -> &MemoryAllocator {
-        &self.Context().allocator
-    }
-
     fn SetResolvedStyleResources(self: &mut Self, node: usize, resources: ResolvedStyleResources) {
         self.ContextMut().resources.insert(node, resources);
     }
 
-    fn TextScaleMetaTagPresent(self: &Self) -> bool {
-        false
-    }
 }}
 
 service! { IStyleControls {
@@ -548,10 +510,6 @@ service! { IStyleControls {
         Ok(None)
     }
 
-    fn PopupLifecycleState(self: &Self) -> &crate::popup_state::PopupLifecycleState {
-        &self.Context().popup
-    }
-
     fn SelectOptionStyleOwner(
         self: &Self,
         select: usize
@@ -565,10 +523,6 @@ service! { IStyleControls {
         style: &layout_style::style::computed_style::ComputedStyle
     ) -> Option<bool> {
         None
-    }
-
-    fn SelectRemoveOverflowHiddenEnabled(self: &Self) -> bool {
-        false
     }
 
     fn SelectSourceFeatures(self: &Self) -> DOMSelectSourceFeatures {
@@ -587,36 +541,11 @@ service! { IStyleControls {
         None
     }
 
-    fn TextAreasAreResizable(self: &Self) -> bool {
-        false
-    }
-}}
-
-service! { IStyleMedia {
-    fn HasMediaElementsForStyle(self: &Self) -> bool {
-        false
-    }
-
-    fn PictureInPictureState(self: &Self) -> Rc<DOMPictureInPictureState> {
-        Default::default()
-    }
-
-    fn VTTOriginatingElementForStyle(self: &Self) -> Option<usize> {
-        None
-    }
 }}
 
 service! { IStyleInteraction {
-    fn ActiveModalDialog(self: &Self) -> Option<usize> {
-        None
-    }
-
-    fn GetFocusOptions(self: &Self) -> Option<std::rc::Rc<dom_values::FocusOptions>> {
-        None
-    }
-
-    fn AccessibilityAlwaysShowFocus(self: &Self) -> bool {
-        false
+    fn FocusForStyle(self: &Self) -> super::StyleFocus {
+        Default::default()
     }
 
     fn AdjustStyleForDisplayLock(
@@ -628,30 +557,10 @@ service! { IStyleInteraction {
         style
     }
 
-    fn CssTarget(self: &Self) -> Option<usize> {
-        None
-    }
-
     fn DisplayLockDidStyleSelf(self: &Self, element: usize) {}
 
     fn VisitFocusedUserActionElements(self: &Self, visit: &mut dyn FnMut(usize)) => { self.FocusedUserActionElements().for_each(visit) }
         {}
-    fn FullscreenElement(self: &Self) -> Option<usize> {
-        None
-    }
-
-    fn HadKeyboardEvent(self: &Self) -> bool {
-        false
-    }
-
-    fn HasFullscreenElements(self: &Self) -> bool {
-        false
-    }
-
-    fn LastFocusType(self: &Self) -> dom_values::FocusType {
-        Default::default()
-    }
-
     fn OverscrollDidStyleSelf(self: &mut Self, node: usize) {}
 
     fn SetOverscrollAreaParentStyle(

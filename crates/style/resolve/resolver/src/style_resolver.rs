@@ -811,7 +811,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
         } = inputs;
         let matched_properties_cache = collaborators.matched_properties_cache.clone().unwrap_or_else(|| {
             Rc::new(RefCell::new(MatchedPropertiesCache::new_in(
-                document.MatchedPropertiesAllocator().clone(),
+                document.StyleCacheAllocators().properties.clone(),
             )))
         });
         let selectors = collaborators.selectors.clone().unwrap_or_default();
@@ -826,7 +826,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
         let default_style_sheets = collaborators.resolver_batch.clone().unwrap_or_default();
         let declarations = collaborators.declarations.clone().unwrap_or_else(|| {
             Rc::new(StyleResolverDeclarationCache::new_in(
-                Default::default(), document.MatchedPropertiesAllocator().clone(),
+                Default::default(), document.StyleCacheAllocators().properties.clone(),
             ))
         });
         let vtt_style_sheets = collaborators.vtt_style_sheets.clone().unwrap_or_default();
@@ -1464,8 +1464,8 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
         let element = state.element;
         let modal_element = self
             .document
-            .ActiveModalDialog()
-            .or_else(|| self.document.FullscreenElement());
+            .Traverse(self.document.Root(), StyleRelation::ActiveModalDialog).First()
+            .or_else(|| self.document.Traverse(self.document.Root(), StyleRelation::FullscreenElement).First());
         if let Some(modal_element) = modal_element {
             if modal_element == element {
                 // Modal elements escape inertness unless the element itself is

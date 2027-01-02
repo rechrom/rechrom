@@ -687,7 +687,7 @@ impl<'d> StyleResolver<'d, '_> {
     fn ScopedResolverFor(&self, element: usize) -> Option<usize> {
         let mut tree_scope = self.TreeScopeOf(element);
         if self.IsSVGElement(element) {
-            if let Some(corresponding) = self.document.CorrespondingSVGElement(element) {
+            if let Some(corresponding) = self.document.Traverse(element, StyleRelation::CorrespondingSVGElement).First() {
                 tree_scope = self.TreeScopeOf(corresponding);
             }
         }
@@ -806,7 +806,7 @@ impl<'d> StyleResolver<'d, '_> {
     // cpp: StyleEngine::EnsureVTTOriginatingElement.
     fn EnsureVTTOriginatingElement(&self) -> usize {
         self.document
-            .VTTOriginatingElementForStyle()
+            .Traverse(self.document.Root(), StyleRelation::VTTOriginatingElement).First()
             .expect("VTT stylesheet producer prepares the original private originating element")
     }
 
@@ -1134,7 +1134,7 @@ impl<'d> StyleResolver<'d, '_> {
                 UASheetCacheKeyIndex::kMathMLUASheet,
             );
         }
-        if self.document.HasFullscreenElements() {
+        if self.document.StyleSheets().HasFullscreenElements() {
             func(
                 self.DefaultStyleOrEmpty(self.collaborators.fullscreen_user_agent_rules.as_ref()),
                 UASheetCacheKeyIndex::kFullscreenUASheet,

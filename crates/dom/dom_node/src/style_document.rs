@@ -50,6 +50,14 @@ pub enum StyleRelation {
     AssignedNodes,
     /// Retained element relationships, including UA control parts. Hosts
     /// without these elements return an empty edge.
+    CorrespondingSVGElement,
+    VTTOriginatingElement,
+    ActiveModalDialog,
+    FullscreenElement,
+    InterestInvoker,
+    PopoverInvoker,
+    MenuOwner,
+    MenuItems,
     ActiveOption,
     OptionOwnerDataList,
     OptionOwnerSelect,
@@ -68,7 +76,7 @@ pub enum StyleRelation {
 pub enum StyleNodes<'a> {
     Single(Option<usize>),
     Children(&'a [usize]),
-    Assigned(Vec<usize>),
+    Owned(Vec<usize>),
 }
 
 impl<'a> StyleNodes<'a> {
@@ -77,7 +85,7 @@ impl<'a> StyleNodes<'a> {
         match self {
             Self::Single(node) => node.as_slice(),
             Self::Children(nodes) => nodes,
-            Self::Assigned(nodes) => nodes,
+            Self::Owned(nodes) => nodes,
         }
     }
 
@@ -126,9 +134,30 @@ impl IStyleDocument for Document {
             LayoutLastChild => self.LayoutTreeBuilderLastChild(index),
             LayoutNextSibling => self.LayoutTreeBuilderNextSibling(index),
             FlattenedAssignedNodes => {
-                return StyleNodes::Assigned(self.FlattenedAssignedNodes(index))
+                return StyleNodes::Owned(self.FlattenedAssignedNodes(index))
             }
             AssignedSlot => self.AssignedSlot(index),
+            CorrespondingSVGElement => self.CorrespondingSVGElement(index),
+            VTTOriginatingElement => self.VTTOriginatingElementForStyle(),
+            ActiveModalDialog => self.ActiveModalDialog(),
+            FullscreenElement => self.FullscreenElement(),
+            InterestInvoker => self.PopupLifecycleState().interest_targets
+                .get(&self.Node(index).Id()).and_then(|id| self.FindNodeById(*id)),
+            PopoverInvoker => self.PopupLifecycleState().popovers
+                .get(&self.Node(index).Id()).and_then(|data| data.invoker)
+                .and_then(|id| self.FindNodeById(id)),
+            MenuOwner => self.MenuOwnerForStyle(index),
+            MenuItems => {
+                let state = self.PopupLifecycleState();
+                if !state.menu_elements_enabled {
+                    return StyleNodes::Children(&[]);
+                }
+                let owner = self.Node(index).Id();
+                return StyleNodes::Owned(state.menu_item_owners.iter()
+                    .filter(|(_, owning)| **owning == Some(owner))
+                    .filter_map(|(&item, _)| self.FindNodeById(item))
+                    .collect());
+            }
             ActiveOption => self.ActiveOption(index),
             OptionOwnerDataList => self.OptionOwnerDataList(index),
             OptionOwnerSelect => self.OptionOwnerSelect(index),
@@ -141,7 +170,7 @@ impl IStyleDocument for Document {
             ScrollMarkerGroupOwner => self.ScrollMarkerGroupOwner(index),
             MenuItemInvokedSubmenu => self.MenuItemInvokedSubmenu(index),
             OverscrollContainer => self.GetOverscrollContainer(index),
-            AssignedNodes => return StyleNodes::Assigned(self.AssignedNodes(index)),
+            AssignedNodes => return StyleNodes::Owned(self.AssignedNodes(index)),
         })
     }
 
@@ -165,6 +194,8 @@ impl IStyleDocument for Document {
     }
 }
 
+mod resources;
+pub use resources::*;
 mod services;
 pub use services::*;
 

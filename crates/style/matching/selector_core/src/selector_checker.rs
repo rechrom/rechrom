@@ -1393,7 +1393,7 @@ impl<'d> SelectorChecker<'d> {
         if !self.document.ElementIs(e, ElementClass::SVG) {
             return false;
         }
-        self.document.document().CorrespondingSVGElement(*e).map_or_else(
+        self.document.document().Traverse(*e, StyleRelation::CorrespondingSVGElement).First().map_or_else(
             || self.document.IsResourceTarget(e),
             |corresponding| self.document.IsResourceTarget(&corresponding),
         )
@@ -1573,14 +1573,15 @@ impl<'d> SelectorChecker<'d> {
         {
             return false;
         }
-        let accessibility = b.document().AccessibilityAlwaysShowFocus();
-        let option = b.FocusVisibleOption(e);
+        let focus = b.document().FocusForStyle();
+        let accessibility = focus.always_visible;
+        let option = focus.visible;
         if !accessibility && option == Some(false) {
             return false;
         }
         let always = accessibility || option == Some(true);
-        let mouse = b.FrameFocusedAndActive(e).is_some_and(|v| v) && b.LastFocusTypeIsMouse(e);
-        always || b.MayTriggerVirtualKeyboard(e) || !mouse || b.document().HadKeyboardEvent()
+        let mouse = b.FrameFocusedAndActive(e).is_some_and(|v| v) && focus.mouse;
+        always || b.MayTriggerVirtualKeyboard(e) || !mouse || focus.keyboard
     }
     fn CheckScrollbarPseudoClass(
         &self,
@@ -2485,8 +2486,7 @@ impl<'d> SelectorChecker<'d> {
             }
             kPseudoTarget => {
                 b.ProbeForcePseudoState(e, p)
-                    || b.document().CssTarget()
-                        .is_some_and(|target| target == element)
+                    || b.document().Query(element).Has(StyleNodeState::Target)
                     || self.MatchesExternalSVGUseTarget(e)
             }
             kPseudoIs | kPseudoWhere | kPseudoAny => selector
@@ -2822,7 +2822,7 @@ impl<'d> SelectorChecker<'d> {
             kPseudoHasDatalist => b.ElementIs(e, C::Input) && b.document().Query(*e).Has(StyleNodeState::HasDataList),
             kPseudoHasOpenMenuitem => {
                 b.ElementIs(e, C::MenuOwner)
-                    && b.MenuOwnerItems(e).iter().any(|item| b.IsSubmenuOpen(item))
+                    && b.MenuOwnerItems(e).AsSlice().iter().any(|item| b.IsSubmenuOpen(item))
             }
             kPseudoIsHtml => b.IsInHTMLDocument(e),
             kPseudoListBox => b.ElementIs(e, C::Select) && !b.document().Query(*e).Has(StyleNodeState::MenuList),

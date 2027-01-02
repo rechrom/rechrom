@@ -136,6 +136,9 @@ impl<'a> StyleNode<'a> {
 #[repr(u8)]
 pub enum StyleNodeState {
     CustomStyleCallbacks,
+    Target,
+    PictureInPicture,
+    HasInterest,
     ColorPopupOpen,
     Checked,
     Autofilled,
@@ -264,6 +267,10 @@ fn live_state(doc: &Document, i: usize, state: StyleNodeState) -> bool {
     use StyleNodeState::*;
     match state {
         CustomStyleCallbacks => doc.HasCustomStyleCallbacks(i) || doc.HasDateTimeEditCustomStyle(i),
+        Target => doc.CssTarget() == Some(i),
+        PictureInPicture => doc.PictureInPictureState().element.get() == Some(doc.NodeHandle(i)),
+        HasInterest => doc.PopupLifecycleState().interest_invokers.get(&doc.Node(i).Id())
+            .is_some_and(|data| data.state != dom_values::popup_types::InterestState::NoInterest),
         ColorPopupOpen => doc.ColorInputHasOpenedPopup(i),
         Checked => doc.ControlChecked(i),
         Autofilled => doc.AutofillState(i) == DOMAutofillState::kAutofilled,

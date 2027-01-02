@@ -55,7 +55,7 @@ impl ElementStyleResources<'_> {
         use layout_style::style::style_mask_source_image::StyleMaskSourceImage;
         let local = value.url_data.unresolved_url.starts_with('#') || {
             let parsed = url::Url::parse(value.url_data.resolved_url.as_ref()).ok();
-            let document = url::Url::parse(self.document.DocumentURL()).ok();
+            let document = url::Url::parse(self.document.StyleURLs().document).ok();
             match (parsed, document) {
                 (Some(mut a), Some(mut b)) => {
                     a.set_fragment(None);
@@ -98,7 +98,14 @@ impl ElementStyleResources<'_> {
         override_resolution: f32,
     ) -> Result<FetchedImageBinding, LonghandApplicationError> {
         let source = value.url_data.resolved_url.Utf8();
-        let resource = self.document.ImageResourceFor(&source);
+        use dom::style_document::StyleImageResource;
+        let (resource, content, failed, is_document_image) = match self.document.StyleImageFor(&source) {
+            StyleImageResource::Loaded { metadata, content, is_document } =>
+                (Some(metadata), Some(content), false, is_document),
+            StyleImageResource::Pending(content) => (None, Some(content), false, false),
+            StyleImageResource::Failed(content) => (None, Some(content), true, false),
+            StyleImageResource::Missing => (None, None, false, false),
+        };
         let id = resource.map_or(0, |resource| resource.id);
         let natural_size = resource.map(|resource| {
             gfx::SizeF::new(
@@ -107,8 +114,6 @@ impl ElementStyleResources<'_> {
             )
         });
         let resource_resolution = resource.map_or(1.0, |resource| resource.resolution_scale as f32);
-        let is_document_image =
-            resource.is_some_and(|resource| self.document.ImageResourceIsDocument(resource.id));
         let fetched = foundation::MakeGarbageCollected(StyleFetchedImage::new(
             value.url_data.clone(),
             id,
@@ -118,11 +123,11 @@ impl ElementStyleResources<'_> {
             is_document_image,
             resource.map_or_else(Default::default, |resource| resource.orientation),
             resource.is_some_and(|resource| resource.is_cors_same_origin),
-            self.document.ImageResourceFailedFor(&source),
+            failed,
             resource.is_some_and(|resource| resource.known_to_be_opaque),
         ));
-        if let Some(content) = self.document.ImageResourceContentFor(&source) {
-            unsafe { &mut *fetched }.SetResourceContent(content);
+        if let Some(content) = content {
+            unsafe { &mut *fetched }.SetResourceContent(content.clone());
         }
         let image = std::ptr::NonNull::new(fetched.cast::<StyleImage>()).unwrap();
         if let Some(id) = std::num::NonZeroU64::new(id) {

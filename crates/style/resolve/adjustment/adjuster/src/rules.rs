@@ -74,7 +74,7 @@ pub fn AdjustEffectiveTouchAction(
         || (builder.IsNonAtomicInlineDisplayType()
             && !node.IsElement("img", DOMNamespace::kHTML)
             && !node.IsElement("svg", DOMNamespace::kSVG)
-            && !(node.IsElement("canvas", DOMNamespace::kHTML) && document.ScriptingEnabled()))
+            && !(node.IsElement("canvas", DOMNamespace::kHTML) && document.StyleSettings().scripting_enabled))
     {
         local = Action::kAuto;
     }

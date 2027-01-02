@@ -188,7 +188,7 @@ pub(super) fn UserAgentSheetAppliesToDocument(
         // request rather than originating-element namespace. Its selectors
         // restrict the sheet to ::marker (including nested marker forms).
         Some(CSSUserAgentStyleSheetRole::kMarker | CSSUserAgentStyleSheetRole::kOverscroll) => true,
-        Some(CSSUserAgentStyleSheetRole::kFullscreen) => document.HasFullscreenElements(),
+        Some(CSSUserAgentStyleSheetRole::kFullscreen) => document.StyleSheets().HasFullscreenElements(),
         Some(CSSUserAgentStyleSheetRole::kMediaControls) => namespace == DOMNamespace::kHTML,
         Some(CSSUserAgentStyleSheetRole::kSVG) => namespace == DOMNamespace::kSVG,
         Some(CSSUserAgentStyleSheetRole::kMathML) => namespace == DOMNamespace::kMathML,
@@ -541,7 +541,7 @@ impl DocumentStyleEngine {
 
                 if !placeholder {
                     let element_scope = document
-                        .TreeScopeRoot(document.CorrespondingSVGElement(index).unwrap_or(index));
+                        .TreeScopeRoot(document.Traverse(index, StyleRelation::CorrespondingSVGElement).First().unwrap_or(index));
                     collect_scope(
                         element_scope,
                         matching::element_rule_collector::ShadowRulePass::ElementScope(

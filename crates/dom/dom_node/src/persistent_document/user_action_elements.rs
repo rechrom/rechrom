@@ -144,6 +144,16 @@ impl PersistentDocument {
             })
     }
 
+    // Blink SelectorChecker::MatchesFocusVisiblePseudoClass. Read the
+    // options in place without retaining the focus request or its owner.
+    pub(crate) fn FocusForStyle(&self) -> crate::style_document::StyleFocus {
+        crate::style_document::StyleFocus {
+            visible: self.user_action_elements.focus_options.as_ref().and_then(|o| o.focus_visible),
+            always_visible: self.AccessibilityAlwaysShowFocus(),
+            mouse: self.LastFocusType() == dom_values::FocusType::kMouse,
+            keyboard: self.HadKeyboardEvent(),
+        }
+    }
     pub fn GetFocusOptions(&self) -> Option<std::rc::Rc<dom_values::FocusOptions>> {
         self.user_action_elements.focus_options.clone()
     }

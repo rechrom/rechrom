@@ -30,7 +30,7 @@ impl DocumentResolverState {
     // No cache borrow crosses a selector, font or embedder callback.
     pub(super) fn Bind(&self, document: &StyleDocument, inputs: &mut StyleResolverInputs<'_>) {
         let caches = self.caches.get_or_init(|| {
-            let allocator = document.MatchedPropertiesAllocator();
+            let allocator = document.StyleCacheAllocators().properties;
             ResolverCaches {
                 matched: Rc::new(RefCell::new(MatchedPropertiesCache::new_in(
                     allocator.clone(),

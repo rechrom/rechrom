@@ -2,51 +2,68 @@
 //! Chromium settings.json5:118-125,559-565; document.h:2062-2064;
 //! document.cc:8367-8415 / html_meta_element.cc TextScaleMetaChanged callers.
 use super::*;
-pub(super) struct EditingFontSettings {
-    minimum_logical_font_size: i32,
-    accessibility_scale_factor: f64,
+/// Settings read by Style. The document owns the only live copy.
+pub struct StyleSettings {
+    pub default_font_size: f32,
+    pub default_fixed_font_size: f32,
+    pub text_areas_are_resizable: bool,
+    pub scripting_enabled: bool,
+    pub minimum_logical_font_size: i32,
+    pub accessibility_scale_factor: f64,
     text_scale_meta_present: bool,
 }
-impl EditingFontSettings {
-    pub fn new() -> Self {
+impl Default for StyleSettings {
+    fn default() -> Self {
         Self {
+            default_font_size: 16.,
+            default_fixed_font_size: 13.,
+            text_areas_are_resizable: true,
+            scripting_enabled: false,
             minimum_logical_font_size: 0,
             accessibility_scale_factor: 1.0,
             text_scale_meta_present: false,
         }
     }
 }
+impl StyleSettings {
+    pub fn TextScaleMetaTagPresent(&self) -> bool {
+        foundation::RuntimeEnabledFeatures::TextScaleMetaTagEnabled() && self.text_scale_meta_present
+    }
+}
 impl PersistentDocument {
+    pub fn StyleSettings(&self) -> &StyleSettings {
+        &self.style_settings
+    }
+
     pub fn MinimumLogicalFontSize(&self) -> i32 {
-        self.editing_font_settings.minimum_logical_font_size
+        self.style_settings.minimum_logical_font_size
     }
     pub fn SetMinimumLogicalFontSize(&mut self, value: i32) {
-        if self.editing_font_settings.minimum_logical_font_size == value {
+        if self.style_settings.minimum_logical_font_size == value {
             return;
         }
-        self.editing_font_settings.minimum_logical_font_size = value;
+        self.style_settings.minimum_logical_font_size = value;
         // Settings invalidate:Style; consume the existing source all-style input.
         self.InvalidateAllStyles();
     }
     pub fn AccessibilityFontScaleFactor(&self) -> f64 {
-        self.editing_font_settings.accessibility_scale_factor
+        self.style_settings.accessibility_scale_factor
     }
     pub fn SetAccessibilityFontScaleFactor(&mut self, value: f64) {
-        if self.editing_font_settings.accessibility_scale_factor == value {
+        if self.style_settings.accessibility_scale_factor == value {
             return;
         }
-        self.editing_font_settings.accessibility_scale_factor = value;
+        self.style_settings.accessibility_scale_factor = value;
         self.InvalidateAllStyles();
     }
     pub fn TextScaleMetaTagPresent(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::TextScaleMetaTagEnabled()
-            && self.editing_font_settings.text_scale_meta_present
+        self.style_settings.TextScaleMetaTagPresent()
     }
     fn SetTextScaleMetaTagPresent(&mut self, present: bool) {
-        if self.editing_font_settings.text_scale_meta_present == present {
+        if self.style_settings.text_scale_meta_present == present {
             return;
         }
-        self.editing_font_settings.text_scale_meta_present = present;
+        self.style_settings.text_scale_meta_present = present;
         if present {
             self.CountWebDX(crate::use_counter::WebDXFeature::kMetaTextScale);
         }

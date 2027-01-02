@@ -1017,6 +1017,7 @@ pub fn ParseStyleSheetWithBase(
 /// VTTParser::CollectStyleSheet, cc247-259. Null base, UTF-8, eager
 /// properties and import prohibition belong to the retained parser context.
 pub fn ParseVTTStyleSheet(document: &dom::style_document::StyleDocument, text: &String) -> Rc<cssom::CSSStyleSheet> {
+    let facts = document.StylePolicy();
     let context = Rc::new(CSSParserContext::new(
         SourceURL::Null,
         true,
@@ -1028,7 +1029,7 @@ pub fn ParseVTTStyleSheet(document: &dom::style_document::StyleDocument, text: &
         },
         style_parser::execution_context::Referrer::Empty(),
         document.DocumentType(document.Root()) == dom::persistent_document::DOMDocumentType::kHTML,
-        if document.HasDOMWindow() && document.SecurityContext().IsSecureContext() {
+        if facts.has_window && facts.secure {
             SecureContextMode::kSecureContext
         } else {
             SecureContextMode::kInsecureContext

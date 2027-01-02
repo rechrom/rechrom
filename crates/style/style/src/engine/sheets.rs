@@ -648,7 +648,7 @@ impl DocumentStyleEngine {
                             && contents.source.Utf8() == source
                             && contents.contents.ParserContext() == &parser_context
                     });
-                let mut sheet = if document.IsForMarkupSanitization() {
+                let mut sheet = if document.StylePolicy().sanitize {
                     // serialization.cc:783-824's staging Document must retain its parser
                     // profile: CSSParserImpl rejects @import in this context.
                     // The ordinary inline-sheet cache has a different context.

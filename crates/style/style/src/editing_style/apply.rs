@@ -398,16 +398,17 @@ fn LegacyFontSize(
         .ok()?
         .GetFontDescription()
         .IsMonospace();
+    let settings = document.StyleSettings();
     let inputs = FontSizeDocumentInputs {
         settings: Some(FontSizeSettings {
-            default_font_size: document.DefaultFontSize() as i32,
-            default_fixed_font_size: document.DefaultFixedFontSize() as i32,
-            minimum_logical_font_size: document.MinimumLogicalFontSize(),
-            accessibility_scale_factor: document.AccessibilityFontScaleFactor(),
+            default_font_size: settings.default_font_size as i32,
+            default_fixed_font_size: settings.default_fixed_font_size as i32,
+            minimum_logical_font_size: settings.minimum_logical_font_size,
+            accessibility_scale_factor: settings.accessibility_scale_factor,
         }),
         quirks_mode: document.GetCompatibilityMode()
             == dom::persistent_document::CompatibilityMode::kQuirks,
-        text_scale_meta_tag_present: document.TextScaleMetaTagPresent(),
+        text_scale_meta_tag_present: settings.TextScaleMetaTagPresent(),
     };
     match value.Payload() {
         CSSValuePayload::kIdentifierClass(v) => match v.0 {

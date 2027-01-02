@@ -20,7 +20,7 @@ pub type InspectorRules = Vec<(
 pub(super) fn OrdinarySignatureElement(document: &StyleDocument, index: usize) -> bool {
     document.Query(index).node.Namespace() == DOMNamespace::kHTML
         && document.TreeScopeRoot(index) == document.Root()
-        && document.CorrespondingSVGElement(index).is_none()
+        && document.Traverse(index, StyleRelation::CorrespondingSVGElement).First().is_none()
 }
 
 /// Shared queries borrow the live engine. Cache-filling operations require an exclusive borrow.

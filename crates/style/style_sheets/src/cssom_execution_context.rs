@@ -189,7 +189,7 @@ impl DocumentCSSOMSource {
         document: &dom::style_document::StyleDocument,
         element: usize,
     ) -> Option<DocumentCSSOMContext> {
-        if self.detached.get() || !document.HasDOMWindow() {
+        if self.detached.get() || !document.StylePolicy().has_window {
             return None;
         }
         let policy = self.referrer_policy.borrow().as_ref()?.Get();
@@ -206,9 +206,10 @@ impl DocumentCSSOMSource {
     ) -> DocumentCSSOMContext {
         // Pure CSSOM is also valid on an inactive Document. This entry never
         // attaches a resolver or enters the style/layout lifecycle.
-        let has_execution = !self.detached.get() && document.HasDOMWindow();
+        let facts = document.StylePolicy();
+        let has_execution = !self.detached.get() && facts.has_window;
         let identity = document.RootHandle();
-        let secure = if document.SecurityContext().IsSecureContext() {
+        let secure = if facts.secure {
             SecureContextMode::kSecureContext
         } else {
             SecureContextMode::kInsecureContext
@@ -236,7 +237,7 @@ impl DocumentCSSOMSource {
                 execution.clone(),
                 execution_attached.clone(),
                 document.CSSUseCounter(),
-                document.IsForMarkupSanitization(),
+                facts.sanitize,
             ));
             *retained = Some(DocumentCSSOMOwner {
                 identity,
@@ -264,7 +265,8 @@ impl DocumentCSSOMSource {
         }
         let in_quirks_mode =
             document.GetCompatibilityMode() == dom::persistent_document::CompatibilityMode::kQuirks;
-        let revision = document.BaseURLRevision();
+        let urls = document.StyleURLs();
+        let revision = urls.revision;
         // Document::ElementSheet (document.cc:5335-5339) is created once and recreated
         // only when the base URL changes; every InlineCSSStyleDeclaration
         // write reuses its contents' parser context
@@ -275,15 +277,15 @@ impl DocumentCSSOMSource {
             .as_ref()
             .is_none_or(|(old, _)| *old != revision)
         {
-            let outgoing = if document.SecurityContext().Origin().IsOpaque() {
+            let outgoing = if facts.opaque_origin {
                 String::from("")
             } else {
-                StrippedReferrer(document.DocumentURL())
+                StrippedReferrer(urls.document)
             };
             let snapshot = DocumentSnapshot {
                 document: owner.document.clone(),
                 base_url: SourceURL::Value(String::from_latin1_in(
-                    document.BaseURL().AsStr().as_bytes(),
+                    urls.base.map_or("", |url| url.AsStr()).as_bytes(),
                     &document.StyleSheetAllocators().strings,
                 )),
                 in_quirks_mode,

@@ -115,20 +115,33 @@ impl PersistentDocument {
         {
             return;
         }
+        let owning = self.FindMenuOwner(element).map(|owner| self.arena[owner].id);
+        self.popup_lifecycle_state
+            .menu_item_owners
+            .insert(self.arena[element].id, owning);
+    }
+    pub(crate) fn MenuOwnerForStyle(&self, element: usize) -> Option<usize> {
+        if !self.popup_lifecycle_state.menu_elements_enabled
+            || !self.arena[element].IsHTMLElement("menuitem")
+        {
+            return None;
+        }
+        match self.popup_lifecycle_state.menu_item_owners.get(&self.arena[element].id) {
+            Some(owner) => owner.and_then(|id| self.FindNodeById(id)),
+            None => self.FindMenuOwner(element),
+        }
+    }
+    fn FindMenuOwner(&self, element: usize) -> Option<usize> {
         let mut current = self.arena[element].Parent();
-        let mut owning = None;
         while let Some(ancestor) = current {
             if self.arena[ancestor].IsHTMLElement("menulist")
                 || self.arena[ancestor].IsHTMLElement("menubar")
             {
-                owning = Some(self.arena[ancestor].id);
-                break;
+                return Some(ancestor);
             }
             current = self.arena[ancestor].Parent();
         }
-        self.popup_lifecycle_state
-            .menu_item_owners
-            .insert(self.arena[element].id, owning);
+        None
     }
     pub fn EnsureMenuItemAncestorCache(&mut self, element: usize) {
         if !self

@@ -1036,18 +1036,8 @@ impl<'d> SelectorDocument<'d> {
     /// populated only while MenuElements (runtime_enabled_features.json5:
     /// 4129-4130, "experimental") is enabled; with it off no menu owner has
     /// items.
-    pub fn MenuOwnerItems(&self, e: &usize) -> Vec<usize> {
-        let state = self.document.PopupLifecycleState();
-        if !state.menu_elements_enabled {
-            return Vec::new();
-        }
-        let owner = self.document.Query(*e).node.Id();
-        state
-            .menu_item_owners
-            .iter()
-            .filter(|(_, owning)| **owning == Some(owner))
-            .filter_map(|(&item, _)| self.document.FindNodeById(item))
-            .collect()
+    pub fn MenuOwnerItems(&self, e: &usize) -> dom::style_document::StyleNodes<'_> {
+        self.document.Traverse(*e, StyleRelation::MenuItems)
     }
     /// cpp: ShadowRoot::IsUserAgent for the element's own shadow root.
     pub fn ShadowRootIsUserAgent(&self, e: &usize) -> bool {
@@ -1118,13 +1108,7 @@ impl<'d> SelectorDocument<'d> {
     /// InterestInvokerTargetData invoker, if that invoker still has an
     /// InterestForElement.
     pub fn InterestInvoker(&self, e: &usize) -> Option<usize> {
-        let id = self.document.Query(*e).node.Id();
-        let invoker_id = *self
-            .document
-            .PopupLifecycleState()
-            .interest_targets
-            .get(&id)?;
-        let invoker = self.document.FindNodeById(invoker_id)?;
+        let invoker = self.document.Traverse(*e, StyleRelation::InterestInvoker).First()?;
         self.InterestForElement(invoker)?;
         Some(invoker)
     }
@@ -1261,37 +1245,14 @@ impl<'d> SelectorDocument<'d> {
     /// cpp: HTMLElement::GetPopoverData()->invoker(): the PopoverData owner
     /// the DOM retains per popover (popup_state.rs PopoverData::invoker).
     pub fn PopoverInvoker(&self, e: &usize) -> Option<usize> {
-        let id = self.document.Query(*e).node.Id();
-        self.document
-            .PopupLifecycleState()
-            .popovers
-            .get(&id)
-            .and_then(|data| data.invoker)
-            .and_then(|invoker| self.document.FindNodeById(invoker))
+        self.document.Traverse(*e, StyleRelation::PopoverInvoker).First()
     }
     /// cpp: HTMLMenuItemElement::OwningMenuElement: owning_menu_element_, the
     /// nearest menulist/menubar ancestor (html_menu_item_element.cc:624-668).
     /// Only maintained while MenuElements ("experimental",
     /// runtime_enabled_features.json5:4129-4130) is enabled.
     pub fn OwningMenuElement(&self, e: &usize) -> Option<usize> {
-        let state = self.document.PopupLifecycleState();
-        if !state.menu_elements_enabled || !self.document.Query(*e).node.IsHTMLElement("menuitem") {
-            return None;
-        }
-        if let Some(owner) = state.menu_item_owners.get(&self.document.Query(*e).node.Id()) {
-            return (*owner).and_then(|owner| self.document.FindNodeById(owner));
-        }
-        // ResetMenuItemAncestorCache's walk, read-only for an item whose
-        // insertion has not populated the cache yet.
-        let mut current = self.ParentNode(e);
-        while let Some(ancestor) = current {
-            let node = self.document.Query(ancestor).node;
-            if node.IsHTMLElement("menulist") || node.IsHTMLElement("menubar") {
-                return Some(ancestor);
-            }
-            current = self.ParentNode(&ancestor);
-        }
-        None
+        self.document.Traverse(*e, StyleRelation::MenuOwner).First()
     }
     /// cpp: ElementInternals::HasState.
     pub fn InternalsHasState(&self, e: &usize, state: &AtomicString) -> bool {
@@ -1318,12 +1279,6 @@ impl<'d> SelectorDocument<'d> {
             .focused_element
             .and_then(|focused| focused.StyleIndex(self.document))
             .and_then(|v| self.AsElement(v))
-    }
-    /// cpp: Document::GetFocusOptions()->focusVisible().
-    pub fn FocusVisibleOption(&self, _e: &usize) -> Option<bool> {
-        self.document
-            .GetFocusOptions()
-            .and_then(|options| options.focus_visible)
     }
     /// cpp: Document::InPseudoHasChecking.
     pub fn InPseudoHasChecking(&self, _e: &usize) -> bool {
@@ -1409,11 +1364,7 @@ impl<'d> SelectorDocument<'d> {
     /// 13027-13033; selector_checker.cc:2631-2632), read from the invoker
     /// data the DOM retains for Interaction's interest lifecycle.
     pub fn HasInterest(&self, e: &usize) -> bool {
-        self.document
-            .PopupLifecycleState()
-            .interest_invokers
-            .get(&self.document.Query(*e).node.Id())
-            .is_some_and(|data| data.state != dom_values::popup_types::InterestState::NoInterest)
+        self.document.Query(*e).Has(StyleNodeState::HasInterest)
     }
     /// cpp: HTMLSlotElement::HasFlattenedAssignedNodesNoRecalc
     /// (html_slot_element.cc:125-154).
@@ -1522,7 +1473,7 @@ impl<'d> SelectorDocument<'d> {
     /// picture-in-picture element (DOMPictureInPictureState, set by the
     /// Enter/Exit lifecycle).
     pub fn IsPictureInPicture(&self, e: &usize) -> bool {
-        self.document.PictureInPictureState().element.get() == Some(self.document.NodeHandle(*e))
+        self.document.Query(*e).Has(StyleNodeState::PictureInPicture)
     }
     /// cpp: HTMLVideoElement::IsPersistent.
     pub fn VideoPersistent(&self, _e: &usize) -> bool {
@@ -1538,7 +1489,7 @@ impl<'d> SelectorDocument<'d> {
     }
     /// cpp: Fullscreen::IsFullscreenElement.
     pub fn IsFullscreenElement(&self, e: &usize) -> bool {
-        self.document.FullscreenElement() == Some(*e)
+        self.document.Traverse(self.document.Root(), StyleRelation::FullscreenElement).First() == Some(*e)
     }
     /// cpp: Element::IsInRange (false) / HTMLInputElement::IsInRange
     /// (html_input_element.cc:1861-1863: willValidate() &&
@@ -1620,10 +1571,6 @@ impl<'d> SelectorDocument<'d> {
             return false;
         }
         view.Has(StyleNodeState::Editable)
-    }
-    /// cpp: Document::LastFocusType() == mojom::blink::FocusType::kMouse.
-    pub fn LastFocusTypeIsMouse(&self, _e: &usize) -> bool {
-        self.document.LastFocusType() == dom_values::FocusType::kMouse
     }
 }
 
@@ -1791,7 +1738,7 @@ impl SelectorDocumentState {
             .map(|(owner, generation)| (owner, generation, document.GetCompatibilityMode()));
         if filter_owner.is_none() || self.filter_owner != filter_owner {
             self.element_data = Rc::new(RefCell::new(ElementDataCache::new_in(
-                document.SelectorCacheAllocator(),
+                document.StyleCacheAllocators().selectors,
             )));
             self.filter_owner = filter_owner;
         }

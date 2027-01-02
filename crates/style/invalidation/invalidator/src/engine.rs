@@ -1237,7 +1237,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
             document.VisitSVGInstanceElements(&mut |index| {
                 if ConnectedElement(document, index)
                     && document
-                        .CorrespondingSVGElement(index)
+                        .Traverse(index, StyleRelation::CorrespondingSVGElement).First()
                         .is_some_and(|source| dirty.contains(&source))
                     && dirty.insert(index)
                 {
