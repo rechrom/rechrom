@@ -136,7 +136,7 @@ self.onmessage = ({ data: port }) => {
     frame = decoder = undefined;
   }
 
-  async function decode({ type, bytes, header, info, desiredWidth, desiredHeight }) {
+  async function decode({ type, bytes, header, info, desiredWidth, desiredHeight, rgbStill }) {
     // Both Blob and ImageDecoder require an unshared BufferSource.
     const data = bytes.slice();
     if (backends.get(type) === 'canvas') {
@@ -152,6 +152,27 @@ self.onmessage = ({ data: port }) => {
       // Publish its timeline even if the original container was animated.
       info.set([frame.width, frame.height, 1, 1, 0]);
       return;
+    }
+    // ImageDecoder may expose JPEG/WebP as YUV video planes. Converting
+    // those planes in copyTo bypasses the still codec's RGB upsampling.
+    // Decode once with the host bitmap API, then use VideoFrame only to
+    // copy the RGB result directly into the validated Wasm destination.
+    if (rgbStill && typeof createImageBitmap === 'function' && typeof VideoFrame === 'function') {
+      try {
+        const bitmap = await createImageBitmap(new Blob([data], { type }));
+        try {
+          frame = new VideoFrame(bitmap, { timestamp: 0 });
+        } finally {
+          bitmap.close();
+        }
+        info.set([frame.visibleRect.width, frame.visibleRect.height, 1, 1, 0]);
+        return;
+      } catch {
+        // Some hosts expose both APIs but cannot wrap an ImageBitmap.
+        // The compressed input is still available for WebCodecs.
+        frame?.close();
+        frame = undefined;
+      }
     }
     const init = { type, data, transfer: [data.buffer] };
     if (desiredWidth && desiredHeight) {
@@ -174,7 +195,7 @@ self.onmessage = ({ data: port }) => {
 
   async function copy({ index, bytes, state }) {
     if (index) frame = (await decoder.decode({ frameIndex: index })).image;
-    if (decoder) {
+    if (decoder || typeof frame.copyTo === 'function') {
       await copyVideoFrame(frame, bytes);
     } else {
       snapshot(frame, bytes);

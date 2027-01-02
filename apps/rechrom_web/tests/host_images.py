@@ -10,6 +10,15 @@ from playwright.sync_api import sync_playwright
 
 
 ROOT = Path(__file__).resolve().parents[3]
+JPEG = (ROOT / "crates/loader/image_decoders/tests/fixtures/jpeg-source/sampling-2-baseline.jpg").read_bytes()
+# Simple lossy 35x19 WebP. Repeating one-pixel red, green, blue and yellow
+# stripes encoded at quality 80, without an extended header or ICC profile.
+WEBP = base64.b64decode(
+    "UklGRtoAAABXRUJQVlA4IM4AAAAQCgCdASojABMAPmUoj0WkIqEarfwAQAZEsxnAv//P9v+4BHfw0EokkA/G"
+    "ClAen/m/8/M/gH8A3wD/AdYB+gHr/9X/boKxBof9pN/wAUE4ADhHC24aTM8GAADOP16jKliROrr6gdPVikIv"
+    "/8LDdlt2nXqqM7o9UMtUK1RlHSArC/tEJLGtUW0ULTRNDH/+SkiJAXtxaka+fEIsyuE/bSyyoE9XQ91ut3jy"
+    "26rI1yxTmV+vOPR6+XqaL47osITTRv5PsOj/MUmP4v+CwAAAAA=="
+)
 WHITE = (ROOT / "crates/loader/image_decoders/tests/fixtures/avif-source/white_2x2.avif").read_bytes()
 BLUE = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGPkijrBwMDAxMDAwMDAAAANfAEwmu8nswAAAABJRU5ErkJggg=="
@@ -32,6 +41,48 @@ ICON = (struct.pack("<HHH", 0, 1, 2)
 GUEST = """<!doctype html><style>body {margin:0;background:#222}img{width:100px;height:100px}</style>
 <picture><source type="image/avif" srcset="white.avif">
 <img src="blue.png"></picture><img src="blue.png"><img src="blue.ico"><img src="blue.cur"><img src="anim.gif">"""
+
+
+def check_still_rgb(browser, url):
+    """Compare saturated 4:2:0 edges against the browser's image pipeline."""
+    page = browser.new_page(viewport={"width": 800, "height": 480})
+    try:
+        expected = page.evaluate("""async sources => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 70;
+          canvas.height = 19;
+          const ctx = canvas.getContext('2d', {willReadFrequently:true});
+          for (const [index, src] of sources.entries()) {
+            const image = new Image();
+            image.src = src;
+            await image.decode();
+            ctx.drawImage(image, 35 * index, 0);
+          }
+          return [...ctx.getImageData(0, 0, 70, 19).data];
+        }""", ["data:image/jpeg;base64," + base64.b64encode(JPEG).decode(),
+               "data:image/webp;base64," + base64.b64encode(WEBP).decode()])
+        guest = """<!doctype html><style>body{margin:0}img{vertical-align:top}</style>
+            <img src="still.jpg"><img src="still.webp">"""
+        page.route("**/welcome.html", lambda r: r.fulfill(content_type="text/html", body=guest))
+        page.route("**/still.jpg", lambda r: r.fulfill(content_type="image/jpeg", body=JPEG))
+        page.route("**/still.webp", lambda r: r.fulfill(content_type="image/webp", body=WEBP))
+        page.goto(url, wait_until="commit")
+        page.wait_for_function("document.querySelector('output')?.hidden")
+        page.wait_for_function("""() => {
+          const ctx = document.querySelector('canvas').getContext('2d');
+          return [0,35].every(x => {
+            const p = ctx.getImageData(x, 86, 35, 1).data;
+            return p.some((v,i) => i % 4 === 0 && v !== p[i+1] && v !== p[i+2]);
+          });
+        }""")
+        actual = page.evaluate("""() => [...document.querySelector('canvas').getContext('2d')
+            .getImageData(0, 86, 70, 19).data]""")
+        for x, label in [(0, "JPEG"), (35, "WebP")]:
+            changed = sum(actual[i:i+4] != expected[i:i+4]
+                          for y in range(19) for i in range((70*y+x)*4, (70*y+x+35)*4, 4))
+            assert not changed, f"{label} differs from the HTML image in {changed} pixels"
+    finally:
+        page.close()
 
 
 def check(browser, url, *, canvas=False, avif=True):
@@ -98,8 +149,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=args.chromium)
+        check_still_rgb(browser, args.url)
         check(browser, args.url)
         check(browser, args.url, canvas=True)
         check(browser, args.url, canvas=True, avif=False)
-        print(f"Chromium {browser.version} passed WebCodecs, animation, Canvas, ICO/CUR and picture fallback")
+        print(f"Chromium {browser.version} passed JPEG/WebP RGB, WebCodecs, animation, Canvas, ICO/CUR and picture fallback")
         browser.close()

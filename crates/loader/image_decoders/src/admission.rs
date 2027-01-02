@@ -41,6 +41,12 @@ impl ImageCodec {
         }
     }
 }
+/// webp_image_decoder.cc:110-122. Exclude extended VP8X files even when
+/// they happen to have only one lossy frame. They may carry EXIF or alpha.
+pub fn IsSimpleLossyWebPImage(data: &[u8]) -> bool {
+    data.len() >= 20 && data.starts_with(b"RIFF") && &data[8..16] == b"WEBPVP8 "
+}
+
 pub fn SniffImageCodec(data: &[u8], data_complete: bool) -> Option<ImageCodec> {
     if data.len() < 14 && !data_complete {
         return None;

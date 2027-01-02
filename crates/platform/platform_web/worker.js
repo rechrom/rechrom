@@ -141,11 +141,11 @@ function imageImports() {
     supports(ptr, length) {
       return call('supports', { type: read(ptr, length) }) ? state[1] : 0;
     },
-    decode(mime, mimeLen, ptr, length, header, headerLen, out, desiredWidth, desiredHeight) {
+    decode(mime, mimeLen, ptr, length, header, headerLen, out, desiredWidth, desiredHeight, rgbStill) {
       return call('decode', {
         type: read(mime, mimeLen), bytes: new Uint8Array(memory.buffer, ptr, length),
         header: headerLen ? new Uint8Array(memory.buffer, header, headerLen) : null,
-        info: new Uint32Array(memory.buffer, out, 5), desiredWidth, desiredHeight,
+        info: new Uint32Array(memory.buffer, out, 5), desiredWidth, desiredHeight, rgbStill,
       });
     },
     encode_rgba(width, height, ptr, length, premultiplied, mime, mimeLen, quality) {

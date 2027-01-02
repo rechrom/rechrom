@@ -3,7 +3,7 @@
 #![allow(non_snake_case)]
 
 use image_decoders::{
-    decoder_admission::{ImageCodec, SniffImageCodec},
+    decoder_admission::{ImageCodec, IsSimpleLossyWebPImage, SniffImageCodec},
     image_decoder::{
         DecodedImage, DecodedImageFrame, ImageAnimation, ImageDecodeInput, ImageDecoder,
         ImageFrameDecoder, ImageFrameMetadata,
@@ -37,6 +37,7 @@ extern "C" {
         info: *mut u32,
         desired_width: u32,
         desired_height: u32,
+        rgb_still: bool,
     ) -> bool;
     // Frame duration in microseconds, negative on failure.
     fn copy_rgba(index: usize, pixels: *mut u8, len: usize) -> f64;
@@ -344,6 +345,23 @@ impl WebImageDecoder {
         if bytes.len() > 64 * 1024 * 1024 {
             return Err(invalid());
         }
+        // ImageDecoderCore::Decode (image_decoder_core.cc:324-344)
+        // prefers planar YUV. Full-size software draws need the bitmap
+        // decoder's RGB output. ImageBitmap applies EXIF on decode, so only
+        // use it for identity stills. Reuse the generator's metadata when
+        // present. JPEG scaled IDCT already disables YUV (jpeg_image_decoder.cc:899).
+        let rgb_still = match codec {
+            ImageCodec::Webp => IsSimpleLossyWebPImage(bytes),
+            ImageCodec::Jpeg if desired_size.is_none() && Self::backends().jpeg_webcodecs => {
+                let orientation = match &destination {
+                    Some((metadata, _)) => Some(metadata.orientation),
+                    None => image_decoders::jpeg_image_decoder::DecodeSize(bytes)
+                        .map(|(metadata, _)| metadata.orientation),
+                };
+                orientation == Some(ImageOrientation::kDefault)
+            }
+            _ => false,
+        };
         if !unsafe {
             decode(
                 mime.as_ptr(),
@@ -355,6 +373,7 @@ impl WebImageDecoder {
                 info.as_mut_ptr(),
                 desired.width,
                 desired.height,
+                rgb_still,
             )
         } {
             return Err(if desired_size.is_some() {
