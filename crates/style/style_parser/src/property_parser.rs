@@ -1971,11 +1971,15 @@ pub(crate) fn ConsumeMath<T: TokenStreamTokenizer>(
     range: crate::css_math_function_value::ValueRange,
 ) -> Result<ValueRef, PropertyParseError> {
     // css_math_expression_node.cc:4402-4443,4754-4772,4891-4914.
-    // Length conversion supports the basic math functions, including nested
-    // trigonometric and exponential terms. Keep other consumers gated.
-    let fill_length = IsFillGeometryProperty(id)
-        && categories.contains(&crate::css_math_expression_node::CalculationResultCategory::Length);
-    if !fill_length && IsRuntimeGatedMathFunction(stream) {
+    // css_syntax_definition.cc:195-226. Registered scalar consumers
+    // resolve the same typed math tree in ComputeRegisteredValue. Keep
+    // the gate for properties without a corresponding computation path.
+    use crate::css_math_expression_node::CalculationResultCategory as C;
+    let fill_length = IsFillGeometryProperty(id) && categories.contains(&C::Length);
+    let registered_scalar = id == CSSPropertyID::kVariable
+        && matches!(categories, [C::Number | C::Angle | C::Time | C::Resolution]);
+    let extended_math = fill_length || registered_scalar;
+    if !extended_math && IsRuntimeGatedMathFunction(stream) {
         return Err(unsupported(
             id,
             "CSSMathExpressionNode runtime-gated math functions",
@@ -1990,7 +1994,7 @@ pub(crate) fn ConsumeMath<T: TokenStreamTokenizer>(
             invalid(id)
         }
     })?;
-    if !fill_length && ContainsRuntimeGatedMathOperation(&expression) {
+    if !extended_math && ContainsRuntimeGatedMathOperation(&expression) {
         return Err(unsupported(
             id,
             "CSSMathExpressionNode nested runtime-gated math functions",
