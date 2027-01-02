@@ -12,6 +12,10 @@ impl webapi_dom::observers::ObserverHost for window_store::WindowWrapperStore {
     fn ObserverState(&self) -> &webapi_dom::observers::WindowObservers {
         &self.observers
     }
+    fn ForeignElement(&self, value: &HostValue) -> Option<webapi_dom::observers::ForeignObserverElement> {
+        let foreign = cross_document::ForeignNode::Resolve(value, &self.Document()?)?.ok()?;
+        Some(foreign.ObserverElement())
+    }
     fn Wrap(&self, interface: &'static str, object: Rc<dyn std::any::Any>) -> u64 {
         wrappers::WrapObserverObject(self, interface, object)
     }

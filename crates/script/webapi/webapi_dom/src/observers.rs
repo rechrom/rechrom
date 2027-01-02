@@ -47,6 +47,7 @@ use intersection_observer::{
 };
 use javascript::javascript_runtime::{
     HostObjectRef, HostResult, HostValue, JavaScriptFunction, JavaScriptHostRuntime,
+    WeakJavaScriptHostObjectNamespace,
 };
 use resize_observer::{
     ResizeObserver as NativeResizeObserver, ResizeObserverBoxOptions as NativeBox,
@@ -56,16 +57,26 @@ use resize_observer::{
 use std::{
     any::Any,
     cell::{Cell, RefCell},
+    collections::HashMap,
     ptr::NonNull,
     rc::{Rc, Weak},
     time::Duration,
 };
 use webapi_bindings::idl::{DOMString, IDLException, IDLOperation, IDLResult};
 
+/// V8Element::ToWrappable for an element in another same-origin Document.
+/// A node id is meaningful only with the store that owns it.
+pub struct ForeignObserverElement {
+    pub owner: Rc<dyn ObserverHost>,
+    pub namespace: WeakJavaScriptHostObjectNamespace,
+    pub wrapper: HostObjectRef,
+}
+
 /// The Window's wrapper store as the observer bindings borrow it.
 pub trait ObserverHost {
     /// This area's state of the Window.
     fn ObserverState(&self) -> &WindowObservers;
+    fn ForeignElement(&self, value: &HostValue) -> Option<ForeignObserverElement>;
     /// The wrapper of `object` as an `interface` object (one per native
     /// identity).
     fn Wrap(&self, interface: &'static str, object: Rc<dyn Any>) -> u64;
@@ -655,6 +666,16 @@ struct ScriptResizeObserverDelegate {
     callback: JavaScriptFunction,
     host: Weak<dyn ObserverHost>,
     wrapper: Cell<u64>,
+    // ResizeObserverEntry::target (resize_observer_entry.cc:20-37). Remember
+    // the wrapper namespace of foreign elements by native identity, never by
+    // a document-local node id. Neither the frame nor its elements are rooted.
+    foreign: RefCell<HashMap<usize, (Weak<dyn ResizeObserverTarget>, WeakJavaScriptHostObjectNamespace)>>,
+}
+
+impl ScriptResizeObserverDelegate {
+    fn Key(target: &Rc<dyn ResizeObserverTarget>) -> usize {
+        Rc::as_ptr(target) as *const () as usize
+    }
 }
 
 impl ResizeObserverDelegate for ScriptResizeObserverDelegate {
@@ -662,12 +683,16 @@ impl ResizeObserverDelegate for ScriptResizeObserverDelegate {
         let Some(host) = self.host.upgrade() else {
             return;
         };
+        self.foreign.borrow_mut().retain(|_, (target, _)| target.strong_count() != 0);
         let entries = entries
             .iter()
             .map(|entry| {
                 host.Wrap(
                     "ResizeObserverEntry",
-                    ScriptResizeObserverEntry::new(entry.clone()) as Rc<dyn Any>,
+                    ScriptResizeObserverEntry::new(
+                        entry.clone(),
+                        self.foreign.borrow().get(&Self::Key(&entry.target)).map(|(_, ns)| ns.clone()),
+                    ) as Rc<dyn Any>,
                 )
             })
             .collect();
@@ -699,6 +724,7 @@ pub struct ScriptResizeObserverSize(pub resize_observer::ResizeObserverSize);
 /// entry.
 pub struct ScriptResizeObserverEntry {
     pub native: NativeResizeEntry,
+    target_namespace: Option<WeakJavaScriptHostObjectNamespace>,
     content_rect: Rc<DOMRectNative>,
     content_box_size: Rc<ScriptResizeObserverSize>,
     border_box_size: Rc<ScriptResizeObserverSize>,
@@ -706,11 +732,15 @@ pub struct ScriptResizeObserverEntry {
 }
 
 impl ScriptResizeObserverEntry {
-    pub fn new(native: NativeResizeEntry) -> Rc<Self> {
+    fn new(
+        native: NativeResizeEntry,
+        target_namespace: Option<WeakJavaScriptHostObjectNamespace>,
+    ) -> Rc<Self> {
         let geometry = native.geometry;
         let [x, y, width, height] = geometry.content_rect;
         Rc::new(Self {
             native,
+            target_namespace,
             content_rect: Rc::new(DOMRectNative::new(x, y, width, height, false)),
             content_box_size: Rc::new(ScriptResizeObserverSize(geometry.content_box)),
             border_box_size: Rc::new(ScriptResizeObserverSize(geometry.border_box)),
@@ -735,6 +765,7 @@ impl ScriptResizeObserverEntry {
 
 /// The receiver of one generated ResizeObserver(Entry / Size) member.
 pub struct ResizeObserverBinding<'a> {
+    foreign: Option<ForeignObserverElement>,
     pub host: &'a Rc<dyn ObserverHost>,
     pub receiver: u64,
 }
@@ -750,8 +781,11 @@ impl ResizeObserverBinding<'_> {
         NativeOf(self.host.as_ref(), self.receiver)
     }
     fn Target(&self, target: HostObjectRef, operation: &str) -> IDLResult<Rc<dyn ResizeObserverTarget>> {
-        let targets = self.host.ObserverState().Targets()?;
-        NativeElement(self.host.as_ref(), target.id)
+        // resize_observer.cc:69-97. Get the target's own frame view and
+        // Element::ResizeObserverData, even when its Window is different.
+        let owner = self.foreign.as_ref().map_or(self.host, |e| &e.owner);
+        let targets = owner.ObserverState().Targets()?;
+        NativeElement(owner.as_ref(), target.id)
             .and_then(|element| targets.ResizeTarget(element))
             .ok_or_else(|| {
                 IDLException::TypeError(format!(
@@ -767,6 +801,12 @@ impl ResizeObserverBinding<'_> {
     fn Observe(&self, target: HostObjectRef, observed_box: NativeBox) -> IDLResult<()> {
         let observer = self.Observer()?;
         let target = self.Target(target, "observe")?;
+        if let Some(element) = &self.foreign {
+            observer.delegate.foreign.borrow_mut().insert(
+                ScriptResizeObserverDelegate::Key(&target),
+                (Rc::downgrade(&target), element.namespace.clone()),
+            );
+        }
         observer.native.Observe(target, observed_box);
         self.host
             .SetObserving(self.receiver, observer.native.HasObservations());
@@ -781,6 +821,7 @@ impl ResizeObserverImpl for ResizeObserverBinding<'_> {
     fn Constructor(&mut self, callback: JavaScriptFunction) -> IDLResult<HostObjectRef> {
         let controller = self.host.ObserverState().EnsureResizeController();
         let delegate = Rc::new(ScriptResizeObserverDelegate {
+            foreign: RefCell::default(),
             callback,
             host: Rc::downgrade(self.host),
             wrapper: Cell::new(0),
@@ -812,6 +853,9 @@ impl ResizeObserverImpl for ResizeObserverBinding<'_> {
         let observer = self.Observer()?;
         let target = self.Target(target, "unobserve")?;
         observer.native.Unobserve(target.as_ref());
+        if self.foreign.is_some() {
+            observer.delegate.foreign.borrow_mut().remove(&ScriptResizeObserverDelegate::Key(&target));
+        }
         self.host
             .SetObserving(self.receiver, observer.native.HasObservations());
         Ok(())
@@ -819,6 +863,7 @@ impl ResizeObserverImpl for ResizeObserverBinding<'_> {
     fn disconnect(&mut self) -> IDLResult<()> {
         let observer = self.Observer()?;
         observer.native.Disconnect();
+        observer.delegate.foreign.borrow_mut().clear();
         self.host.SetObserving(self.receiver, false);
         Ok(())
     }
@@ -952,20 +997,42 @@ pub fn DispatchObserver(
             member,
             arguments,
         ),
-        "ResizeObserver" => idl::DispatchResizeObserver(
-            &mut ResizeObserverBinding { host, receiver },
-            operation,
-            member,
-            arguments,
-        ),
-        "ResizeObserverEntry" => idl::DispatchResizeObserverEntry(
-            &mut ResizeObserverBinding { host, receiver },
-            operation,
-            member,
-            arguments,
-        ),
+        "ResizeObserver" => {
+            // The generated observe overloads include a discriminator before
+            // the Element. Keep generated arity, option and brand checks.
+            // Only this binding can pair the foreign id with its own store.
+            let mut converted;
+            let mut binding = ResizeObserverBinding { host, receiver, foreign: None };
+            let mut args = arguments;
+            if operation == IDLOperation::Call && matches!(member, "observe" | "unobserve") {
+                if let Some((slot, element)) = arguments.iter().enumerate().find_map(|(slot, value)| {
+                    if !matches!(value, HostValue::Retained(..)) {
+                        return None;
+                    }
+                    host.ForeignElement(value).map(|e| (slot, e))
+                }) {
+                    converted = arguments.to_vec();
+                    converted[slot] = HostValue::Object(element.wrapper);
+                    binding.foreign = Some(element);
+                    args = &converted;
+                }
+            }
+            idl::DispatchResizeObserver(&mut binding, operation, member, args)
+        }
+        "ResizeObserverEntry" => {
+            let mut binding = ResizeObserverBinding { host, receiver, foreign: None };
+            let mut result = idl::DispatchResizeObserverEntry(&mut binding, operation, member, arguments)?;
+            // The entry keeps the original target even after unobserve or
+            // disconnect (resize_observer_entry.cc:110-116).
+            if member == "target" && matches!(result.value, HostValue::Object(_)) {
+                if let Some(ns) = binding.Entry().ok()?.target_namespace.clone() {
+                    result.value = HostValue::Retained(Rc::new(ns), Box::new(result.value));
+                }
+            }
+            Some(result)
+        }
         "ResizeObserverSize" => idl::DispatchResizeObserverSize(
-            &mut ResizeObserverBinding { host, receiver },
+            &mut ResizeObserverBinding { host, receiver, foreign: None },
             operation,
             member,
             arguments,
