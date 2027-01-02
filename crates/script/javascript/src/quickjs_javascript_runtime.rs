@@ -5051,6 +5051,52 @@ mod tests {
     }
 
     #[test]
+    fn array_binding_exports_link_by_name_and_remain_live() {
+        struct Loader;
+        impl JavaScriptModuleResolver for Loader {
+            fn ResolveModule(
+                &self,
+                specifier: &str,
+                _: &str,
+            ) -> std::io::Result<Option<JavaScriptModuleSource>> {
+                assert_eq!(specifier, "./bindings.js");
+                Ok(Some(JavaScriptModuleSource {
+                    module: None,
+                    url: "https://test/bindings.js".into(),
+                    source: r#"
+                        export let [value, , [fallback = 2], ...tail] = [1, 0, [], 4, 5];
+                        export const { pair: [read, write] } = { pair: [() => value, v => value = v] };
+                        export var [extra] = [3];
+                    "#.into(),
+                }))
+            }
+        }
+        let mut runtime = QuickJsJavaScriptRuntime::new();
+        let realm = runtime.CreateRealm(Rc::new(RefCell::new(EmptyHost)));
+        let result = runtime.EvaluateModule(
+            &realm,
+            r#"
+                import {value, read, write, fallback, extra, tail} from './bindings.js';
+                write(7);
+                globalThis.result = [value, read(), fallback, extra, ...tail].join(',');
+            "#,
+            "https://test/root.js",
+            Some(Rc::new(Loader)),
+        );
+        assert!(result.Succeeded(), "{:?}", result.exception);
+        assert!(runtime.Evaluate(
+            &realm,
+            "if (result !== '7,7,2,3,4,5') throw Error(result)",
+            "assert.js",
+        ).Succeeded());
+        assert!(runtime.CompileModule(
+            &realm,
+            "export const [x] = [1]; export {x};",
+            "https://test/duplicate.js",
+        ).is_err());
+    }
+
+    #[test]
     fn foreign_runtime_cannot_evaluate_call_or_clone_in_another_runtime_realm() {
         let mut source = QuickJsJavaScriptRuntime::new();
         let realm = source.CreateRealm(Rc::new(RefCell::new(EmptyHost)));
