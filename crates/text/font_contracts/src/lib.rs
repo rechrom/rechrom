@@ -1,5 +1,5 @@
 //! Font values and the document-facing measurement interfaces.
-//! No face selection, shaping backend, cache or resource service.
+//! Includes pure CSS matching rules. Catalogs, shaping and caches belong to FontEngine.
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 
 use description::{FontDescription, FontMetrics};
@@ -27,6 +27,7 @@ pub mod font_variant_emoji;
 pub mod font_variant_numeric;
 pub mod font_vertical_position_type;
 pub mod font_width_variant;
+pub mod matching;
 pub mod resolved_font_features;
 pub mod system;
 pub mod text_rendering_mode;

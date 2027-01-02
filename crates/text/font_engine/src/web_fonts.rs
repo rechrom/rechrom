@@ -1,7 +1,8 @@
 //! CSS face activation is pure font selection; the resource owner completes
 //! the emitted rule IDs. Blink: CSSFontSelectorBase/CSSSegmentedFontFace.
 use crate::description::FontSelectionRange;
-use crate::resolver::{FontWeightRangeRank, SegmentedFacesByFamily};
+use crate::resolver::SegmentedFacesByFamily;
+use font_contracts::matching::FontSelectionAlgorithm;
 use crate::{FontDescription, FontUnicodeRange};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -62,6 +63,7 @@ impl WebFontRegistry {
     ) {
         let weight = description.Weight().ToFloat() as f64;
         let italic = description.Style().ToFloat() != 0.;
+        let selection = FontSelectionAlgorithm::new(weight, italic);
         let mut loading = std::collections::HashSet::new();
         let mut family = description.Family() as *const crate::FontFamily;
         while !family.is_null() {
@@ -75,8 +77,8 @@ impl WebFontRegistry {
             // FontSelectionAlgorithm picks a style/weight group before
             // CSSSegmentedFontFace matches the text's unicode ranges.
             let best = candidates.clone().min_by(|a, b| {
-                (a.italic != italic, FontWeightRangeRank(a.weight, weight))
-                    .partial_cmp(&(b.italic != italic, FontWeightRangeRank(b.weight, weight)))
+                selection.RankRange(a.weight, a.italic)
+                    .partial_cmp(&selection.RankRange(b.weight, b.italic))
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
             if let Some(best) = best {

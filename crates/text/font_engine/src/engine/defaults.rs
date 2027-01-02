@@ -2,7 +2,8 @@
 use super::components::{
     FontComponents, FontRun, IFontMatchingEngine, IFontShapingEngine, Utf16Run,
 };
-use crate::resolver::{FontFace, FontRequest, FontWeightRangeRank, FontWeightRank};
+use crate::resolver::{FontFace, FontRequest};
+use font_contracts::matching::FontSelectionAlgorithm;
 use crate::text::implementation::harfrust_shaper::shape_utf16;
 use std::{cmp::Ordering, sync::Arc};
 
@@ -24,14 +25,10 @@ pub struct FontMatchingEngine;
 
 impl IFontMatchingEngine for FontMatchingEngine {
     fn Compare(&self, request: &FontRequest<'_>, a: &FontFace, b: &FontFace) -> Ordering {
-        let rank = |face: &FontFace| {
-            (
-                face.italic != request.italic,
-                match face.weight_range {
-                    Some(range) => FontWeightRangeRank(range, request.weight),
-                    None => FontWeightRank(face.weight, request.weight),
-                },
-            )
+        let selection = FontSelectionAlgorithm::new(request.weight, request.italic);
+        let rank = |face: &FontFace| match face.weight_range {
+            Some(range) => selection.RankRange(range, face.italic),
+            None => selection.RankWeight(face.weight, face.italic),
         };
         // Both the catalog and the request validate finite CSS weights.
         rank(a).partial_cmp(&rank(b)).expect("finite font weight")

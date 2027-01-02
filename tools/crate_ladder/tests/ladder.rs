@@ -3975,6 +3975,12 @@ fn font_engine_three_doors() {
     let tiers = tiers();
     let mut violations = Vec::new();
 
+    // FontFaceSet owns DOM faces and consumes the same selection algorithm
+    // as FontEngine without depending directly on the platform catalog.
+    if production_path_deps(&root().join("crates/dom/dom_node")).1.contains(&font_dir) {
+        violations.push("dom_node -> font_engine: use font_contracts for CSS matching".to_owned());
+    }
+
     // (d) Contracts stay below the font implementation.
     for (name, dir, allowed) in [
         (FONT_FACADE, &font_dir, &["text_break", "font_contracts"][..]),

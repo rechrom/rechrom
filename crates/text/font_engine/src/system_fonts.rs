@@ -273,7 +273,7 @@ impl FontQueryCollector {
                 };
                 *requested == weight
                     && *slant == italic
-                    && crate::resolver::EqualFamilyName(family, name)
+                    && font_contracts::matching::EqualFamilyName(family, name)
                     && language == locale.get_or_init(|| description.LocaleOrDefault().Ascii())
                     && ids.iter().all(|id| unavailable_faces.contains(id))
             })

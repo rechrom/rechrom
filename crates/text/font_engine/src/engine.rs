@@ -5,8 +5,9 @@ pub(crate) mod defaults;
 pub(crate) mod style;
 pub(crate) mod typeface;
 use components::FontComponents;
+use font_contracts::matching::EqualFamilyName;
 use crate::resolver::{
-    EqualFamilyName, FontFace, FontFaceCatalog, FontPlatformDataCache, FontRequest, FontResolver,
+    FontFace, FontFaceCatalog, FontPlatformDataCache, FontRequest, FontResolver,
     FontSmoothing,
 };
 use crate::system_fonts::*;
