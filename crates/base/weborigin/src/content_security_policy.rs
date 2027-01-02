@@ -15,6 +15,7 @@ pub enum CSPRequestContext {
     Image,
     ImageSet,
     Font,
+    Style,
     Track,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -56,6 +57,8 @@ pub enum CSPDirective {
     ScriptSrc,
     ScriptSrcElem,
     FontSrc,
+    StyleSrc,
+    StyleSrcElem,
     TrustedTypes,
     RequireTrustedTypesFor,
 }
@@ -73,6 +76,8 @@ impl CSPDirective {
             Self::ScriptSrc => "script-src",
             Self::ScriptSrcElem => "script-src-elem",
             Self::FontSrc => "font-src",
+            Self::StyleSrc => "style-src",
+            Self::StyleSrcElem => "style-src-elem",
             Self::TrustedTypes => "trusted-types",
             Self::RequireTrustedTypesFor => "require-trusted-types-for",
         }

@@ -221,9 +221,10 @@ fn ShouldBlockRendering(resources: &ParserResources, alternate: bool, media: &st
         && (resources.render_blocking_media_matches)(media)
 }
 struct ParserHost(Rc<RefCell<ParserResources>>);
-impl HTMLParserHost for ParserHost {
-    // cpp: browser/browser.cc:852-892
-    fn HandleParserElement(&mut self, event: ParserElementEvent<'_>) {
+impl ParserHost {
+    // cpp: browser/browser.cc:852-892. The parser lends the live Document
+    // for the request's frame security context; its arena is not reborrowed.
+    fn ObserveElement(&mut self, event: ParserElementEvent<'_>, document: Option<&Document>) {
         let node = event.element;
         let attr = |name| node.FindAttribute(name).map_or("", |a| a.value.as_str());
         let mut resources = self.0.borrow_mut();
@@ -264,7 +265,10 @@ impl HTMLParserHost for ParserHost {
                     destination: RequestDestination::kStyleSheet,
                     ..Default::default()
                 };
-                let resource = resources.resources.Start(request);
+                let resource = match (&resources.page, document) {
+                    (Some(page), Some(document)) => page.FetchLinkedStyleSheet(document, node, request),
+                    _ => resources.resources.Start(request),
+                };
                 let render_blocking =
                     ShouldBlockRendering(&resources, disposition.alternate, attr("media"));
                 let registration =
@@ -328,6 +332,12 @@ impl HTMLParserHost for ParserHost {
             });
         }
     }
+}
+
+impl HTMLParserHost for ParserHost {
+    fn HandleParserElement(&mut self, event: ParserElementEvent<'_>) {
+        self.ObserveElement(event, None);
+    }
 
     fn HandlePreloadCandidate(&mut self, candidate: &html_parser::preload_scanner::PreloadCandidate) {
         let mut resources = self.0.borrow_mut();
@@ -360,9 +370,9 @@ impl HTMLParserHost for ParserHost {
         phase: ParserElementPhase,
     ) {
         self.0.borrow_mut().render_blocking_manager = document.GetRenderBlockingResourceManager();
-        let font_resources = self.0.borrow().page.clone();
-        if let Some(resources) = font_resources {
-            resources.ProcessFontPreloadMutations(document);
+        let page = self.0.borrow().page.clone();
+        if let Some(resources) = page {
+            resources.ProcessLinkPreloadMutations(document);
         }
         // Source HTMLLinkElement/Element producer decisions run with the parser's
         // existing live arena, before the next token or script can execute.
@@ -401,7 +411,7 @@ impl HTMLParserHost for ParserHost {
             let mut resources = self.0.borrow_mut();
             resources.StartScriptPreload(document, element);
             // A Page's link loader already handled modulepreload through
-            // ProcessFontPreloadMutations. Standalone parsing has no Page.
+            // ProcessLinkPreloadMutations. Standalone parsing has no Page.
             if resources.page.is_none() {
                 let node = document.Node(element);
                 let attr = |name| node.FindAttribute(name).map_or("", |a| a.value.as_str());
@@ -433,10 +443,10 @@ impl HTMLParserHost for ParserHost {
         } else {
             None
         };
-        self.HandleParserElement(ParserElementEvent {
+        self.ObserveElement(ParserElementEvent {
             element: document.Node(element),
             phase,
-        });
+        }, Some(document));
         if phase == ParserElementPhase::kInserted && document.Node(element).IsHTMLElement("img") {
             let page = self.0.borrow().page.clone();
             if let Some(page) = page {

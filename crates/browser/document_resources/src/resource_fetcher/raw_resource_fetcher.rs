@@ -216,10 +216,26 @@ impl DocumentResourceFetcher {
         requestor_origin: FetchOrigin,
         world: CSPWorld,
     ) -> Result<(), &'static str> {
+        self.ConfigureSubresourceWithPolicy(
+            request, security, mode, credentials, context, requestor_origin, world,
+            self.raw_fetch.policy.Snapshot(),
+        )
+    }
+
+    pub(super) fn ConfigureSubresourceWithPolicy(
+        &self,
+        request: &mut URLRequest,
+        security: Arc<loader::network::fetch_policy::RawFetchSecurityContext>,
+        mode: FetchMode,
+        credentials: FetchCredentialsMode,
+        context: CSPRequestContext,
+        requestor_origin: FetchOrigin,
+        world: CSPWorld,
+        policy: Arc<dyn CSPRequestPolicy>,
+    ) -> Result<(), &'static str> {
         use weborigin::content_security_policy::{
             CSPCheckHeaderType, CSPRedirectStatus, CSPReportingDisposition, CSPRequest,
         };
-        let policy = self.raw_fetch.policy.Snapshot();
         let autoupgrade = context == CSPRequestContext::Image
             && loader::network::fetch_policy::ShouldAutoupgradeImage(security.as_ref(), context, &request.url);
         let prepared = policy.PrepareRequestURL(&request.url);

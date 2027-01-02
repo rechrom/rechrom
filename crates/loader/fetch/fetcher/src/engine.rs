@@ -188,6 +188,9 @@ impl IResourceFetchEngine for ResourceFetcher {
                     ) | (
                         url_loader::RequestDestination::kFont,
                         weborigin::content_security_policy::CSPRequestContext::Font
+                    ) | (
+                        url_loader::RequestDestination::kStyleSheet,
+                        weborigin::content_security_policy::CSPRequestContext::Style
                     )
                 )
         }) {

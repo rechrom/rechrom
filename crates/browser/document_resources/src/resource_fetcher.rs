@@ -2,6 +2,8 @@
 //! Source Page resource state. Page supplies mutation and event delivery, so
 //! decoding and polling do not replace the source DOM/dirty/task lifecycle.
 mod font_face_resources;
+mod link_preload;
+pub use link_preload::LinkPreloadEvent;
 pub use font_face_resources::FontFaceSourceInput;
 mod raw_resource_fetcher;
 mod svg_resource_document;
@@ -259,6 +261,7 @@ pub struct DocumentResourceFetcher {
     font_queries: RefCell<Option<font_engine::system::FontQueryCollector>>,
     base_url: RefCell<Rc<dom::document_base_url::DocumentURLValue>>,
     image_request_urls: RefCell<RequestMap<String, Rc<ImageResourceRequestFacts>>>,
+    style_preloads: link_preload::StylePreloads,
     pending_style_sheets: RefCell<RequestList<PendingStyleSheet>>,
     pending_svg_resource_documents: RefCell<RequestList<svg_resource_document::PendingSVGResourceDocument>>,
     loaded_image_sources: Rc<RefCell<RequestSet<String>>>,
@@ -296,6 +299,7 @@ impl DocumentResourceFetcher {
     /// resource owner performs synchronous cancellation before the Window's
     /// task sources are retired; its keepalive transfer remains independent.
     pub fn DetachDocumentFetchContext(&self) -> io::Result<()> {
+        self.style_preloads.Clear();
         self.engine.StopFetching()?;
         self.engine.clone().ClearFetchContext()
     }
@@ -449,6 +453,7 @@ impl DocumentResourceFetcher {
             font_queries: RefCell::new(None),
             base_url: RefCell::new(base_url),
             image_request_urls: RefCell::new(HashMap::new_in(requests.clone())),
+            style_preloads: link_preload::StylePreloads::new(requests.clone()),
             pending_style_sheets: RefCell::new(Vec::new_in(requests.clone())),
             pending_svg_resource_documents: RefCell::new(Vec::new_in(requests.clone())),
             loaded_image_sources,
@@ -580,7 +585,7 @@ impl DocumentResourceFetcher {
     /// HTMLLinkElement's original media evaluation, using this loading owner's
     /// existing Style matcher and viewport, before the DOM transaction reenters JS.
     pub fn ProcessRenderBlockingDocumentMutations(&self, document: &Document) {
-        self.ProcessFontPreloadMutations(document);
+        self.ProcessLinkPreloadMutations(document);
         for request in document.TakeRenderBlockingDocumentMutations() {
             let matches = request
                 .Media()
@@ -599,7 +604,7 @@ impl DocumentResourceFetcher {
     /// the module map (Modulator::FetchSingle). Only as="script" (or no
     /// `as`) is supported, as Chromium without ModulePreloadStyleJson; the
     /// link's load / error event is not dispatched yet.
-    fn ModulePreloadIfNeeded(&self, document: &dom::Document, params: &dom::font_preload::FontPreloadMutation) {
+    fn ModulePreloadIfNeeded(&self, document: &dom::Document, params: &dom::link_preload::LinkPreloadMutation) {
         if !params.active
             || !params
                 .rel
@@ -1098,13 +1103,20 @@ impl DocumentResourceFetcher {
                     .insert(request.owner_node_id, request.signature);
                 continue;
             };
-            let resource = self.engine.Start(URLRequest {
-                url: url.clone(),
-                referrer: current_url.clone(),
-                referrer_policy: request.referrer_policy,
-                destination: RequestDestination::kStyleSheet,
-                ..Default::default()
-            });
+            let resource = {
+                let owner = self.document.borrow();
+                let document = owner.GetDocument();
+                let Some(node) = document.FindNodeById(request.owner_node_id) else {
+                    continue;
+                };
+                self.FetchLinkedStyleSheet(document, document.Node(node), URLRequest {
+                    url: url.clone(),
+                    referrer: current_url.clone(),
+                    referrer_policy: request.referrer_policy,
+                    destination: RequestDestination::kStyleSheet,
+                    ..Default::default()
+                })
+            };
             self.document.borrow_mut().GetDocumentMut().StyleStateMut()
                 .link_style_requests.insert(request.owner_node_id, request.signature.clone());
             self.pending_style_sheets

@@ -7287,7 +7287,7 @@ impl PersistentDocument {
             {
                 self.DisconnectAllOpaqueRanges(node);
             }
-            self.RecordFontPreload(node, crate::font_preload::FontPreloadReason::Removed);
+            self.RecordLinkPreload(node, crate::link_preload::LinkPreloadReason::Removed);
             if stateful_insertion_point_connected
                 && (self.arena[node].IsHTMLElement("a") || self.arena[node].IsHTMLElement("area"))
             {
@@ -8055,7 +8055,7 @@ impl PersistentDocument {
             if attribute.namespace_uri.is_empty() && attribute.local_name == "id" {
                 self.ProcessElementRenderBlockingIdAttribute(element);
             }
-            self.FontPreloadAttributeChanged(
+            self.LinkPreloadAttributeChanged(
                 element,
                 &attribute.local_name,
                 &attribute.namespace_uri,
@@ -8248,7 +8248,7 @@ impl PersistentDocument {
             &lifecycle_change.namespace,
         );
         self.FrameElementLoadingAttributeChanged(element, &lifecycle_change);
-        self.FontPreloadAttributeChanged(
+        self.LinkPreloadAttributeChanged(
             element,
             &lifecycle_change.name,
             &lifecycle_change.namespace,
@@ -8728,7 +8728,7 @@ impl PersistentDocument {
             &lifecycle_change.name,
             &lifecycle_change.namespace,
         );
-        self.FontPreloadAttributeChanged(
+        self.LinkPreloadAttributeChanged(
             element,
             &lifecycle_change.name,
             &lifecycle_change.namespace,
@@ -11631,12 +11631,12 @@ impl PersistentDocument {
                     self.WillInsertBody();
                 }
             }
-            self.RecordFontPreload(
+            self.RecordLinkPreload(
                 node,
                 if connected {
-                    crate::font_preload::FontPreloadReason::Attribute
+                    crate::link_preload::LinkPreloadReason::Attribute
                 } else {
-                    crate::font_preload::FontPreloadReason::Removed
+                    crate::link_preload::LinkPreloadReason::Removed
                 },
             );
             if connected {

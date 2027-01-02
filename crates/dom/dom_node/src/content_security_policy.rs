@@ -61,6 +61,8 @@ struct Policy {
     media_src: Option<(String, SourceList)>,
     img_src: Option<(String, SourceList)>,
     font_src: Option<(String, SourceList)>,
+    style_src: Option<(String, SourceList)>,
+    style_src_elem: Option<(String, SourceList)>,
     form_action: Option<(String, SourceList)>,
     base_uri: Option<(String, SourceList)>,
     worker_src: Option<(String, SourceList)>,
@@ -106,10 +108,15 @@ pub enum ParserDisposition {
 #[derive(Clone)]
 struct PolicySnapshot(CompiledPolicies);
 #[derive(Clone)]
-struct PolicyContainerView(Arc<RwLock<CompiledPolicies>>);
+struct PolicyContainerView {
+    compiled: Arc<RwLock<CompiledPolicies>>,
+    // FetchParameters::ContentSecurityPolicyNonce belongs to one link,
+    // not the cached resource or the shared Document policy.
+    style_nonce: Option<Arc<str>>,
+}
 impl PolicyContainerView {
     fn Current(&self) -> PolicySnapshot {
-        PolicySnapshot(self.0.read().expect("retained policy container").clone())
+        PolicySnapshot(self.compiled.read().expect("retained policy container").clone())
     }
 }
 impl CSPRequestPolicy for PolicyContainerView {
@@ -124,7 +131,16 @@ impl CSPRequestPolicy for PolicyContainerView {
         self.Current().IsURLPotentiallyTrustworthy(url)
     }
     fn AllowRequest(&self, request: &CSPRequest<'_>) -> CSPRequestVerdict {
-        self.Current().AllowRequest(request)
+        let policy = self.Current();
+        if request.context == CSPRequestContext::Style {
+            return policy.CheckSource(
+                &CSPSourceRequest::from(request),
+                CSPDirective::StyleSrcElem,
+                self.style_nonce.as_deref().unwrap_or_default(),
+                None,
+            );
+        }
+        policy.AllowRequest(request)
     }
     fn AllowMedia(&self, request: &CSPSourceRequest<'_>) -> CSPRequestVerdict {
         self.Current().AllowMedia(request)
@@ -175,6 +191,30 @@ impl PersistentDocument {
     }
 }
 impl DocumentContentSecurityPolicy {
+    /// ContentSecurityPolicy::IsNonceableElement (content_security_policy.cc:
+    /// 225–262). Retain the preload client's conservative markup check.
+    pub fn NonceForElement(element: &crate::persistent_document::DOMNode) -> Option<&str> {
+        let nonce = element
+            .FindAttribute("nonce")
+            .map_or("", |a| a.value.as_str());
+        if !nonce.is_empty()
+            && element
+                .Attributes()
+                .iter()
+                .any(|a| a.local_name.contains('<') || a.value.contains('<'))
+        {
+            return None;
+        }
+        Some(nonce)
+    }
+
+    pub fn RequestPolicyForStyle(&self, nonce: &str) -> Arc<dyn CSPRequestPolicy> {
+        Arc::new(PolicyContainerView {
+            compiled: self.compiled.clone(),
+            style_nonce: (!nonce.is_empty()).then(|| Arc::from(nonce)),
+        })
+    }
+
     /// DedicatedWorkerGlobalScope::Initialize (dedicated_worker_global_scope.cc:
     /// 241-273). Freeze the creator's policy list for local-scheme workers.
     pub fn WorkerSnapshot(&self) -> Arc<dyn CSPRequestPolicy> {
@@ -232,7 +272,8 @@ impl DocumentContentSecurityPolicy {
                 check_header_type: CSPCheckHeaderType::All,
             },
             CSPDirective::ScriptSrcElem,
-            Some((nonce, parser)),
+            nonce,
+            Some(parser),
         );
         if !verdict.violations.is_empty() {
             self.QueueLocalViolations(verdict.violations);
@@ -417,7 +458,7 @@ impl CSPRequestPolicy for DocumentContentSecurityPolicy {
     fn Snapshot(&self) -> Arc<dyn CSPRequestPolicy> {
         // KeepAliveURLLoaderService.cc:284-288 retains the SAME policy host;
         // keep_alive_url_loader.cc:1201 reads its current policies on redirect.
-        Arc::new(PolicyContainerView(self.compiled.clone()))
+        Arc::new(PolicyContainerView { compiled: self.compiled.clone(), style_nonce: None })
     }
 }
 impl CSPRequestPolicy for PolicySnapshot {
@@ -475,6 +516,8 @@ impl CSPRequestPolicy for PolicySnapshot {
                 CSPDirective::ScriptSrc
             } else if request.context == CSPRequestContext::Font {
                 CSPDirective::FontSrc
+            } else if request.context == CSPRequestContext::Style {
+                CSPDirective::StyleSrcElem
             } else if request.context == CSPRequestContext::Track {
                 CSPDirective::MediaSrc
             } else {
@@ -644,14 +687,15 @@ impl PolicySnapshot {
         request: &CSPSourceRequest<'_>,
         effective: CSPDirective,
     ) -> CSPRequestVerdict {
-        self.CheckSource(request, effective, None)
+        self.CheckSource(request, effective, "", None)
     }
 
     fn CheckSource(
         &self,
         request: &CSPSourceRequest<'_>,
         effective: CSPDirective,
-        script: Option<(&str, ParserDisposition)>,
+        nonce: &str,
+        script: Option<ParserDisposition>,
     ) -> CSPRequestVerdict {
         let mut result = allowed_verdict();
         let url = Url::parse(request.url).ok();
@@ -681,6 +725,8 @@ impl PolicySnapshot {
                 CSPDirective::MediaSrc => &policy.media_src,
                 CSPDirective::ImgSrc => &policy.img_src,
                 CSPDirective::FontSrc => &policy.font_src,
+                CSPDirective::StyleSrc => &policy.style_src,
+                CSPDirective::StyleSrcElem => &policy.style_src_elem,
                 CSPDirective::FormAction => &policy.form_action,
                 CSPDirective::BaseURI => &policy.base_uri,
                 CSPDirective::WorkerSrc => &policy.worker_src,
@@ -696,6 +742,11 @@ impl PolicySnapshot {
             let operative = source_list.as_ref().map(|s| (effective, s)).or_else(|| {
                 // CSPDirectiveList::OperativeDirective (csp_directive_list.cc:
                 // 582-642). Keep the actual fallback directive for reporting.
+                if effective == CSPDirective::StyleSrcElem {
+                    if let Some(list) = &policy.style_src {
+                        return Some((CSPDirective::StyleSrc, list));
+                    }
+                }
                 if effective == CSPDirective::ScriptSrcElem {
                     if let Some(list) = &policy.script_src {
                         return Some((CSPDirective::ScriptSrc, list));
@@ -728,10 +779,10 @@ impl PolicySnapshot {
             // only. With strict-dynamic a parser insertion cannot rely on
             // host sources, while non-parser-inserted loads are trusted.
             let (allowed, wildcard_ws) = match script {
-                Some((nonce, _)) if !nonce.is_empty() && list.nonces.iter().any(|n| n == nonce) => {
+                _ if !nonce.is_empty() && list.nonces.iter().any(|n| n == nonce) => {
                     (true, false)
                 }
-                Some((_, parser)) if list.allow_dynamic => {
+                Some(parser) if list.allow_dynamic => {
                     (parser == ParserDisposition::NotParserInserted, false)
                 }
                 _ => url.as_ref().map_or((false, false), |url| {
@@ -763,6 +814,7 @@ impl PolicySnapshot {
                     CSPDirective::MediaSrc => "Loading media from  '",
                     CSPDirective::ImgSrc => "Loading the image '",
                     CSPDirective::FontSrc => "Loading the font '",
+                    CSPDirective::StyleSrc | CSPDirective::StyleSrcElem => "Loading the stylesheet '",
                     CSPDirective::FormAction => "Sending form data to '",
                     CSPDirective::BaseURI => "Setting the document's base URI to '",
                     CSPDirective::WorkerSrc => "Creating a worker from '",
@@ -881,6 +933,8 @@ fn parse_policy(
         media_src: None,
         img_src: None,
         font_src: None,
+        style_src: None,
+        style_src_elem: None,
         form_action: None,
         base_uri: None,
         worker_src: None,
@@ -970,6 +1024,10 @@ fn parse_policy(
             "media-src" => {
                 policy.media_src = Some((value.into(), parse_list(value, header, errors)))
             }
+            "style-src" => policy.style_src = Some((value.into(), parse_list(value, header, errors))),
+            "style-src-elem" => {
+                policy.style_src_elem = Some((value.into(), parse_list(value, header, errors)))
+            }
             "font-src" => policy.font_src = Some((value.into(), parse_list(value, header, errors))),
             "img-src" => {
                 policy.img_src = Some((value.into(), parse_list(value, header, errors)));
@@ -1002,9 +1060,7 @@ fn parse_policy(
             // They remain inert here; this owner is not a script/style CSP API.
             "script-src-v2"
             | "script-src-attr"
-            | "style-src"
             | "style-src-attr"
-            | "style-src-elem"
             | "object-src"
             | "frame-src"
             | "frame-ancestors"

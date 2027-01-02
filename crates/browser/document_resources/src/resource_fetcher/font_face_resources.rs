@@ -697,141 +697,124 @@ impl DocumentResourceFetcher {
 }
 
 impl DocumentResourceFetcher {
-    /// LinkLoader::LoadLink cc111-143; PreloadHelper::PreloadIfNeeded
-    /// cc430-598. Called per original DOM producer, including parser insertion
-    /// before the following token can insert body or execute a script.
-    pub fn ProcessFontPreloadMutations(&self, document: &Document) {
-        use dom::font_preload::FontPreloadReason;
-        for params in document.TakeLinkPreloads() {
-            // LinkLoader::LoadLink runs PreloadHelper::ModulePreloadIfNeeded
-            // for the same link transition (link_loader.cc), parser-inserted
-            // or script-inserted alike.
-            self.ModulePreloadIfNeeded(document, &params);
-            if !WEB_FONT_RESOURCES {
-                continue;
+    pub(super) fn FontPreloadIfNeeded(
+        &self,
+        document: &Document,
+        params: dom::link_preload::LinkPreloadMutation,
+    ) {
+        use dom::link_preload::LinkPreloadReason;
+        let previous = self.FontContext().preloads.borrow_mut().remove(&params.node);
+        let is_font = params.IsPreloadAs("font");
+        if !is_font {
+            if let Some((_, previous)) = previous {
+                previous.Dispose();
             }
-            let previous = self.FontContext().preloads.borrow_mut().remove(&params.node);
-            let is_font = params.active
-                && params
-                    .rel
-                    .split_ascii_whitespace()
-                    .any(|rel| rel.eq_ignore_ascii_case("preload"))
-                && !params
-                    .rel
-                    .split_ascii_whitespace()
-                    .any(|rel| rel.eq_ignore_ascii_case("expect"))
-                && params.as_.eq_ignore_ascii_case("font");
-            if !is_font {
+            return;
+        }
+        let context = document.FontLoading();
+        let pending = match previous {
+            Some((_, previous))
+                if params.reason == LinkPreloadReason::MediaChange
+                    && previous.MatchesMedia() =>
+            {
+                previous
+            }
+            previous => {
                 if let Some((_, previous)) = previous {
                     previous.Dispose();
                 }
-                continue;
+                let original = Rc::downgrade(&context);
+                let node = params.node;
+                PendingLinkPreload::new(
+                    document.GetRenderBlockingResourceManager(),
+                    Rc::new(move |loaded| {
+                        if let Some(original) = original
+                            .upgrade()
+                            .filter(|context| context.HasExecutionContext())
+                        {
+                            original.Push(
+                                dom::font_loading::FontLoadingEffect::LinkPreloadEvent {
+                                    node,
+                                    loaded,
+                                },
+                            );
+                        }
+                    }),
+                )
             }
-            let context = document.FontLoading();
-            let pending = match previous {
-                Some((_, previous))
-                    if params.reason == FontPreloadReason::MediaChange
-                        && previous.MatchesMedia() =>
-                {
-                    previous
-                }
-                previous => {
-                    if let Some((_, previous)) = previous {
-                        previous.Dispose();
-                    }
-                    let original = Rc::downgrade(&context);
-                    let node = params.node;
-                    PendingLinkPreload::new(
-                        document.GetRenderBlockingResourceManager(),
-                        Rc::new(move |loaded| {
-                            if let Some(original) = original
-                                .upgrade()
-                                .filter(|context| context.HasExecutionContext())
-                            {
-                                original.Push(
-                                    dom::font_loading::FontLoadingEffect::LinkPreloadEvent {
-                                        node,
-                                        loaded,
-                                    },
-                                );
-                            }
-                        }),
-                    )
-                }
-            };
-            let key = params.href.clone().unwrap_or_default();
-            self.FontContext()
-                .preloads
-                .borrow_mut()
-                .insert(params.node, (key, pending.clone()));
-            let Some(url) = params.href else {
-                context.Push(dom::font_loading::FontLoadingEffect::ConsoleWarning(
-                    "<link rel=preload> has an invalid `href` value".into(),
-                ));
-                continue;
-            };
-            let matches = self.PreloadMediaMatches(&params.media);
-            if params.reason == FontPreloadReason::MediaChange {
-                if !matches {
-                    pending.Dispose();
-                } else if pending.MatchesMedia() {
-                    continue;
-                }
-            }
-            pending.SetMatchesMedia(matches);
+        };
+        let key = params.href.clone().unwrap_or_default();
+        self.FontContext()
+            .preloads
+            .borrow_mut()
+            .insert(params.node, (key, pending.clone()));
+        let Some(url) = params.href else {
+            context.Push(dom::font_loading::FontLoadingEffect::ConsoleWarning(
+                "<link rel=preload> has an invalid `href` value".into(),
+            ));
+            return;
+        };
+        let matches = self.PreloadMediaMatches(&params.media);
+        if params.reason == LinkPreloadReason::MediaChange {
             if !matches {
-                continue;
+                pending.Dispose();
+            } else if pending.MatchesMedia() {
+                return;
             }
-            let supported_type = params.type_.is_empty()
-                || params.type_.split_once('/').is_some_and(|(kind, subtype)| {
-                    kind.eq_ignore_ascii_case("font")
-                        && ["woff", "woff2", "otf", "ttf", "sfnt"]
-                            .iter()
-                            .any(|known| subtype.eq_ignore_ascii_case(known))
-                });
-            if !supported_type {
-                context.Push(dom::font_loading::FontLoadingEffect::ConsoleWarning(
-                    "<link rel=preload> has an unsupported `type` value".into(),
-                ));
-                continue;
-            }
-            pending.SetIntegrity(params.integrity.clone());
-            pending.RegisterRenderBlocking(params.has_body);
-            let (mode, credentials) = match params.cross_origin.as_deref() {
-                None => (
-                    loader::network::FetchMode::NoCors,
-                    loader::network::FetchCredentialsMode::Include,
-                ),
-                Some(value) if value.eq_ignore_ascii_case("use-credentials") => (
-                    loader::network::FetchMode::Cors,
-                    loader::network::FetchCredentialsMode::Include,
-                ),
-                Some(_) => (
-                    loader::network::FetchMode::Cors,
-                    loader::network::FetchCredentialsMode::SameOrigin,
-                ),
-            };
-            let request = URLRequest {
-                url,
-                referrer_policy: ReferrerPolicy::FromLegacyAttribute(&params.referrer_policy),
-                destination: RequestDestination::kFont,
-                ..Default::default()
-            };
-            // Source registers before StartPreload. A blocked/null resource
-            // retains its exact token until dispose or the manager timeout.
-            match self.FontResourceInDocument(
-                request,
-                CSPWorld::Main,
-                mode,
-                credentials,
-                document,
-                loader::fetch::ResourceLoadEventPolicy::LinkPreload,
-            ) {
-                Ok(resource) => pending.AddResource(resource),
-                Err(error) => context.Push(dom::font_loading::FontLoadingEffect::ConsoleWarning(
-                    error.to_string(),
-                )),
-            }
+        }
+        pending.SetMatchesMedia(matches);
+        if !matches {
+            return;
+        }
+        let supported_type = params.type_.is_empty()
+            || params.type_.split_once('/').is_some_and(|(kind, subtype)| {
+                kind.eq_ignore_ascii_case("font")
+                    && ["woff", "woff2", "otf", "ttf", "sfnt"]
+                        .iter()
+                        .any(|known| subtype.eq_ignore_ascii_case(known))
+            });
+        if !supported_type {
+            context.Push(dom::font_loading::FontLoadingEffect::ConsoleWarning(
+                "<link rel=preload> has an unsupported `type` value".into(),
+            ));
+            return;
+        }
+        pending.SetIntegrity(params.integrity.clone());
+        pending.RegisterRenderBlocking(params.has_body);
+        let (mode, credentials) = match params.cross_origin.as_deref() {
+            None => (
+                loader::network::FetchMode::NoCors,
+                loader::network::FetchCredentialsMode::Include,
+            ),
+            Some(value) if value.eq_ignore_ascii_case("use-credentials") => (
+                loader::network::FetchMode::Cors,
+                loader::network::FetchCredentialsMode::Include,
+            ),
+            Some(_) => (
+                loader::network::FetchMode::Cors,
+                loader::network::FetchCredentialsMode::SameOrigin,
+            ),
+        };
+        let request = URLRequest {
+            url,
+            referrer_policy: ReferrerPolicy::FromLegacyAttribute(&params.referrer_policy),
+            destination: RequestDestination::kFont,
+            ..Default::default()
+        };
+        // Source registers before StartPreload. A blocked/null resource
+        // retains its exact token until dispose or the manager timeout.
+        match self.FontResourceInDocument(
+            request,
+            CSPWorld::Main,
+            mode,
+            credentials,
+            document,
+            loader::fetch::ResourceLoadEventPolicy::LinkPreload,
+        ) {
+            Ok(resource) => pending.AddResource(resource),
+            Err(error) => context.Push(dom::font_loading::FontLoadingEffect::ConsoleWarning(
+                error.to_string(),
+            )),
         }
     }
 }

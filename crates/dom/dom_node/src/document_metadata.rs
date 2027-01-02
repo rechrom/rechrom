@@ -47,7 +47,7 @@ pub(crate) struct DocumentMetadata {
     pub(crate) frame_owner_loading: crate::frame_owner_loading::FrameOwnerLoadingDocument,
     pub(crate) runtime_features: crate::document_policy::DocumentRuntimeFeatureFacts,
     pub(crate) supplements: crate::supplementable::Supplementable<Self>,
-    pub(crate) link_preloads: std::cell::RefCell<std::collections::VecDeque<crate::font_preload::FontPreloadMutation>>,
+    pub(crate) link_preloads: std::cell::RefCell<std::collections::VecDeque<crate::link_preload::LinkPreloadMutation>>,
     pub(crate) required_document_policy:
         std::rc::Rc<crate::document_policy::DocumentPolicyFeatureState>,
     pub(crate) iframe_document_policies: std::cell::RefCell<

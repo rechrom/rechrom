@@ -205,8 +205,8 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
         let Some(runtime) = self.Frame().and_then(|frame| frame.CurrentDocument()) else {
             return Ok(LoaderResourceReport::default());
         };
-        let completed = runtime.LoadResources(allowance, false, drain_render_blocking)?;
-        if completed != 0 {
+        let progress = runtime.LoadResources(allowance, false, drain_render_blocking)?;
+        if progress.needs_visual_update {
             // A finished sheet, image or font changes the Document's style or
             // paint (Document::ScheduleVisualUpdate).
             if let Some(frame) = self.Frame() {
@@ -214,7 +214,7 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
             }
         }
         Ok(LoaderResourceReport {
-            completed,
+            completed: progress.completed,
             pending_image_events: runtime.HasPendingImageEvents(),
             pending_load_blocking_images: runtime
                 .Resources()

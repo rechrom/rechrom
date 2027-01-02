@@ -235,6 +235,23 @@ impl DocumentEngines {
         !self.events.image.borrow().is_empty()
     }
 
+    // PendingLinkPreload::GetLoadingTaskRunner and HTMLLinkElement::LinkLoaded
+    // / LinkLoadingErrored (html_link_element.cc:405-430). The observer owns
+    // cancellation, independently of any LinkStyle task for the same node.
+    pub(crate) fn QueueLinkPreloadEvent(&self, event: document_resources::LinkPreloadEvent) {
+        self.PostEventTask(move |turn| {
+            let Some(id) = event.Target() else { return };
+            let connected = {
+                let owner = turn.doc.document.borrow();
+                let tree = owner.GetDocument();
+                tree.IsActive() && tree.FindNodeById(id).is_some_and(|i| tree.IsConnectedToDocument(i))
+            };
+            if connected {
+                turn.DispatchEvent(id, |engine| ResourceElementEvent(engine, event.loaded));
+            }
+        });
+    }
+
     // LinkStyle::NotifyLoadedSheetAndAllCriticalSubresources schedules, rather
     // than synchronously dispatches, HTMLLinkElement's load/error event. Preserve
     // the request signature so an event from an obsolete href cannot complete a

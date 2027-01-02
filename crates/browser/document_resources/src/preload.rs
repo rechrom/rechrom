@@ -68,7 +68,7 @@ pub fn StartParserScriptPreload(
     {
         return None;
     }
-    let nonce = crate::ScriptFetchOptions::Nonce(link)?;
+    let nonce = dom::content_security_policy::DocumentContentSecurityPolicy::NonceForElement(link)?;
     if !document.ContentSecurityPolicy().AllowsScriptPreload(&url, nonce) {
         return None;
     }

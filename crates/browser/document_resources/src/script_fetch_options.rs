@@ -27,26 +27,9 @@ impl ScriptFetchOptions {
     pub fn ForElement(document: &dom::Document, node: usize, parser: ParserDisposition) -> Self {
         Self {
             policy: document.ContentSecurityPolicy(),
-            nonce: Self::Nonce(document.Node(node)).unwrap_or_default().into(),
+            nonce: DocumentContentSecurityPolicy::NonceForElement(document.Node(node)).unwrap_or_default().into(),
             parser,
         }
-    }
-
-    /// ContentSecurityPolicy::IsNonceableElement (content_security_policy.cc:
-    /// 225–262). Retain the preload client's conservative markup check.
-    pub(crate) fn Nonce(element: &dom::persistent_document::DOMNode) -> Option<&str> {
-        let nonce = element
-            .FindAttribute("nonce")
-            .map_or("", |a| a.value.as_str());
-        if !nonce.is_empty()
-            && element
-                .Attributes()
-                .iter()
-                .any(|a| a.local_name.contains('<') || a.value.contains('<'))
-        {
-            return None;
-        }
-        Some(nonce)
     }
 
     /// A rejected request completes through the ordinary failure path. It
