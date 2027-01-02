@@ -134,7 +134,7 @@ impl DocumentResourceFetcher {
         )
     }
 
-    fn FetchStyleSheetResource(
+    pub(crate) fn FetchStyleSheetResource(
         &self,
         document: &Document,
         mut request: URLRequest,

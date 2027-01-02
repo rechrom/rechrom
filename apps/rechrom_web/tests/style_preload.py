@@ -53,13 +53,18 @@ HTML = """<!doctype html><base href="/css/">
 </script>"""
 
 
-def check(browser, url):
+def host_page(browser, url):
     page = browser.new_page()
     page.route(url, lambda route: route.fulfill(
         headers={"Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp"},
         content_type="text/html", body="<canvas></canvas>",
     ))
     page.goto(url)
+    return page
+
+
+def check(browser, url):
+    page = host_page(browser, url)
     page.evaluate("""async html => {
         const {createBrowser} = await import('/rechrom/rechrom.js');
         const gate = new Promise(resolve => { window.release = resolve; });
@@ -110,6 +115,55 @@ def check(browser, url):
         page.close()
 
 
+def check_streamed(browser, url):
+    """The preload starts before the scanner can discover the consumer."""
+    page = host_page(browser, url)
+    page.evaluate("""async () => {
+        const {createBrowser} = await import('/rechrom/rechrom.js');
+        const encode = html => new TextEncoder().encode(html);
+        window.requests = [];
+        window.errors = [];
+        let controller;
+        window.app = await createBrowser({
+            canvas:document.querySelector('canvas'), url:'https://fixture.test/start',
+            onError: error => errors.push(String(error)),
+            transport: {async start({url}) {
+                const path = new URL(url).pathname;
+                if (path === '/start') return new Response(new ReadableStream({
+                    type: "bytes",
+                    start(stream) {
+                        controller = stream;
+                        stream.enqueue(encode('<!doctype html><meta charset=utf-8>' +
+                            '<link rel="preload" as="style" href="/theme.css">' + ' '.repeat(8192)));
+                    }
+                }), {headers: {'Content-Type': 'text/html; charset=utf-8'}});
+                if (path === '/theme.css') {
+                    requests.push(path);
+                    return new Response('body {--theme: active}', {headers:{'Content-Type':'text/css'}});
+                }
+                if (path === '/done') window.result = new URL(url).search;
+                return new Response('ok');
+            }}
+        });
+        window.finishMarkup = () => {
+            controller.enqueue(encode('<link rel="stylesheet" href="/theme.css"><body>' +
+                '<script>fetch("/done?"+getComputedStyle(document.body).getPropertyValue("--theme").trim())</script>'));
+            controller.close();
+        };
+    }""")
+    try:
+        page.wait_for_function("requests.length || errors.length", timeout=15000)
+        assert not page.evaluate("errors")
+        page.evaluate("finishMarkup()")
+        page.wait_for_function("window.result || errors.length", timeout=15000)
+        assert not page.evaluate("errors")
+        assert page.evaluate("result") == "?active"
+        assert page.evaluate("requests") == ["/theme.css"]
+    finally:
+        page.evaluate("app.dispose()")
+        page.close()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("url", nargs="?", default="http://127.0.0.1:8080/")
@@ -118,4 +172,5 @@ if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=args.chromium)
         check(browser, args.url)
+        check_streamed(browser, args.url)
         browser.close()

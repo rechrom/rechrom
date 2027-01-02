@@ -1,5 +1,6 @@
 //! ResourcePreloader admission projected across HTML's package boundary.
-//! Speculative requests have no DOM, decoder, events or load-blocker lifetime.
+//! Speculative requests borrow the document fetch context but have no element,
+//! decoder or events.
 #![allow(non_snake_case)]
 use loader::document_loader::{ResolveUrl, ResourceLoader};
 use crate::{DocumentResourceFetcher, ResponsiveImageInput, ResponsiveImageSourceInput};
@@ -88,6 +89,7 @@ impl Preloads {
     }
     pub fn Start(
         &mut self,
+        document: &dom::Document,
         candidate: &PreloadCandidate,
         engine: &dyn IResourceFetchEngine,
         page: Option<&DocumentResourceFetcher>,
@@ -98,7 +100,6 @@ impl Preloads {
         supports_modules: bool,
     ) {
         let attributes = &candidate.attributes;
-        // These fetch modes do not yet have a typed owner in this embedding.
         // Let the authoritative consumer discover them; never reuse bytes from
         // an incompatible speculative credentials/CORS or integrity request.
         if Attr(attributes, "crossorigin").is_some() || Attr(attributes, "integrity").is_some() {
@@ -223,7 +224,7 @@ impl Preloads {
                 ("from_insertion", candidate.from_insertion as u8 as f64),
             ],
         );
-        self.pending.push(engine.Start(URLRequest {
+        let request = URLRequest {
             url,
             destination,
             defer: if candidate.kind == PreloadKind::Script
@@ -236,6 +237,23 @@ impl Preloads {
             referrer: document_url.to_owned(),
             referrer_policy: Some(policy),
             ..Default::default()
-        }));
+        };
+        // HTMLResourcePreloader::Preload and PreloadRequest::Start
+        // (html_resource_preloader.cc:161, preload_request.cc:94-183).
+        // A later scan can encounter the stylesheet consumer after the
+        // parser already started its link preload. Build the same typed
+        // origin/mode/credentials in either order. Keep the scanner's
+        // ordinary stylesheet load policy and never attach a link observer.
+        let load = match (candidate.kind, page) {
+            (PreloadKind::StyleSheet, Some(page)) => page.FetchStyleSheetResource(
+                document,
+                request,
+                None,
+                Attr(attributes, "nonce").unwrap_or_default(),
+                loader::fetch::ResourceLoadEventPolicy::Regular,
+            ),
+            _ => engine.Start(request),
+        };
+        self.pending.push(load);
     }
 }

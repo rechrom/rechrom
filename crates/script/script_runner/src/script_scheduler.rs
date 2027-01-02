@@ -339,7 +339,11 @@ impl HTMLParserHost for ParserHost {
         self.ObserveElement(event, None);
     }
 
-    fn HandlePreloadCandidate(&mut self, candidate: &html_parser::preload_scanner::PreloadCandidate) {
+    fn HandlePreloadCandidate(
+        &mut self,
+        document: &Document,
+        candidate: &html_parser::preload_scanner::PreloadCandidate,
+    ) {
         let mut resources = self.0.borrow_mut();
         if resources.preload_csp_seen {
             return;
@@ -352,6 +356,7 @@ impl HTMLParserHost for ParserHost {
         let scripting = resources.scripting;
         let modules = resources.supports_modules;
         resources.preloads.Start(
+            document,
             candidate,
             engine.as_ref(),
             page.as_deref(),
