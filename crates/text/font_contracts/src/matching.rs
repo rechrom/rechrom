@@ -1,6 +1,6 @@
 //! CSS Fonts matching shared by FontFaceSet, web fonts and the platform
 //! catalog. The caller owns the face list, tie order and unicode ranges.
-use crate::description::{FontSelectionRange, FontSelectionValue};
+use crate::description::{kNormalWidthValue, FontSelectionRange, FontSelectionValue};
 use foundation::AtomicString;
 
 // CSS family matching uses Unicode default case folding, like the Style-owned
@@ -29,9 +29,10 @@ pub fn EqualAtomicFamilyName(left: &AtomicString, right: &str) -> bool {
     EqualFamilyName(&left.Utf8(), right)
 }
 
-/// Blink FontSelectionAlgorithm compares slope before weight. Keep scalar
+/// Blink compares width, slope, then weight (font_selection_algorithm.cc). Keep scalar
 /// catalog weights at full precision and quantize CSS ranges only.
 pub struct FontSelectionAlgorithm {
+    width: FontSelectionValue,
     weight: f64,
     italic: bool,
 }
@@ -39,24 +40,59 @@ pub struct FontSelectionAlgorithm {
 /// Lower ranks win. Equal ranks retain the first matching group.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 pub struct FontSelectionRank {
+    stretch: (bool, u16),
     slope_mismatch: bool,
     weight: (u8, f64),
 }
 
 impl FontSelectionAlgorithm {
-    pub fn new(weight: f64, italic: bool) -> Self {
-        Self { weight, italic }
+    pub fn new(width: FontSelectionValue, weight: f64, italic: bool) -> Self {
+        Self {
+            width,
+            weight,
+            italic,
+        }
     }
 
-    pub fn RankRange(&self, weight: FontSelectionRange, italic: bool) -> FontSelectionRank {
+    // StretchDistance (font_selection_algorithm.cc:30-51). Blink adds
+    // the distance to the family's outer bound on the less preferred side.
+    // That offset is the same for every candidate on that side and greater
+    // than or equal to every preferred distance. Compare the side first to
+    // preserve that order without scanning the family again for its bounds.
+    fn StretchRank(&self, width: FontSelectionRange) -> (bool, u16) {
+        let nearest = width.clampToRange(self.width);
+        let other_side = if self.width > kNormalWidthValue {
+            nearest < self.width
+        } else {
+            nearest > self.width
+        };
+        (
+            other_side,
+            nearest.RawValue().abs_diff(self.width.RawValue()),
+        )
+    }
+
+    pub fn RankRange(
+        &self,
+        width: FontSelectionRange,
+        weight: FontSelectionRange,
+        italic: bool,
+    ) -> FontSelectionRank {
         FontSelectionRank {
+            stretch: self.StretchRank(width),
             slope_mismatch: italic != self.italic,
             weight: FontWeightRangeRank(weight, self.weight),
         }
     }
 
-    pub fn RankWeight(&self, weight: f64, italic: bool) -> FontSelectionRank {
+    pub fn RankWeight(
+        &self,
+        width: FontSelectionRange,
+        weight: f64,
+        italic: bool,
+    ) -> FontSelectionRank {
         FontSelectionRank {
+            stretch: self.StretchRank(width),
             slope_mismatch: italic != self.italic,
             weight: FontWeightRank(weight, self.weight),
         }
@@ -135,21 +171,40 @@ mod tests {
     }
 
     #[test]
+    fn width_precedes_slope_and_searches_the_preferred_side_first() {
+        let single = |value| FontSelectionRange::single(FontSelectionValue::from_int(value));
+        let normal = FontSelectionAlgorithm::new(kNormalWidthValue, 400., false);
+        assert!(
+            normal.RankWeight(single(75), 900., true) < normal.RankWeight(single(101), 400., false)
+        );
+        let expanded = FontSelectionAlgorithm::new(FontSelectionValue::from_int(110), 400., false);
+        let range = FontSelectionRange::new(single(90).minimum, single(120).maximum);
+        assert!(
+            expanded.RankWeight(range, 900., true) < expanded.RankWeight(single(111), 400., false)
+        );
+        assert!(
+            expanded.RankWeight(single(150), 400., false)
+                < expanded.RankWeight(single(109), 400., false)
+        );
+    }
+
+    #[test]
     fn slope_precedes_weight_and_variable_ranges_use_the_nearest_edge() {
-        let request = FontSelectionAlgorithm::new(450.25, true);
+        let width = FontSelectionRange::single(kNormalWidthValue);
+        let request = FontSelectionAlgorithm::new(kNormalWidthValue, 450.25, true);
         let range = FontSelectionRange::new(
             FontSelectionValue::from_int(400),
             FontSelectionValue::from_int(500),
         );
-        assert!(request.RankWeight(700., true) < request.RankRange(range, false));
+        assert!(request.RankWeight(width, 700., true) < request.RankRange(width, range, false));
         assert_eq!(
-            request.RankRange(range, true),
-            request.RankWeight(450.25, true)
+            request.RankRange(width, range, true),
+            request.RankWeight(width, 450.25, true)
         );
-        let heavier = FontSelectionAlgorithm::new(600., false);
+        let heavier = FontSelectionAlgorithm::new(kNormalWidthValue, 600., false);
         assert_eq!(
-            heavier.RankRange(range, false),
-            heavier.RankWeight(500., false)
+            heavier.RankRange(width, range, false),
+            heavier.RankWeight(width, 500., false)
         );
     }
 }

@@ -25,10 +25,19 @@ pub struct FontMatchingEngine;
 
 impl IFontMatchingEngine for FontMatchingEngine {
     fn Compare(&self, request: &FontRequest<'_>, a: &FontFace, b: &FontFace) -> Ordering {
-        let selection = FontSelectionAlgorithm::new(request.weight, request.italic);
-        let rank = |face: &FontFace| match face.weight_range {
-            Some(range) => selection.RankRange(range, face.italic),
-            None => selection.RankWeight(face.weight, face.italic),
+        use crate::description::{kNormalWidthValue, FontSelectionRange};
+        let stretch = request
+            .base_description
+            .map_or(kNormalWidthValue, |d| d.Stretch());
+        let selection = FontSelectionAlgorithm::new(stretch, request.weight, request.italic);
+        let rank = |face: &FontFace| {
+            let width = face
+                .width_range
+                .unwrap_or(FontSelectionRange::single(kNormalWidthValue));
+            match face.weight_range {
+                Some(range) => selection.RankRange(width, range, face.italic),
+                None => selection.RankWeight(width, face.weight, face.italic),
+            }
         };
         // Both the catalog and the request validate finite CSS weights.
         rank(a).partial_cmp(&rank(b)).expect("finite font weight")

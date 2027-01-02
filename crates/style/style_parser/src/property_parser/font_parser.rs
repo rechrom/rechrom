@@ -447,8 +447,10 @@ fn ConsumeFont<T: TokenStreamTokenizer>(
     Ok(FontShorthand { optional, size, height, family })
 }
 
-/// The serialized longhands used for FontFaceSet matching.
+/// The longhands used for FontFaceSet matching. The shorthand only
+/// accepts width keywords, so preserve the parsed identifier.
 pub struct FontMatchStyle {
+    pub stretch: CSSValueID,
     pub family: String,
     pub weight: String,
     pub style: String,
@@ -464,6 +466,7 @@ pub fn ParseFontForMatching(text: &str) -> Option<FontMatchStyle> {
         stream.ConsumeIncludingWhitespace();
         return stream.AtEnd().then(|| FontMatchStyle {
             family: String::default(),
+            stretch: kNormal,
             weight: String::from("normal"),
             style: String::from("normal"),
         });
@@ -477,6 +480,10 @@ pub fn ParseFontForMatching(text: &str) -> Option<FontMatchStyle> {
     };
     Some(FontMatchStyle {
         family: parsed.family.CssText(),
+        stretch: match parsed.optional[3].as_ref().map(|v| v.Payload()) {
+            Some(CSSValuePayload::kIdentifierClass(value)) => value.0,
+            _ => kNormal,
+        },
         weight: keyword(&parsed.optional[2]),
         style: keyword(&parsed.optional[0]),
     })

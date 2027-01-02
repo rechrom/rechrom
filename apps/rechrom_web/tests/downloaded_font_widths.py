@@ -34,6 +34,22 @@ document.fonts.load("36px Custom").then(() => document.fonts.ready).then(() => {
 </script>"""
 
 
+# FontFaceSet.load returns the selected segmented face even when several
+# declarations share the same resource. Use object identity, so this tests
+# width selection independently of whether the font has a wdth axis.
+STRETCH = """<!doctype html><script>
+const faces = ["100%", "75%", "125%"].map(stretch =>
+    new FontFace("Widths", "url(/regular.ttf)", {stretch}));
+faces.forEach(face => document.fonts.add(face));
+const widths = ["normal", "condensed", "expanded", "ultra-expanded",
+                "ultra-condensed", "semi-condensed", "semi-expanded"];
+Promise.all(widths.map(async width => {
+  const matches = await document.fonts.load(width + " 36px Widths");
+  return matches.map(face => faces.indexOf(face));
+})).then(ids => fetch("/dimensions?" + encodeURIComponent(JSON.stringify(ids))));
+</script>"""
+
+
 # CSSFontSelector creates a FontFaceCache per Document. Only one side of
 # this frame boundary declares Isolated. Measure fresh runs after the child
 # loads so a cached layout from before the attachment cannot hide a leak.
@@ -135,6 +151,10 @@ if __name__ == "__main__":
         host = sys.argv[1].rstrip("/") + "/"
         expected = sample(browser, host, True)
         actual = sample(browser, host, False)
+        assert actual == expected, (actual, expected)
+        expected = sample(browser, host, True, STRETCH)
+        assert all(len(group) == 1 for group in expected), expected
+        actual = sample(browser, host, False, STRETCH)
         assert actual == expected, (actual, expected)
         for parent_owns_face in (False, True):
             main = FRAME + (FACE if parent_owns_face else "") + PARENT

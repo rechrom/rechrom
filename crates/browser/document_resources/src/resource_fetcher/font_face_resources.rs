@@ -22,6 +22,7 @@ pub(super) struct FontFaceTransportMetadata {
     pub family: String,
     pub urls: Vec<String>,
     pub weight: font_engine::description::FontSelectionRange,
+    pub width: font_engine::description::FontSelectionRange,
     pub italic: bool,
     pub font_feature_settings: Vec<font_engine::description::FontFeatureValue>,
     pub unicode_ranges: Vec<font_engine::description::FontUnicodeRange>,
@@ -106,6 +107,7 @@ fn Metadata(face: &Rc<DOMFontFace>, sources: &[FaceSource]) -> FontFaceTransport
             })
             .collect(),
         weight,
+        width: face.SelectionWidth(),
         italic,
         font_feature_settings: features,
         unicode_ranges: ranges,
@@ -677,6 +679,8 @@ impl DocumentResourceFetcher {
                     weight: face.metadata.weight.minimum.ToFloat() as f64,
                     weight_range: (!face.metadata.weight.IsRangeSetFromAuto())
                         .then_some(face.metadata.weight),
+                    width_range: (!face.metadata.width.IsRangeSetFromAuto())
+                        .then_some(face.metadata.width),
                     italic: face.metadata.italic,
                     bytes,
                     font_feature_settings: face.metadata.font_feature_settings.clone(),

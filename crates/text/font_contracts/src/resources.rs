@@ -67,6 +67,9 @@ pub struct FontFace {
     /// For auto or an omitted descriptor the font supplies the design bounds.
     /// The scalar weight remains the nominal match weight of catalog faces.
     pub weight_range: Option<FontSelectionRange>,
+    /// Explicit CSS width capabilities. An automatic width uses the
+    /// selected variable face's design bounds when instantiating it.
+    pub width_range: Option<FontSelectionRange>,
     pub italic: bool,
     // Shared immutable bytes: aliases and layout snapshots must not copy font files.
     pub bytes: SharedFontBytes,
@@ -148,6 +151,7 @@ impl Default for FontFace {
             metrics_family: String::new(),
             weight: 400.0,
             weight_range: None,
+            width_range: None,
             italic: false,
             bytes: SharedFontBytes::default(),
             face_index: 0,

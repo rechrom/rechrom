@@ -4,6 +4,7 @@
 //! callback and set owners, shared by CSS demand and the imperative API.
 use style_parser::css_value::ValueRef;
 use crate::render_blocking_resource_manager::{FontFaceOwner, RenderBlockingResourceManager};
+use font_contracts::description::{FontSelectionRange, FontSelectionValue};
 use foundation::{AtomicString, String as BlinkString};
 use std::{
     cell::{Cell, RefCell},
@@ -462,11 +463,17 @@ impl FontFaceSet {
     /// FontSelectionQueryResult::GetOrCreate (226-254): of the faces of
     /// `family` (FontFaceList order: CSS-connected first), those whose
     /// selection capabilities are the best match for the request (the
-    /// FontSelectionAlgorithm slope, then weight rank the font engine's
-    /// FontFaceCache uses). Empty when the family has no face.
-    pub fn SegmentedFontFace(&self, family: &str, weight: f64, italic: bool) -> Vec<Rc<FontFace>> {
+    /// same width, slope and weight order as the font engine's FontFaceCache).
+    pub fn SegmentedFontFace(
+        &self,
+        family: &str,
+        stretch: style_values::CSSValueID,
+        weight: f64,
+        italic: bool,
+    ) -> Vec<Rc<FontFace>> {
         use font_contracts::matching::{EqualAtomicFamilyName, FontSelectionAlgorithm};
-        let selection = FontSelectionAlgorithm::new(weight, italic);
+        let selection =
+            FontSelectionAlgorithm::new(FontFace::WidthKeyword(stretch), weight, italic);
         let css = self.css_connected.borrow();
         let script = self.non_css_connected.borrow();
         let mut best = None;
@@ -477,8 +484,12 @@ impl FontFaceSet {
             if !EqualAtomicFamilyName(&face.family.borrow(), family) {
                 continue;
             }
-            let key = (face.SelectionWeight(), face.SelectionItalic());
-            let rank = selection.RankRange(key.0, key.1);
+            let key = (
+                face.SelectionWidth(),
+                face.SelectionWeight(),
+                face.SelectionItalic(),
+            );
+            let rank = selection.RankRange(key.0, key.1, key.2);
             match best {
                 Some((_, winner)) if key == winner => {}
                 Some((previous, _)) if rank >= previous => continue,
@@ -763,33 +774,79 @@ impl FontFace {
             .0;
         Some(self.DescriptorText(id))
     }
-    /// cpp: third_party/blink/renderer/core/css/font_face.cc:666-675,860-929
-    /// FontFace::GetFontSelectionCapabilities. An omitted or auto weight
-    /// matches as normal but leaves the design range to the variable font.
-    pub fn SelectionWeight(&self) -> font_contracts::description::FontSelectionRange {
+
+    fn WidthKeyword(keyword: style_values::CSSValueID) -> FontSelectionValue {
         use font_contracts::description::{
-            FontSelectionRange, FontSelectionValue, RangeType, kBoldWeightValue, kNormalWeightValue,
+            kCondensedWidthValue, kExpandedWidthValue, kExtraCondensedWidthValue,
+            kExtraExpandedWidthValue, kNormalWidthValue, kSemiCondensedWidthValue,
+            kSemiExpandedWidthValue, kUltraCondensedWidthValue, kUltraExpandedWidthValue,
         };
+        use style_values::CSSValueID::*;
+        match keyword {
+            kUltraCondensed => kUltraCondensedWidthValue,
+            kExtraCondensed => kExtraCondensedWidthValue,
+            kCondensed => kCondensedWidthValue,
+            kSemiCondensed => kSemiCondensedWidthValue,
+            kSemiExpanded => kSemiExpandedWidthValue,
+            kExpanded => kExpandedWidthValue,
+            kExtraExpanded => kExtraExpandedWidthValue,
+            kUltraExpanded => kUltraExpandedWidthValue,
+            _ => kNormalWidthValue,
+        }
+    }
+
+    /// FontFace::GetFontSelectionCapabilities, font_face.cc:666-773.
+    /// Normal and auto both leave the variable font's design range intact.
+    pub fn SelectionWidth(&self) -> FontSelectionRange {
+        use font_contracts::description::kNormalWidthValue;
+        use style_values::CSSValueID::{kAuto, kNormal};
+        self.SelectionRange(D::FontStretch, kNormalWidthValue, |keyword| match keyword {
+            kAuto | kNormal => None,
+            _ => Some(Self::WidthKeyword(keyword)),
+        })
+    }
+
+    /// FontFace::GetFontSelectionCapabilities, font_face.cc:860-929.
+    /// Unlike stretch, an explicit normal weight pins the weight to 400.
+    pub fn SelectionWeight(&self) -> FontSelectionRange {
+        use font_contracts::description::{kBoldWeightValue, kNormalWeightValue};
+        use style_values::CSSValueID::{kBold, kNormal};
+        self.SelectionRange(D::FontWeight, kNormalWeightValue, |keyword| match keyword {
+            kNormal => Some(kNormalWeightValue),
+            kBold => Some(kBoldWeightValue),
+            _ => None,
+        })
+    }
+
+    // Both descriptors use the parsed CSSValue, with decreasing endpoints
+    // swapped after computing their values (CSS Fonts, font-prop-desc).
+    fn SelectionRange(
+        &self,
+        id: D,
+        normal: FontSelectionValue,
+        keyword: fn(style_values::CSSValueID) -> Option<FontSelectionValue>,
+    ) -> FontSelectionRange {
+        use font_contracts::description::RangeType;
         use style_parser::css_value::CSSValuePayload as V;
-        use style_values::CSSValueID;
-        fn number(value: &Value) -> Option<FontSelectionValue> {
+        let number = |value: &Value| {
             let value = match value.Payload() {
                 V::kNumericLiteralClass(n) => n.DoubleValue(),
                 V::kMathFunctionClass(math) => math.GetValueIfKnown()?,
                 _ => return None,
             };
-            (1.0..=1000.0).contains(&value).then(|| FontSelectionValue::from_double(value))
-        }
-        let auto = FontSelectionRange::single(kNormalWeightValue);
-        let Some(weight) = self.Descriptor(D::FontWeight) else {
+            let valid = match id {
+                D::FontStretch => value >= 0.,
+                D::FontWeight => (1.0..=1000.0).contains(&value),
+                _ => false,
+            };
+            valid.then(|| FontSelectionValue::from_double(value))
+        };
+        let auto = FontSelectionRange::single(normal);
+        let Some(descriptor) = self.Descriptor(id) else {
             return auto;
         };
-        let single = match weight.Payload() {
-            V::kIdentifierClass(v) => match v.0 {
-                CSSValueID::kNormal => kNormalWeightValue,
-                CSSValueID::kBold => kBoldWeightValue,
-                _ => return auto,
-            },
+        let single = match descriptor.Payload() {
+            V::kIdentifierClass(v) => keyword(v.0),
             V::kValueListClass(list) => {
                 let [from, to] = list.values.as_slice() else {
                     return auto;
@@ -803,13 +860,13 @@ impl FontFace {
                     RangeType::kSetExplicitly,
                 );
             }
-            _ => match number(&weight) {
-                Some(value) => value,
-                None => return auto,
-            },
+            _ => number(&descriptor),
         };
-        FontSelectionRange::with_type(single, single, RangeType::kSetExplicitly)
+        single.map_or(auto, |value| {
+            FontSelectionRange::with_type(value, value, RangeType::kSetExplicitly)
+        })
     }
+
     /// The slope of FontFace::GetFontSelectionCapabilities: any font-style
     /// descriptor but `normal` / `auto` selects italic.
     pub fn SelectionItalic(&self) -> bool {
@@ -1000,13 +1057,16 @@ mod tests {
             .unwrap();
         set.AddCSSConnected(italic.clone());
 
-        let matches = set.SegmentedFontFace("ffi", 450., false);
+        let normal = style_values::CSSValueID::kNormal;
+        let matches = set.SegmentedFontFace("ffi", normal, 450., false);
         assert_eq!(matches.len(), 2);
         assert!(Rc::ptr_eq(&matches[0], &css));
         assert!(Rc::ptr_eq(&matches[1], &script));
-        let slanted = set.SegmentedFontFace("FFI", 450., true);
+        let slanted = set.SegmentedFontFace("FFI", normal, 450., true);
         assert_eq!(slanted.len(), 1);
         assert!(Rc::ptr_eq(&slanted[0], &italic));
-        assert!(set.SegmentedFontFace("missing", 450., false).is_empty());
+        assert!(set
+            .SegmentedFontFace("missing", normal, 450., false)
+            .is_empty());
     }
 }

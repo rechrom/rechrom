@@ -1440,6 +1440,7 @@ impl DocumentResourceFetcher {
                 rule_id: index as u64,
                 family: face.metadata.family.clone(),
                 weight: face.metadata.weight,
+                width: face.metadata.width,
                 italic: face.metadata.italic,
                 unicode_ranges: face.metadata.unicode_ranges.clone(),
                 loaded: face.owner.LoadStatus() == dom::font_loading::FontFaceLoadStatus::Loaded,

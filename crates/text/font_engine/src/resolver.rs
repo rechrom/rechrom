@@ -134,6 +134,12 @@ fn ValidateFontFace(face: &FontFace) {
             "FontFace weight range must be within 1..1000"
         );
     }
+    if let Some(range) = face.width_range {
+        assert!(
+            range.IsValid() && range.minimum.ToFloat() >= 0.,
+            "invalid FontFace width range"
+        );
+    }
     for range in &face.unicode_ranges {
         if range.start > range.end || range.end > 0x10ffff {
             panic!("FontFace unicode range is invalid");
@@ -166,6 +172,7 @@ struct PreparedFontFace {
     supports_optical_size: bool,
     supports_weight: bool,
     weight_axis: Option<FontSelectionRange>,
+    width_axis: Option<FontSelectionRange>,
     /// Variation instances of `backend`, keyed by the resolved (sorted) axis
     /// coordinates. A typeface is size-independent: every font size of the
     /// same face and coordinates shares one instance, as FontPlatformData
@@ -231,6 +238,7 @@ fn SamePlatformFace(left: &FontFace, right: &FontFace) -> bool {
         && left.variations == right.variations
         && left.weight.to_bits() == right.weight.to_bits()
         && left.weight_range == right.weight_range
+        && left.width_range == right.width_range
         && left.italic == right.italic
         && left.family == right.family
         && left.resolved_family == right.resolved_family
@@ -331,6 +339,7 @@ fn PrepareFontFace(face: &FontFace, components: &FontComponents) -> PreparedFont
             .iter()
             .any(|axis| axis.tag == OPTICAL_SIZE_TAG)
             || font.HasVariationAxis(OPTICAL_SIZE_TAG),
+        width_axis: font.VariationAxisRange(WIDTH_TAG),
         weight_axis,
         supports_weight: weight_axis.is_some()
             || face.variations.iter().any(|axis| axis.tag == WEIGHT_TAG)
@@ -491,6 +500,9 @@ impl ResolvedFontSource {
                         && description.FontOpticalSizing()
                             == crate::fonts::font_optical_sizing::OpticalSizing::kAutoOpticalSizing,
                     prepared.supports_weight,
+                    prepared
+                        .width_axis
+                        .map(|axis| face.source.width_range.unwrap_or(axis)),
                     // Optical sizing uses the specified CSS size, not the zoomed
                     // or font-size-adjusted effective size.
                     self.specified_size,
@@ -1262,12 +1274,14 @@ fn OrderFontFaces(
 
 // cpp: layoutng/internal/boundary/layout_boundary.cc:296-315
 const OPTICAL_SIZE_TAG: u32 = u32::from_be_bytes(*b"opsz");
+const WIDTH_TAG: u32 = u32::from_be_bytes(*b"wdth");
 const WEIGHT_TAG: u32 = u32::from_be_bytes(*b"wght");
 
 fn ResolveFontVariations(
     face_variations: &[FontVariation],
     apply_optical_size: bool,
     supports_weight: bool,
+    width: Option<FontSelectionRange>,
     specified_size: f64,
     request_weight: f64,
     description: &FontDescription,
@@ -1288,6 +1302,16 @@ fn ResolveFontVariations(
     }
     if supports_weight {
         set_variation(WEIGHT_TAG, request_weight);
+    }
+    // FontCustomPlatformData::GetFontPlatformData,
+    // font_custom_platform_data.cc:155-168. Only a face with a wdth axis
+    // receives a coordinate. CSS descriptor bounds take precedence over
+    // the design range, which is used for an automatic descriptor.
+    if let Some(range) = width {
+        set_variation(
+            WIDTH_TAG,
+            range.clampToRange(description.Stretch()).ToFloat() as f64,
+        );
     }
     // cpp: font_platform_data_mac.mm:157-180. Registered-axis values derived
     // from high-level CSS properties are installed first. Explicit
@@ -1999,6 +2023,30 @@ mod tests {
     }
 
     #[test]
+    fn css_width_is_clamped_before_the_explicit_axis_override() {
+        let bounds = FontSelectionRange::new(
+            FontSelectionValue::from_int(85),
+            FontSelectionValue::from_int(110),
+        );
+        let width = |description: &FontDescription| {
+            let axes =
+                ResolveFontVariations(&[], false, false, Some(bounds), 48., 600., description);
+            assert_eq!(axes.len(), 1);
+            assert_eq!(axes[0].tag, WIDTH_TAG);
+            axes[0].value
+        };
+        let mut description = FontDescription::default();
+        description.SetStretch(FontSelectionValue::from_int(75));
+        assert_eq!(width(&description), 85.);
+        description.SetStretch(FontSelectionValue::from_int(125));
+        assert_eq!(width(&description), 110.);
+        let mut settings = crate::description::FontSettings::default();
+        settings.Append(crate::description::FontVariationAxis::new(WIDTH_TAG, 120.));
+        description.SetVariationSettings(Some(Arc::new(settings)));
+        assert_eq!(width(&description), 120.);
+    }
+
+    #[test]
     fn explicit_axes_override_css_and_catalog_defaults() {
         let mut description = FontDescription::default();
         let mut settings = crate::description::FontSettings::default();
@@ -2012,6 +2060,7 @@ mod tests {
             }],
             true,
             true,
+            None,
             18.0,
             500.0,
             &description,
@@ -2203,6 +2252,7 @@ mod tests {
         let web = |id: u64, family: &str, ch: char| crate::WebFontFace {
             rule_id: id,
             family: family.into(),
+            width: FontSelectionRange::single(crate::description::kNormalWidthValue),
             weight: FontSelectionRange::single(FontSelectionValue::from_int(400)),
             italic: false,
             unicode_ranges: vec![FontUnicodeRange { start: ch as u32, end: ch as u32 }],

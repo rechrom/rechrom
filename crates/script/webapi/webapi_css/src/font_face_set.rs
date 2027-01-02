@@ -76,8 +76,9 @@ pub fn IsLoading(read_font_loading: Option<&mut ReadFontLoading>) -> bool {
 /// The Font FontFaceSetDocument::ResolveFontStyle resolves, as far as
 /// FontFaceSet::load / check read it: the FontDescription's family list
 /// (each name with whether it is a generic family, FontFamily::
-/// FamilyIsGeneric) and its FontSelectionRequest weight and slope.
+/// FamilyIsGeneric) and its FontSelectionRequest width, weight and slope.
 pub struct ResolvedFont {
+    pub stretch: style_values::CSSValueID,
     pub families: Vec<(String, bool)>,
     pub weight: f64,
     pub italic: bool,
@@ -87,7 +88,7 @@ pub struct ResolvedFont {
 /// 173-216): the font string is interpreted as the `font` shorthand
 /// (CSSParser::ParseFont, which takes no CSS-wide keyword); an empty or
 /// unparsable string resolves no font. The parsed longhands give the
-/// family list, weight (bolder / lighter relative to the default normal
+/// family list, width, weight (bolder / lighter relative to the default normal
 /// weight) and style.
 pub fn ResolveFontStyle(font: &str) -> Option<ResolvedFont> {
     let parsed = style::queries::ParseFontForMatching(font)?;
@@ -104,6 +105,7 @@ pub fn ResolveFontStyle(font: &str) -> Option<ResolvedFont> {
     let slope = parsed.style.Utf8().to_ascii_lowercase();
     let italic = slope.starts_with("italic") || slope.starts_with("oblique");
     Some(ResolvedFont {
+        stretch: parsed.stretch,
         families,
         weight,
         italic,
@@ -181,7 +183,7 @@ pub fn MatchFontFaces(
         if *generic {
             continue;
         }
-        let segmented = set.SegmentedFontFace(family, font.weight, font.italic);
+        let segmented = set.SegmentedFontFace(family, font.stretch, font.weight, font.italic);
         FontFaceSet::MatchSegmented(&segmented, text, &mut faces);
     }
     faces
@@ -248,7 +250,9 @@ impl FontFaceSetImpl for FontFaceSetBinding<'_, '_> {
             .families
             .iter()
             .filter(|(_, generic)| !generic)
-            .map(|(family, _)| set.SegmentedFontFace(family, resolved.weight, resolved.italic))
+            .map(|(family, _)| {
+                set.SegmentedFontFace(family, resolved.stretch, resolved.weight, resolved.italic)
+            })
             .filter(|faces| !faces.is_empty())
             .collect();
         let text = text.ToUnits();

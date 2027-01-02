@@ -10,6 +10,7 @@ pub struct WebFontFace {
     pub rule_id: u64,
     pub family: String,
     pub weight: FontSelectionRange,
+    pub width: FontSelectionRange,
     pub italic: bool,
     pub unicode_ranges: Vec<FontUnicodeRange>,
     pub loaded: bool,
@@ -63,7 +64,7 @@ impl WebFontRegistry {
     ) {
         let weight = description.Weight().ToFloat() as f64;
         let italic = description.Style().ToFloat() != 0.;
-        let selection = FontSelectionAlgorithm::new(weight, italic);
+        let selection = FontSelectionAlgorithm::new(description.Stretch(), weight, italic);
         let mut loading = std::collections::HashSet::new();
         let mut family = description.Family() as *const crate::FontFamily;
         while !family.is_null() {
@@ -74,11 +75,12 @@ impl WebFontRegistry {
                 .Find(&name)
                 .iter()
                 .map(|&i| &self.faces[i]);
-            // FontSelectionAlgorithm picks a style/weight group before
+            // FontSelectionAlgorithm picks a width/style/weight group before
             // CSSSegmentedFontFace matches the text's unicode ranges.
             let best = candidates.clone().min_by(|a, b| {
-                selection.RankRange(a.weight, a.italic)
-                    .partial_cmp(&selection.RankRange(b.weight, b.italic))
+                selection
+                    .RankRange(a.width, a.weight, a.italic)
+                    .partial_cmp(&selection.RankRange(b.width, b.weight, b.italic))
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
             if let Some(best) = best {
@@ -90,7 +92,8 @@ impl WebFontRegistry {
                     }
                     // Later declarations override overlapping unicode ranges.
                     let face = candidates.clone().rev().find(|face| {
-                        face.weight == best.weight
+                        face.width == best.width
+                            && face.weight == best.weight
                             && face.italic == best.italic
                             && !face.failed
                             && face.Covers(character)
@@ -140,12 +143,30 @@ mod tests {
             rule_id: id,
             family: "Test".into(),
             weight: FontSelectionRange::single(crate::FontSelectionValue::from_double(weight)),
+            width: FontSelectionRange::single(crate::description::kNormalWidthValue),
             italic: false,
             unicode_ranges: vec![FontUnicodeRange { start, end }],
             loaded: false,
             failed: false,
         }
     }
+    #[test]
+    fn width_selects_the_download_group_before_weight_and_unicode_ranges() {
+        let queries = FontQueryCollector::default();
+        let mut condensed = face(1, 700., 0x20, 0x7f);
+        let width = crate::FontSelectionValue::from_int(75);
+        condensed.width = FontSelectionRange::single(width);
+        queries.RegisterWebFonts(vec![
+            condensed,
+            face(2, 700., 0x20, 0x7f),
+            face(3, 400., 0x20, 0x7f),
+        ]);
+        let mut request = description(400);
+        request.SetStretch(width);
+        queries.RequestWebFonts(&request, &[b'A' as u16], false);
+        assert_eq!(queries.DrainWebFontRequests(), vec![1]);
+    }
+
     #[test]
     fn a_weight_range_containing_the_request_wins_before_nearer_single_weights() {
         let queries = FontQueryCollector::default();
