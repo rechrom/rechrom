@@ -485,12 +485,44 @@ pub fn filter_and_scale_by_alpha(
     *dstColor = ((lo >> 8) & mask) | (hi & !mask);
 }
 
+// SkBitmapProcState_opts.h:54-109, interpolate_in_x_and_y. Wasm SIMD128
+// has no maddubs. Widen the two pixels' channels before weighting, using
+// the same 16*L + (R-L)*wx as Skia's SSE2 implementation (lines 228-247).
+#[cfg(all(target_arch = "wasm32", not(skvx_disable_simd)))]
+#[inline(always)]
+unsafe fn filter_pair(
+    row0: *const u32,
+    row1: *const u32,
+    a: u32,
+    b: u32,
+    wy: u32,
+    scale: u32,
+) -> core::arch::wasm32::v128 {
+    use core::arch::wasm32::*;
+    let (a0, a1, xa) = decode_packed_coordinates_and_weight(a);
+    let (b0, b1, xb) = decode_packed_coordinates_and_weight(b);
+    let wx = i64x2_shuffle::<0, 2>(u16x8_splat(xa as u16), u16x8_splat(xb as u16));
+    let interpolate_x = |row: *const u32| {
+        let left = u16x8_extend_low_u8x16(u32x4(*row.add(a0 as usize), *row.add(b0 as usize), 0, 0));
+        let right = u16x8_extend_low_u8x16(u32x4(*row.add(a1 as usize), *row.add(b1 as usize), 0, 0));
+        i16x8_add(i16x8_shl(left, 4), i16x8_mul(i16x8_sub(right, left), wx))
+    };
+    let top = interpolate_x(row0);
+    let bottom = interpolate_x(row1);
+    let delta = i16x8_mul(i16x8_sub(bottom, top), u16x8_splat(wy as u16));
+    let mut px = u16x8_shr(i16x8_add(i16x8_shl(top, 4), delta), 8);
+    if scale < 256 {
+        px = u16x8_shr(i16x8_mul(px, u16x8_splat(scale as u16)), 8);
+    }
+    px
+}
+
 // Source: src/opts/SkBitmapProcState_opts.h:516-540
 #[cfg(not(target_arch = "x86_64"))]
-// Native scalar fallback. The canonical SkBitmapProcState state object and its
-// fields must be provided by its owner; no projected replacement is introduced.
+#[cfg_attr(all(target_arch = "wasm32", not(skvx_disable_simd)), target_feature(enable = "simd128"))]
 /// Safety: every decoded coordinate must address valid, readable source pixel
 /// storage in s.fPixmap, which must remain live throughout this call.
+/// Web builds with SIMD enabled require Wasm SIMD128.
 /// State.setup must have succeeded: init writes fBilerp and chooseProcs writes
 /// fAlphaScale before installing this proc. Constructor/failed-setup states do
 /// not establish those initialized fields; no implicit zero initialization.
@@ -517,6 +549,21 @@ pub unsafe fn S32_alpha_D32_filter_DX(
         .cast::<u32>();
     let mut xy_offset = 1;
     let mut color_offset = 0;
+    // SkBitmapProcState_opts.h:116-157. Read four coordinate pairs and
+    // store four N32 pixels. The scalar loop handles the remaining pixels.
+    #[cfg(all(target_arch = "wasm32", not(skvx_disable_simd)))]
+    while count >= 4 {
+        use core::arch::wasm32::{u8x16_narrow_i16x8, v128_store};
+        let packed = &xy[xy_offset..xy_offset + 4];
+        let dst = &mut colors[color_offset..color_offset + 4];
+        let scale = s.fAlphaScale.assume_init() as u32;
+        let ab = filter_pair(row0, row1, packed[0], packed[1], wy, scale);
+        let cd = filter_pair(row0, row1, packed[2], packed[3], wy, scale);
+        v128_store(dst.as_mut_ptr().cast(), u8x16_narrow_i16x8(ab, cd));
+        xy_offset += 4;
+        color_offset += 4;
+        count -= 4;
+    }
     loop {
         let previous_count = count;
         count -= 1;
