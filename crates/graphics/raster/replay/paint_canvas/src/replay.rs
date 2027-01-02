@@ -83,24 +83,28 @@ struct RecordShaderCacheKey {
 }
 
 struct CachedRecordShaderPixels {
-    pixels: Arc<[u8]>,
+    pixels: Arc<image_resource::PixelBuffer>,
     info: SkImageInfo,
     row_bytes: usize,
 }
 
 fn retained_raster_image(
-    pixels: Arc<[u8]>,
+    pixels: Arc<image_resource::PixelBuffer>,
     info: &SkImageInfo,
     row_bytes: usize,
 ) -> io::Result<Arc<dyn skia::src::image::SkImage::SkImage>> {
     unsafe extern "C" fn release_pixels(_pixels: *const u8, context: *mut core::ffi::c_void) {
-        unsafe {
-            drop(Box::from_raw(context.cast::<Arc<[u8]>>()));
-        }
+        // RasterFromPixmap transfers this reference to SkData until the last
+        // SkImage/bitmap using the pixel ref is gone, possibly on another tile.
+        unsafe { drop(Arc::from_raw(context.cast::<image_resource::PixelBuffer>())) }
     }
-    let owner = Box::new(pixels);
-    let pixmap = SkPixmap::new(info, owner.as_ref().as_ptr(), row_bytes);
-    let context = Box::into_raw(owner);
+    if info.computeByteSize(row_bytes) > pixels.len() {
+        return Err(io::Error::other("translated raster image exceeds its pixel buffer"));
+    }
+    let pixmap = SkPixmap::new(info, pixels.as_ptr(), row_bytes);
+    let context = Arc::into_raw(pixels).cast_mut();
+    // The Arc owns the complete immutable pixel buffer and its allocator.
+    // SkImages::RasterFromPixmap rejects invalid arguments before taking it.
     let image = unsafe {
         skia::src::image::SkImage_RasterFactories::RasterFromPixmap(
             &pixmap,
@@ -109,9 +113,7 @@ fn retained_raster_image(
         )
     };
     if image.is_none() {
-        unsafe {
-            drop(Box::from_raw(context));
-        }
+        unsafe { drop(Arc::from_raw(context)) }
     }
     image.ok_or_else(|| io::Error::other("translated retained raster image allocation failed"))
 }
@@ -4088,6 +4090,24 @@ fn raster_image(
         ));
     }
 
+    // UnacceleratedStaticBitmapImage::Draw / PaintImageForCurrentFrame
+    // (platform/graphics/unaccelerated_static_bitmap_image.cc:128-149).
+    // Each tile draws the same immutable frame. Only a complete, unchanged
+    // byte view can retain its owner instead of materializing new pixels.
+    if resource.alpha_type == command::ImageAlphaType::Premultiplied
+        && item.image_orientation == ImageOrientation::kDefault
+    {
+        if let Some(owner) = generated.as_ref().or_else(|| resource.shared_pixels()) {
+            let info = SkImageInfo::Make(
+                width,
+                height,
+                SkColorType::kRGBA_8888_SkColorType,
+                SkAlphaType::kPremul_SkAlphaType,
+            );
+            return retained_raster_image(owner.clone(), &info, row_bytes).map(Some);
+        }
+    }
+
     // Source: ImageFrame and WEBPImageDecoder::RGBOutputMode. Chromium keeps
     // decoder-produced premultiplied frames in their canonical representation;
     // only straight-alpha producers pass through SkConvertPixels here.
@@ -4145,10 +4165,7 @@ fn raster_image(
         SkAlphaType::kPremul_SkAlphaType,
         None,
     );
-    let pixmap = SkPixmap::new(&image_info, pixels.as_ptr(), row_bytes);
-    unsafe { skia::src::image::SkImage_RasterFactories::RasterFromPixmapCopy(&pixmap) }
-        .ok_or_else(|| io::Error::other("translated image allocation failed"))
-        .map(Some)
+    retained_raster_image(Arc::new(pixels.into()), &image_info, row_bytes).map(Some)
 }
 
 pub(crate) fn orientation_transform(orientation: ImageOrientation, w: f32, h: f32) -> SkM44 {
@@ -5680,7 +5697,7 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                     }
                     drop(raster_trace);
                     Ok(Arc::new(CachedRecordShaderPixels {
-                        pixels: Arc::from(pixels),
+                        pixels: Arc::new(pixels.into()),
                         info: tile.imageInfo.clone(),
                         row_bytes,
                     }))
@@ -8033,6 +8050,41 @@ mod tests {
             SkRect::MakeXYWH(0.0, 0.0, 20.0, 20.0),
         )
         .isEmpty());
+    }
+
+    #[test]
+    fn canvas_tiles_retain_only_the_published_premultiplied_pixels() {
+        let owner = Arc::new(image_resource::PixelBuffer::from(vec![10, 20, 30, 128]));
+        let weak = Arc::downgrade(&owner);
+        let mut resources = ResourceContext {
+            resources: Some(command::ResourceCatalog {
+                images: vec![command::Image::shared_with_alpha_type(
+                    7, 1, 1, command::ImageAlphaType::Premultiplied, &owner,
+                )],
+                ..Default::default()
+            }),
+        };
+        let item = DrawCommand { resource_id: 7, ..Default::default() };
+        let first = raster_image(&item, &resources).unwrap().unwrap();
+        let second = raster_image(&item, &resources).unwrap().unwrap();
+        let mut map = SkPixmap::default();
+        for tile in [&first, &second] {
+            assert!(tile.peekPixels(Some(&mut map)));
+            assert_eq!(map.addr(), owner.as_ptr());
+        }
+        // A reassigned view must never draw or retain the old owner's bytes.
+        resources.resources.as_mut().unwrap().images[0].rgba8 = &[1, 2, 3, 255];
+        let changed = raster_image(&item, &resources).unwrap().unwrap();
+        drop(resources);
+        drop(owner);
+        drop(first);
+        assert!(weak.upgrade().is_some());
+        assert!(second.peekPixels(Some(&mut map)));
+        assert_eq!(unsafe { *map.addr() }, 10);
+        drop(second);
+        assert!(weak.upgrade().is_none());
+        assert!(changed.peekPixels(Some(&mut map)));
+        assert_eq!(unsafe { *map.addr() }, 1);
     }
 
     #[test]
