@@ -15,9 +15,16 @@ use foundation::LayoutOffset;
 /// computed style (getComputedStyle, Element.checkVisibility, ...).
 pub type UpdateStyleForNode = Box<dyn FnMut(dom::Node)>;
 
-/// Document::UpdateStyleAndLayoutForNode, then Element::getClientRects:
-/// the element's border-box rects in CSS pixels, empty without a box.
-pub type ReadElementGeometry = Box<dyn FnMut(dom::Element) -> Vec<PaintRect>>;
+/// Element::getClientRects and GetBoundingClientRectNoLifecycleUpdate
+/// (core/dom/element.cc:3373-3384,3424-3467). Layout adjusts each fragment
+/// for zoom in the first case and adjusts the union once in the second.
+/// The caller supplies an empty result for an element without a box.
+pub enum ElementGeometry<'a> {
+    ClientRects(&'a mut Vec<PaintRect>),
+    BoundingClientRect(&'a mut PaintRect),
+}
+
+pub type ReadElementGeometry = Box<dyn FnMut(dom::Element, ElementGeometry<'_>)>;
 
 /// One node Range::GetBorderAndTextQuads (range.cc:1718-1805) asks Layout
 /// for, in the range's tree order. The DOM walk choosing them is the area's

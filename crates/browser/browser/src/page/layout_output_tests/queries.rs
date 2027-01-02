@@ -163,6 +163,47 @@ fn client_rects_apply_fractional_frame_zoom_before_widening() {
 }
 
 #[test]
+fn script_reads_the_union_of_fragment_bounds_before_zoom_adjustment() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::default();
+        let mut config = PageConfig::new(
+            &context,
+            320.,
+            200.,
+            PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None),
+        );
+        config.scripts = crate::ScriptConfig::Enabled;
+        config.scale = 1.25;
+        let mut page = Page::new(config).unwrap();
+        page.ParseDocumentSource(concat!(
+            "<!doctype html><body style='margin:0'>",
+            "<div style='margin:8.25px;column-count:3;column-fill:auto;",
+            "width:272.5px;column-gap:7.5px;height:33.75px'>",
+            "<div id=box style='height:81.15625px;width:42.8125px'></div></div>",
+        ))
+        .unwrap();
+        page.RunTask().unwrap();
+        let result = page
+            .Evaluate(
+                r#"(() => {
+                    const box = document.getElementById('box');
+                    const prior = box.getClientRects();
+                    box.style.height = '43.125px';
+                    const bounds = box.getBoundingClientRect();
+                    const current = box.getClientRects();
+                    if (prior.length !== 3 || current.length !== 2 ||
+                        current[1].x !== 101.5875015258789 ||
+                        bounds.width !== 136.15000915527344)
+                        throw Error('fragmented rectangle was scaled before union');
+                })()"#,
+                "fragment-bounds",
+            )
+            .unwrap();
+        assert!(result.Succeeded(), "{:?}", result.exception);
+    });
+}
+
+#[test]
 fn resident_queries_and_published_geometry_use_the_same_optional_engines() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);

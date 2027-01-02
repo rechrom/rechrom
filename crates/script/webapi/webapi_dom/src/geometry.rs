@@ -14,7 +14,7 @@ use foundation::paint_rect::PaintRect;
 use javascript::javascript_runtime::{HostObjectId, HostObjectRef, HostResult, HostValue};
 use webapi_bindings::idl::{IDLException, IDLOperation, IDLResult};
 
-use crate::doors::ReadElementGeometry;
+use crate::doors::{ElementGeometry, ReadElementGeometry};
 use crate::idl::{DOMRectImpl, DOMRectInit, DOMRectListImpl, DOMRectReadOnlyImpl};
 
 /// V8Element::ToWrappable: the native Element of wrapper `receiver`, the
@@ -356,7 +356,10 @@ pub fn DispatchGeometry(
 /// Element::getClientRects (element.cc): the client rects as a new
 /// DOMRectList of DOMRects.
 pub fn ClientRects(read: Option<&mut ReadElementGeometry>, element: Option<dom::Element>) -> GeometryObject {
-    let rects = read.zip(element).map(|(read, element)| read(element)).unwrap_or_default();
+    let mut rects = Vec::new();
+    if let Some((read, element)) = read.zip(element) {
+        read(element, ElementGeometry::ClientRects(&mut rects));
+    }
     RectList(rects)
 }
 
@@ -371,17 +374,19 @@ pub fn RectList(rects: Vec<PaintRect>) -> GeometryObject {
     }))
 }
 
-/// Element::GetBoundingClientRectNoLifecycleUpdate (element.cc): the union
-/// of the client rects' bounding boxes (gfx::RectF::Union skips an empty
-/// rect and replaces an empty one), an empty rect without any.
+/// Element::GetBoundingClientRectNoLifecycleUpdate (element.cc:3455-3467).
+/// Request the union before zoom adjustment, including for fragmented boxes.
 pub fn BoundingClientRect(read: Option<&mut ReadElementGeometry>, element: Option<dom::Element>) -> GeometryObject {
-    let rects = read.zip(element).map(|(read, element)| read(element)).unwrap_or_default();
-    dom_rect(element_bounds(&rects))
+    let mut bounds = PaintRect::default();
+    if let Some((read, element)) = read.zip(element) {
+        read(element, ElementGeometry::BoundingClientRect(&mut bounds));
+    }
+    dom_rect(bounds)
 }
 
 // Blink core/dom/element.cc:3443-3454, ui/gfx/geometry/rect_f.cc:134-143.
 // An empty accumulator is replaced even when the next rect is empty.
-fn element_bounds(rects: &[PaintRect]) -> PaintRect {
+fn union_rects(rects: &[PaintRect]) -> PaintRect {
     let mut bounds = PaintRect::default();
     for &rect in rects {
         if bounds.is_empty() {
@@ -396,7 +401,7 @@ fn element_bounds(rects: &[PaintRect]) -> PaintRect {
 /// Range::BoundingRect (core/dom/range.cc:1821-1832) explicitly falls
 /// back to the first quad if every rectangle is empty, including carets.
 pub fn BoundingRect(rects: Vec<PaintRect>) -> GeometryObject {
-    let bounds = element_bounds(&rects);
+    let bounds = union_rects(&rects);
     if bounds.is_empty() {
         return dom_rect(rects.first().copied().unwrap_or_default());
     }
@@ -414,7 +419,7 @@ mod client_bounds_tests {
     use super::*;
 
     #[test]
-    fn an_empty_element_and_range_use_different_line_boxes() {
+    fn empty_range_uses_the_first_line_box_instead_of_the_empty_union() {
         let first = PaintRect {
             x: 18.,
             y: 74.,
@@ -422,12 +427,12 @@ mod client_bounds_tests {
             height: 0.,
         };
         let last = PaintRect { y: 92., ..first };
-        assert_eq!(element_bounds(&[first, last]), last);
+        assert_eq!(union_rects(&[first, last]), last);
         let GeometryObject::Rect(range) = BoundingRect(vec![first, last]) else {
             panic!("range must yield a DOMRect")
         };
         assert_eq!(range.y.get(), first.y);
-        assert_eq!(element_bounds(&[]), PaintRect::default());
+        assert_eq!(union_rects(&[]), PaintRect::default());
     }
 
     #[test]
@@ -449,7 +454,7 @@ mod client_bounds_tests {
             width: 12.,
             height: 20.,
         };
-        let bounds = element_bounds(&[empty, a, b, empty]);
+        let bounds = union_rects(&[empty, a, b, empty]);
         assert_eq!(
             bounds,
             PaintRect {

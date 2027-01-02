@@ -488,8 +488,11 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   DOMRectList's indexed properties are intercepted, its rects keep one
   wrapper each). Element.getClientRects / getBoundingClientRect are host
   members of the generated Element answered over the Page's geometry door
-  (a new DOMRectList / DOMRect per call; the bounding rect is the
-  gfx::RectF::Union of the client rects). The bootstrap DOMRect classes
+  (a new DOMRectList / DOMRect per call). `ElementGeometry` requests
+  either the client rectangles or the bounding rectangle. The Page
+  borrows the current Layout node once. Layout scales individual
+  bounds for the list and scales their union for the bounding rectangle
+  (Blink `core/dom/element.cc:3373-3384,3424-3467`). The bootstrap DOMRect classes
   and the `clientRects` host member are gone. Behaviour changes
   (Blink-correct): DOMRectReadOnly is read-only, DOMRect.fromRect /
   toJSON are the generated members, NaN-safe edges, a rect with zero

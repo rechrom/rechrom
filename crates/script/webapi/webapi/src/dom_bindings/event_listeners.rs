@@ -558,20 +558,33 @@ mod geometry_snapshot_tests {
     use super::*;
     use javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime;
     #[test]
-    fn client_rects_keep_fresh_public_snapshots_and_overrides_without_permanent_host_records() {
+    fn client_rects_and_bounds_return_independent_native_snapshots() {
         let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
             "<div id=box></div>",
         )));
         let reads = Rc::new(Cell::new(0));
         let read_count = reads.clone();
         let host = DOMBindingsHost {
-            read_geometry: Some(Box::new(move |_| {
+            read_geometry: Some(Box::new(move |_, result| {
+                use crate::dom_bindings::ElementGeometry;
                 let index = read_count.get();
                 read_count.set(index + 1);
+                let rects = match result {
+                    ElementGeometry::ClientRects(rects) => rects,
+                    ElementGeometry::BoundingClientRect(bounds) => {
+                        *bounds = foundation::paint_rect::PaintRect {
+                            x: 1.25,
+                            y: -2.5,
+                            width: 11.,
+                            height: 13.,
+                        };
+                        return;
+                    }
+                };
                 if index == 0 {
-                    return vec![];
+                    return;
                 }
-                vec![
+                rects.extend([
                     foundation::paint_rect::PaintRect {
                         x: index as f64 + 0.125,
                         y: -2.5,
@@ -584,7 +597,7 @@ mod geometry_snapshot_tests {
                         width: 0.0,
                         height: 0.0,
                     },
-                ]
+                ]);
             })),
             ..Default::default()
         };
@@ -600,31 +613,31 @@ mod geometry_snapshot_tests {
             .Succeeded());
         let records_before = bindings.borrow().records.borrow().len();
         let next_id_before = bindings.borrow().next_collection_id.get();
-        let result=runtime.Evaluate(&realm,r#"
+        let result=runtime.Evaluate(&realm,r#"(() => {
             function check(v,m){if(!v)throw Error(m)}
             const box=document.getElementById('box');
             const empty=box.getClientRects();check(empty.length===0 && empty.item(0)===null,'empty list');
             const first=box.getClientRects(),second=box.getClientRects();
-            check(Array.isArray(first) && first!==second && first[0]!==second[0],'fresh public list and rect');
+            check(first instanceof DOMRectList && !Array.isArray(first) && first!==second && first[0]!==second[0],'fresh public list and rect');
             check(first[0] instanceof DOMRect && first[0] instanceof DOMRectReadOnly,'unchanged DOMRect prototypes');
             check(first[0].x===1.125 && first[0].left===-3.125 && first[0].right===1.125 && first.item(0)===first[0] && first.item(9)===null,'snapshot values and item identity');
             first[0].x=123;check(second[0].x===2.125,'independent old snapshot');
             const fromRect=DOMRect.fromRect;let converted=0;
             DOMRect.fromRect=function(rect){converted++;return fromRect.call(this,rect)};
-            const third=box.getClientRects();check(converted===2 && third[0].x===3.125,'fromRect override still invoked');
+            const third=box.getClientRects();check(converted===0 && third[0].x===3.125,'native list bypasses DOMRect.fromRect');
             DOMRect.fromRect=fromRect;
             const original=box.getClientRects;
             box.getClientRects=()=>[new DOMRect(5,6,7,8)];
-            const custom=box.getBoundingClientRect();check(custom.x===5 && custom.y===6 && custom.width===7 && custom.height===8,'existing getClientRects override retained');
+            const custom=box.getBoundingClientRect();check(custom.x===1.25 && custom.y===-2.5 && custom.width===11 && custom.height===13,'native bounds bypass the getClientRects override');
             delete box.getClientRects;
             for(let i=0;i<32;i++) {
                 const list=original.call(box);check(list.length===2 && list[0] instanceof DOMRect,'repeated actual geometry');
             }
-        "#,"geometry-snapshot-test.js");
+        })()"#,"geometry-snapshot-test.js");
         assert!(result.Succeeded(), "{:?}", result.exception);
         assert_eq!(
             reads.get(),
-            36,
+            37,
             "every actual public query still calls real geometry service"
         );
         assert_eq!(
@@ -632,10 +645,17 @@ mod geometry_snapshot_tests {
             records_before,
             "temporary geometry never enters permanent records registry"
         );
-        assert_eq!(
-            bindings.borrow().next_collection_id.get(),
-            next_id_before,
-            "temporary geometry never allocates persistent host IDs"
-        );
+        // Native DOMRectList and DOMRect wrappers consume fresh IDs.
+        // Collection retires their store entries without reusing those IDs.
+        let next_id = bindings.borrow().next_collection_id.get();
+        assert!(next_id > next_id_before);
+        runtime.CollectGarbage();
+        // The next entry delivers released wrapper IDs to the Window store.
+        assert!(runtime.Evaluate(&realm, "void 0", "after-gc.js").Succeeded());
+        let bindings = bindings.borrow();
+        let retained = (next_id_before..next_id)
+            .filter(|&id| bindings.native_store.NativeObject(id).is_some())
+            .count();
+        assert_eq!(retained, 0, "temporary geometry survived collection");
     }
 }

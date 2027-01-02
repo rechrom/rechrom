@@ -499,7 +499,7 @@ pub(crate) fn CreateLayoutBindingsHost(
                 .Node(id)
                 .map_or(Some(0.), |node| node.Metric(metric))
         })),
-        read_geometry: Some(Box::new(move |element: dom::Element| {
+        read_geometry: Some(Box::new(move |element: dom::Element, result| {
             let id = element.Id();
             let layout = geometry();
             let layout = layout.borrow();
@@ -510,20 +510,14 @@ pub(crate) fn CreateLayoutBindingsHost(
                 .StandardizedBrowserZoomEnabled();
             let _document_lease =
                 layout::lifecycle::HeldDocumentLease::TryNew(&geometry_document);
-            layout
-                .Query().Output()
-                .and_then(|output| output.Node(id))
-                .map_or_else(Vec::new, |node| {
-                    node.HTMLClientRectsForDocument(frame_layout_zoom, standardized_browser_zoom)
-                        .into_iter()
-                        .map(|r| paint::artifact::PaintRect {
-                            x: r.x,
-                            y: r.y,
-                            width: r.width,
-                            height: r.height,
-                        })
-                        .collect()
-                })
+            if let Some(node) = layout.Query().Output().and_then(|output| output.Node(id)) {
+                crate::page::frame_dom_host::ReadElementGeometry(
+                    node,
+                    frame_layout_zoom,
+                    standardized_browser_zoom,
+                    result,
+                );
+            }
         })),
         ..Default::default()
     }

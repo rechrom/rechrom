@@ -682,10 +682,10 @@ pub(super) fn FrameWindowDOMHost(
                 })
             })
         }),
-        read_geometry: Some(Box::new(move |element: dom::Element| {
+        read_geometry: Some(Box::new(move |element: dom::Element, result| {
             let id = element.Id();
             if !UpdateStyleAndLayoutForNode(&doc, id) {
-                return Vec::new();
+                return;
             }
             let frame_layout_zoom = FrameLayoutZoomFactor(&doc) as f32;
             let standardized_browser_zoom = doc
@@ -694,26 +694,49 @@ pub(super) fn FrameWindowDOMHost(
                 .GetDocument()
                 .StandardizedBrowserZoomEnabled();
             let _document_lease = LeaseLayoutDocument(&doc.document);
-            let rects = doc
-                .Layout()
-                .borrow()
-                .Query()
-                .Output()
-                .and_then(|output| output.Node(id))
-                .map_or_else(Vec::new, |node| {
-                    node.HTMLClientRectsForDocument(frame_layout_zoom, standardized_browser_zoom)
-                        .into_iter()
-                        .map(|rect| paint::artifact::PaintRect {
-                            x: rect.x,
-                            y: rect.y,
-                            width: rect.width,
-                            height: rect.height,
-                        })
-                        .collect()
-                });
-            rects
+            let layout = doc.Layout();
+            let layout = layout.borrow();
+            if let Some(node) = layout.Query().Output().and_then(|output| output.Node(id)) {
+                ReadElementGeometry(node, frame_layout_zoom, standardized_browser_zoom, result);
+            }
         })),
         ..Default::default()
+    }
+}
+
+// Element::getClientRects and GetBoundingClientRectNoLifecycleUpdate
+// (core/dom/element.cc:3373-3384,3424-3467). Both borrow the current
+// document's geometry under the same lease and use its zoom policy.
+pub(super) fn ReadElementGeometry(
+    node: layout::result::LayoutNode<'_>,
+    frame_layout_zoom: f32,
+    standardized_browser_zoom: bool,
+    result: webapi::dom_bindings::ElementGeometry<'_>,
+) {
+    use webapi::dom_bindings::ElementGeometry;
+    match result {
+        ElementGeometry::ClientRects(rects) => {
+            *rects = node
+                .HTMLClientRectsForDocument(frame_layout_zoom, standardized_browser_zoom)
+                .into_iter()
+                .map(|r| paint::artifact::PaintRect {
+                    x: r.x,
+                    y: r.y,
+                    width: r.width,
+                    height: r.height,
+                })
+                .collect();
+        }
+        ElementGeometry::BoundingClientRect(bounds) => {
+            let r =
+                node.HTMLBoundingClientRectForDocument(frame_layout_zoom, standardized_browser_zoom);
+            *bounds = paint::artifact::PaintRect {
+                x: f64::from(r.x()),
+                y: f64::from(r.y()),
+                width: f64::from(r.width()),
+                height: f64::from(r.height()),
+            };
+        }
     }
 }
 

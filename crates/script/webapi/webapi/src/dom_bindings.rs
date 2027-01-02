@@ -89,7 +89,7 @@ pub use webapi_dom::doors::ScrollIntoViewRequest;
 mod tree_scope_queries;
 /// Range::GetBorderAndTextQuads' layout sources, which the Page's range
 /// geometry door answers.
-pub use webapi_dom::doors::RangeQuadSource;
+pub use webapi_dom::doors::{ElementGeometry, RangeQuadSource};
 /// CSS callbacks supplied by Page for FontFace / FontFaceSet and
 /// grid track queries, plus the source passed to the FontFace constructor.
 pub use webapi_css::doors::{FontFaceHost, FontFaceSourceInit, ReadGridTracks};
