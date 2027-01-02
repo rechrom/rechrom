@@ -414,8 +414,8 @@ impl PageState {
         self.SetTapHighlight(None);
         self.visual_viewport.Reset();
         self.widget.UpdatePageScale(&self.visual_viewport.zoom.borrow());
-        // The new outermost Document's FontCache becomes the Page
-        // environment's, which every frame's Layout reads.
+        // Commit the main Document's font binding. Child Documents keep
+        // their own selectors when the Page's environment changes.
         let main = self
             .MainFrame()
             .CurrentDocument()

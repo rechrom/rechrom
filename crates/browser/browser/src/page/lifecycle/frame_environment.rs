@@ -1,8 +1,7 @@
 //! The frame inputs Layout, Style and the resource clients read, each changed
 //! once by its Blink writer and sent through the engines' typed doors:
-//! - the Page's environment (ChromeClient ScreenInfo, Settings, the
-//!   outermost Document's FontCache), one `Arc<FrameEnvironment>` per Page
-//!   fanned out to every frame (Page::SetDeviceScaleFactor, Page::
+//! - the Page's ChromeClient ScreenInfo and Settings, bound to each
+//!   Document's CSSFontSelector (Page::SetDeviceScaleFactor, Page::
 //!   SettingsChanged -> `LayoutMutation::SetFrameEnvironment`);
 //! - each LocalFrameView's layout size (LocalFrameView::
 //!   SetLayoutSizeInternal -> `FrameUpdate::SetLayoutSize`);
@@ -88,11 +87,8 @@ pub(crate) fn MediaFactsForLayoutSize(
     }
 }
 
-/// The Page's environment (Page::GetSettings, ChromeClient::GetScreenInfo and
-/// the outermost Document's FontCache), shared by every frame.
 impl PageState {
-    /// The Page's current environment; every frame's Layout holds the same
-    /// `Arc`.
+    /// The Page defaults include the current main Document's font binding.
     pub(crate) fn FrameEnvironment(&self) -> Arc<FrameEnvironment> {
         self.frame_environment.borrow().clone()
     }
@@ -104,10 +100,10 @@ impl PageState {
         if Arc::ptr_eq(&*self.frame_environment.borrow(), &environment) {
             return;
         }
-        *self.frame_environment.borrow_mut() = environment.clone();
+        *self.frame_environment.borrow_mut() = environment;
         for frame in self.MainFrame().FramesInTreeOrder() {
             if let Some(doc) = frame.CurrentDocument() {
-                let invalidation = frame.ApplyFrameEnvironment(&doc, &environment);
+                let invalidation = frame.ApplyFrameEnvironment(&doc, &self.EnvironmentForDocument(&doc));
                 frame.ApplyInvalidation(invalidation);
             }
         }
@@ -118,10 +114,8 @@ impl PageState {
         update(&mut environment);
         self.SetFrameEnvironment(Arc::new(environment));
     }
-    /// The Page's environment as `doc` reads it: its FontCache is the one
-    /// the Document's CSSFontSelector was created over (StyleEngine::
-    /// StyleEngine; a new outermost Document creates its own before it
-    /// commits, style_engine.cc:251-286).
+    /// Bind Layout and the resource fetcher to this Document's selector.
+    /// A screen or settings update must preserve that same binding.
     pub(crate) fn EnvironmentForDocument(&self, doc: &DocumentEngines) -> Arc<FrameEnvironment> {
         let page = self.FrameEnvironment();
         let Some(style) = &doc.style else { return page };
@@ -274,8 +268,7 @@ impl LocalFrame {
 }
 
 impl DocumentEngines {
-    /// The FontCache this Document's CSSFontSelector asks (its own for the
-    /// outermost Document, the outermost Document's for a child).
+    /// The FontEngine attached to this Document's CSSFontSelector.
     pub(crate) fn FontEngine(&self) -> Option<font_engine::FontEngineHandle> {
         self.style.as_ref()?.borrow().Query().FontEngine().cloned()
     }

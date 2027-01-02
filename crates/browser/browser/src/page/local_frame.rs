@@ -871,8 +871,6 @@ impl LocalFrame {
         let page = self.Page().ok_or(FrameOwnerLoadError::MissingClient)?;
         let document = &engines.document;
         let view = self.View();
-        // Blink: the outermost Document creates the CSSFontSelector for
-        // this Page. Child StyleEngines share it (style_engine.cc:251-286).
         let main = self.IsMainFrame();
         if main {
             let environment = page.FrameEnvironment();

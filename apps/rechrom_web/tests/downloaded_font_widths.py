@@ -34,9 +34,43 @@ document.fonts.load("36px Custom").then(() => document.fonts.ready).then(() => {
 </script>"""
 
 
-def sample(browser, host, native):
+# CSSFontSelector creates a FontFaceCache per Document. Only one side of
+# this frame boundary declares Isolated. Measure fresh runs after the child
+# loads so a cached layout from before the attachment cannot hide a leak.
+FRAME = """<!doctype html><style>
+span { display:inline-block; font:36px/42px Isolated,monospace; white-space:nowrap }
+.reference { font-family:monospace }
+</style><body><script>
+function widths() {
+  const pair = document.createElement("div");
+  pair.innerHTML = '<span>iiiiii1111</span><span class="reference">iiiiii1111</span>';
+  document.body.appendChild(pair);
+  return Array.from(pair.children, el => el.getBoundingClientRect().width);
+}
+</script>"""
+FACE = "<style>@font-face { font-family:Isolated; src:url(/regular.ttf) }</style>"
+PARENT = """<script>
+document.fonts.load("36px Isolated").then(() => {
+  const before = widths();
+  window.addEventListener("message", event => {
+    const samples = [before, event.data, widths()];
+    fetch("/dimensions?" + encodeURIComponent(JSON.stringify(samples)));
+  }, {once:true});
+  const frame = document.createElement("iframe");
+  frame.src = "/frame.html";
+  document.body.appendChild(frame);
+});
+</script>"""
+CHILD = """<script>
+document.fonts.load("36px Isolated").then(() => parent.postMessage(widths(), "*"));
+</script>"""
+
+
+def sample(browser, host, native, main=PAGE, child=None):
     page = browser.new_page(viewport={"width": 920, "height": 800})
-    page.route("**/welcome.html", lambda r: r.fulfill(content_type="text/html", body=PAGE))
+    page.route("**/welcome.html", lambda r: r.fulfill(content_type="text/html", body=main))
+    if child is not None:
+        page.route("**/frame.html", lambda r: r.fulfill(content_type="text/html", body=child))
     page.route("**/regular.ttf", lambda r: r.fulfill(content_type="font/ttf", path=FONT))
     page.route("**/dimensions?*", lambda r: r.fulfill(status=204))
     try:
@@ -54,5 +88,14 @@ if __name__ == "__main__":
         expected = sample(browser, host, True)
         actual = sample(browser, host, False)
         assert actual == expected, (actual, expected)
+        for parent_owns_face in (False, True):
+            main = FRAME + (FACE if parent_owns_face else "") + PARENT
+            child = FRAME + ("" if parent_owns_face else FACE) + CHILD
+            expected = sample(browser, host, True, main, child)
+            before, inside, after = expected
+            assert before == after and (before[0] != before[1]) == parent_owns_face, expected
+            assert (inside[0] == inside[1]) == parent_owns_face, expected
+            actual = sample(browser, host, False, main, child)
+            assert actual == expected, (parent_owns_face, actual, expected)
         print("Downloaded font widths and line breaks match Chromium", browser.version)
         browser.close()

@@ -997,9 +997,8 @@ struct PageState {
     widget: widget::WebFrameWidget,
     /// Page::GetVisualViewport.
     visual_viewport: visual_viewport::VisualViewport,
-    /// The Page's FrameEnvironment (ChromeClient ScreenInfo, Settings and the
-    /// outermost Document's FontCache), one `Arc` every frame's Layout holds
-    /// (`PageState::SetFrameEnvironment`).
+    /// Page settings and the main Document's font binding. Each child
+    /// reads these settings with its own selector (EnvironmentForDocument).
     frame_environment: RefCell<Arc<layout::values::FrameEnvironment>>,
     platform_fonts: font_engine::description::FontFaceCatalog,
     font_data_factory: Option<Arc<font_engine::embedder::FontDataFactory>>,
@@ -1236,8 +1235,11 @@ impl PageState {
     /// FontCache::Invalidate; Page::SetDeviceScaleFactor and the layout
     /// zoom reach every local frame): each frame's layout geometry is
     /// stale, its LayoutObject attachment is kept.
-    fn InvalidateLayoutGeometryForLocalSubtree(&self) {
+    fn UpdateFrameFonts(&self, mut update: impl FnMut(&mut font_engine::FontEngine)) {
         for frame in self.MainFrame().FramesInTreeOrder() {
+            if let Some(engine) = frame.CurrentDocument().and_then(|doc| doc.FontEngine()) {
+                engine.with_mut(&mut update);
+            }
             frame.InvalidateLayoutGeometry();
             frame.ScheduleVisualUpdate();
         }
@@ -1660,41 +1662,28 @@ impl Page {
     }
     /// Inject an embedding-owned platform font service. Discovery/opening run
     /// at the host boundary, never inside FontEngine or Layout computation.
-    pub(crate) fn SetSystemFontProvider(&mut self, mut provider: Box<dyn font_engine::system::SystemFontProvider>) {
-        // FontCache::Invalidate: the Document's FontEngine and the new
-        // provider advance to the next context together.
-        // Layout reads the new resolved faces at its next pass
-        // (LayoutMutation::FontCatalogChanged).
-        let engine = self.state.FrameEnvironment().font_engine.clone();
-        if let Some(engine) = engine {
-            engine
-                .with_mut(|engine| engine.SystemFontEnvironmentChanged(&mut *provider))
-                .expect("font environment mutation");
-        }
+    pub(crate) fn SetSystemFontProvider(&mut self, provider: Box<dyn font_engine::system::SystemFontProvider>) {
         *self.state.system_fonts.borrow_mut() = provider;
-        self.state.InvalidateLayoutOutput();
-        // A different platform font catalog invalidates text measurement, not
-        // the DOM-to-LayoutObject attachment tree, in every frame.
-        self.state.InvalidateLayoutGeometryForLocalSubtree();
-        self.state.ScheduleVisualUpdate();
-        self.Lifecycle().RequestBeginFrameIfNeeded();
+        self.SystemFontsChanged();
     }
     /// Called by the embedding after installed fonts or platform font settings
     /// change. Existing frames retain their immutable bytes; the next lifecycle
     /// re-resolves only the fonts actually requested by the document.
     pub fn SystemFontsChanged(&mut self) {
-        // FontCache::Invalidate for the Document's FontEngine and the
-        // Page's provider.
-        let engine = self.state.FrameEnvironment().font_engine.clone();
-        if let Some(engine) = engine {
-            engine
-                .with_mut(|engine| {
-                    engine.SystemFontEnvironmentChanged(&mut **self.state.system_fonts.borrow_mut())
-                })
-                .expect("font environment mutation");
-        }
+        // Advance the shared platform provider once. FontCache::Invalidate
+        // notifies all selectors with the same new platform context.
+        let mut version = None;
+        self.state.UpdateFrameFonts(|engine| {
+            if let Some(version) = version {
+                engine.Apply(font_engine::mutation::FontMutation::EnvironmentChanged(version))
+                    .expect("font environment mutation");
+            } else {
+                engine.SystemFontEnvironmentChanged(&mut **self.state.system_fonts.borrow_mut())
+                    .expect("font environment mutation");
+                version = Some(engine.Query().ContextVersion());
+            }
+        });
         self.state.InvalidateLayoutOutput();
-        self.state.InvalidateLayoutGeometryForLocalSubtree();
         self.state.ScheduleVisualUpdate();
         self.Lifecycle().RequestBeginFrameIfNeeded();
     }
@@ -1872,23 +1861,20 @@ impl Page {
         let device_scale_changed = old_device_scale.to_bits() != device_scale.to_bits();
         let layout_zoom_changed = old_layout_zoom.to_bits() != layout_zoom.to_bits();
         if device_scale_changed || layout_zoom_changed {
-            self.state.InvalidateLayoutGeometryForLocalSubtree();
+            let metric_scale = device_scale / layout_zoom.max(f64::MIN_POSITIVE);
+            self.state.UpdateFrameFonts(|engine| {
+                engine
+                    .Apply(font_engine::mutation::FontMutation::DeviceScaleFactorChanged(
+                        metric_scale as f32,
+                    ))
+                    .expect("device scale factor mutation");
+            });
             // Page::SetDeviceScaleFactor / LocalFrame::SetLayoutZoomFactor:
             // every frame's Layout takes the Page's new environment.
             self.state.UpdateFrameEnvironment(|environment| {
                 environment.device_pixel_ratio = device_scale;
                 environment.layout_zoom_factor = layout_zoom;
             });
-            let metric_scale = device_scale / layout_zoom.max(f64::MIN_POSITIVE);
-            if let Some(engine) = &environment.font_engine {
-                engine.with_mut(|engine| {
-                    engine
-                        .Apply(font_engine::mutation::FontMutation::DeviceScaleFactorChanged(
-                            metric_scale as f32,
-                        ))
-                        .expect("device scale factor mutation")
-                });
-            }
             // ChromeClientImpl::WindowToViewportScalar follows the device
             // scale: LayoutTheme's menu-list metrics change with it
             // (layout_theme_default.cc:91-121). The device-pixel-ratio and
