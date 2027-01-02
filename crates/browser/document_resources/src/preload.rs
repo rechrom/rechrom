@@ -39,6 +39,22 @@ pub fn AcceptedBase(document_url: &str, spelling: &str) -> Option<String> {
     (!matches!(parsed.scheme(), "data" | "javascript")).then_some(resolved)
 }
 
+/// PreloadRequest::Start (preload_request.cc:126-140) leaves classic
+/// scripts without a crossorigin attribute in no-cors mode. The display
+/// check applies here. The origin restriction in BaseFetchContext is for
+/// same-origin request mode (base_fetch_context.cc:232-258).
+/// Until script requests carry the mixed-content and upgrade options, keep
+/// cross-origin HTTP and URLs with embedded credentials off this path.
+fn CanPreloadClassicScript(document: &dom::Document, url: &url::Url, nonce: &str) -> bool {
+    let security = document.SecurityContext();
+    matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty()
+        && url.password().is_none()
+        && security.CanDisplay(url)
+        && (url.scheme() == "https" || security.CanRequest(url.as_str()))
+        && document.ContentSecurityPolicy().AllowsScriptPreload(url, nonce)
+}
+
 /// LinkLoader::LoadLink and PreloadHelper::PreloadIfNeeded
 /// (link_loader.cc:111-143, preload_helper.cc:420-555,1101-1124).
 /// The connected element has the actual base URL, media environment and
@@ -70,15 +86,8 @@ pub fn StartParserScriptPreload(
         return None;
     }
     let url = document.BaseURL().CompleteURL(href)?;
-    // The classic consumer currently has only a default-mode request.
-    // Leave other origins, integrity and credentials modes to that consumer.
-    if !matches!(url.scheme(), "http" | "https")
-        || !document.SecurityContext().CanRequest(url.as_str())
-    {
-        return None;
-    }
     let nonce = dom::content_security_policy::DocumentContentSecurityPolicy::NonceForElement(link)?;
-    if !document.ContentSecurityPolicy().AllowsScriptPreload(&url, nonce) {
+    if !CanPreloadClassicScript(document, &url, nonce) {
         return None;
     }
     let url = url.to_string();
@@ -108,8 +117,7 @@ impl Preloads {
         scripting: bool,
         supports_modules: bool,
     ) -> Option<ClassicScriptPreload> {
-        let csp = document.ContentSecurityPolicy();
-        let has_policy = csp.IsActive();
+        let has_policy = document.ContentSecurityPolicy().IsActive();
         // Uncommitted bases need base-uri admission. Other destinations
         // still need their own speculative, non-reporting policy clients.
         if has_policy && (candidate.kind != PreloadKind::Script
@@ -212,9 +220,11 @@ impl Preloads {
         // PreloadRequest::Start (preload_request.cc:139-159). As for link
         // preloads, admit only a compatible default-mode script under CSP.
         // The actual parser element must independently authorize any reuse.
-        if has_policy && (!document.SecurityContext().CanRequest(&url)
-            || !csp.AllowsScriptPreload(&parsed, Attr(attributes, "nonce").unwrap_or_default()))
-        {
+        if has_policy && !CanPreloadClassicScript(
+            document,
+            &parsed,
+            Attr(attributes, "nonce").unwrap_or_default(),
+        ) {
             return None;
         }
         let policy = Attr(attributes, "referrerpolicy")

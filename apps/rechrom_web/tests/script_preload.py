@@ -33,14 +33,22 @@ SCANNED = """<!doctype html><title>Before</title>
 <script nonce="YWJj" src="/assets/dynamic.js"></script>"""
 
 
-def check(browser, url, html, names):
+# Default-mode classic scripts can be embedded from an allowed CDN.
+CDN = """<!doctype html><title>Before</title>
+<script src="/assets/gate.js"></script>
+<script src="https://other.fixture.test/assets/denied.js"></script>
+<script src="https://cdn.fixture.test/assets/first.js"></script>
+<script src="/assets/dynamic.js"></script>"""
+
+
+def check(browser, url, html, names, policy="script-src 'nonce-YWJj' 'strict-dynamic'"):
     page = browser.new_page()
     page.route(url, lambda route: route.fulfill(
         headers={"Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp"},
         content_type="text/html", body="<canvas></canvas>",
     ))
     page.goto(url)
-    page.evaluate("""async html => {
+    page.evaluate("""async ([html, policy]) => {
         const {createBrowser} = await import('/rechrom/rechrom.js');
         window.requests = [];
         window.errors = [];
@@ -52,7 +60,7 @@ def check(browser, url, html, names):
                 const {pathname, search} = new URL(url);
                 if (pathname === '/start') return new Response(html, {headers: {
                     'Content-Type': 'text/html',
-                    'Content-Security-Policy': "script-src 'nonce-YWJj' 'strict-dynamic'"
+                    'Content-Security-Policy': policy
                 }});
                 if (pathname === '/report') {
                     window.result = decodeURIComponent(search.slice(1));
@@ -69,7 +77,7 @@ def check(browser, url, html, names):
                 return new Response(source, {headers: {'Content-Type': 'text/javascript'}});
             }}
         });
-    }""", html)
+    }""", [html, policy])
     try:
         expected = sorted(f"/assets/{name}.js" for name in names)
         page.wait_for_function("n => window.release && requests.length >= n", arg=len(names), timeout=15000)
@@ -93,4 +101,6 @@ if __name__ == "__main__":
         browser = playwright.chromium.launch(executable_path=args.chromium)
         check(browser, args.url, HTML, ["gate", "first", "dynamic", "unused"])
         check(browser, args.url, SCANNED, ["gate", "first", "dynamic"])
+        check(browser, args.url, CDN, ["gate", "first", "dynamic"],
+              "script-src 'self' https://cdn.fixture.test")
         browser.close()
