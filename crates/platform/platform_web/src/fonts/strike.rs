@@ -101,7 +101,7 @@ impl SkTypefaceVirtuals for Typeface {
         let Some(data) = &self.0.data else {
             return Some(owner.clone());
         };
-        if position.coordinateCount <= 0 || data.canvas_id.is_some() {
+        if position.coordinateCount <= 0 || (data.uses_canvas() && !data.variable()) {
             return Some(owner.clone());
         }
         // SkTypeface::makeClone lends the coordinates for this call only.
@@ -115,14 +115,16 @@ impl SkTypefaceVirtuals for Typeface {
                 value: axis.value,
             })
             .collect();
+        // FontCustomPlatformData::GetFontPlatformData
+        // (font_custom_platform_data.cc:231-236). The selected typeface
+        // owns its coordinates across worker registration and eviction.
+        let selected = DataFace::new(data.font.WithSizeAndVariations(1., &variations), axes);
+        let mut selection = self.0.selection.clone();
+        selection.family = selected.family();
         Some(typeface(Arc::new(Face {
-            selection: self.0.selection.clone(),
-            css: self.0.css.clone(),
-            data: Some(DataFace {
-                canvas_id: None,
-                color: false,
-                font: data.font.WithSizeAndVariations(1., &variations),
-            }),
+            css: selection.family.clone(),
+            selection,
+            data: Some(selected),
             map: Default::default(),
         })))
     }
@@ -169,7 +171,7 @@ impl SkTypefaceVirtuals for Typeface {
             .0
             .data
             .as_ref()
-            .is_some_and(|data| data.canvas_id.is_none())
+            .is_some_and(|data| !data.uses_canvas())
         {
             rec.useStrokeForFakeBold();
         }
@@ -292,7 +294,7 @@ impl SkScalerContextVirtual for Strike {
     unsafe fn generateMetrics(&mut self, g: &SkGlyph, _: &mut SkArenaAlloc) -> GlyphMetrics {
         let mut result = GlyphMetrics::new(Format::kA8_Format);
         if let Some(data) = &self.face.data {
-            if data.canvas_id.is_none() {
+            if !data.uses_canvas() {
                 // SkCustomTypeface.cpp:274-296. The strike derives both ink
                 // bounds and its cached A8 mask from the same outline.
                 let advance = data.font.HorizontalAdvance(u32::from(g.getGlyphID()));
@@ -302,7 +304,7 @@ impl SkScalerContextVirtual for Strike {
                 result.computeFromPath = true;
                 return result;
             }
-            if data.color && data.font.HasColorGlyph(g.getGlyphID()) {
+            if data.color() && data.font.HasColorGlyph(g.getGlyphID()) {
                 result.maskFormat = Format::kARGB32_Format;
             }
         }
@@ -329,7 +331,7 @@ impl SkScalerContextVirtual for Strike {
             .face
             .data
             .as_ref()
-            .is_some_and(|data| data.canvas_id.is_none())
+            .is_some_and(|data| !data.uses_canvas())
         {
             unsafe { self.generateImageFromPath(g, out) }
                 .expect("Web outline rasterization failed");

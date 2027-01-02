@@ -9,9 +9,9 @@ function canvasFont(bytes) {
   for (let i = 0, n = src.getUint16(4); i < n; i++) {
     const entry = 12 + 16 * i;
     const tag = String.fromCharCode(...bytes.subarray(entry, entry + 4));
-    // Canvas cannot select arbitrary design coordinates. Let the provider
-    // draw the exact variable outline with the engine's selected axes.
-    if (tag === 'fvar') return null;
+    // A worker without FontFace axis selection must keep using the
+    // provider's outline at the requested coordinates.
+    if (tag === 'fvar' && !('variationSettings' in FontFace.prototype)) return null;
     if (['GSUB', 'GPOS', 'GDEF', 'kern', 'morx', 'mort', 'kerx', 'trak', 'DSIG'].includes(tag)) continue;
     const offset = src.getUint32(entry + 8), length = src.getUint32(entry + 12);
     if (offset + length > bytes.length) return null;
@@ -71,7 +71,7 @@ function canvasFont(bytes) {
   for (let i = 0; i < directory; i += 4) sum += view.getUint32(i);
   view.setUint32(head + 8, 0xb1b0afba - sum);
   const color = tables.has('COLR') || tables.has('CBDT') || tables.has('sbix');
-  return { bytes: out, kind: color ? 2 : 1 };
+  return { bytes: out, kind: (color ? 2 : 1) | (tables.has('fvar') ? 4 : 0) };
 }
 
 // A worker-local scratch surface. The guest never sees this context, the
@@ -99,7 +99,7 @@ export function fontImports(memory, enabled, send) {
   // identity, never by a CSS name or a reusable linear-memory address.
   const faces = new Map();
   let retained = 0;
-  function register(id, p, n) {
+  function register(id, p, n, axes = 0, count = 0) {
     const cached = faces.get(id);
     if (cached) {
       faces.delete(id);
@@ -110,7 +110,25 @@ export function fontImports(memory, enabled, send) {
     try {
       const data = canvasFont(new Uint8Array(memory.buffer, p, n));
       if (!data) return false;
-      const face = new FontFace('RechromData' + (id >>> 0), data.bytes);
+      // SkFontArguments::VariationPosition::Coordinate is a big-endian
+      // OpenType tag and an f32 value, stored as two little-endian words
+      // in WASM. Bind the selection on the face, not the shared context.
+      let descriptors;
+      if (count) {
+        if (!(data.kind & 4)) return false;
+        const view = new DataView(memory.buffer, axes, count * 8);
+        const settings = [];
+        for (let i = 0; i < count; i++) {
+          const tag = view.getUint32(i * 8, true);
+          const name = String.fromCharCode(tag >>> 24, tag >>> 16 & 255, tag >>> 8 & 255, tag & 255);
+          const value = view.getFloat32(i * 8 + 4, true);
+          if (!/^[ -~]{4}$/.test(name) || !Number.isFinite(value)) return false;
+          settings.push(JSON.stringify(name) + ' ' + value);
+        }
+        descriptors = { variationSettings: settings.join(', ') };
+      }
+      const face = new FontFace('RechromData' + (id >>> 0), data.bytes, descriptors);
+      if (descriptors && (!face.variationSettings || face.variationSettings === 'normal')) return false;
       // The WASM thread cannot pump promises during a synchronous strike.
       if (face.status !== 'loaded') {
         face.loaded.catch(() => {});
