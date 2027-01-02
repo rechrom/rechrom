@@ -10,7 +10,9 @@ use crate::runtime::input_client::QueuedInputHandlerClient;
 use compositor_trees::cc::trees::layer_tree_host_impl::LayerTreeHostImpl;
 use std::rc::Rc;
 use std::sync::Arc;
-use crate::input::{CompositorHitTestingEngine, ICompositorHitTestingEngine, ScrollPhaseSource};
+use crate::input::{
+    CompositorHitTestingEngine, ICompositorHitTestingEngine, ScrollPhaseSource, TouchAction,
+};
 
 /// Available once, before the scheduler starts driving this host.
 pub struct CompositorInputInit<'a> {
@@ -25,16 +27,13 @@ pub struct CompositorInputContext<'a>(pub(crate) &'a mut EngineAssembly);
 impl CompositorInputContext<'_> {
     // input_handler_proxy.cc:1411-1450. Finger contacts use a 1 DIP
     // viewport rect. InputHandler owns the active-tree scale conversion.
-    pub fn NoTouchHandlerAt(self, x: f64, y: f64) -> bool {
+    pub fn NonBlockingTouchActionAt(self, x: f64, y: f64) -> Option<TouchAction> {
         use compositor_input::event_listener_properties::{EventListenerClass, EventListenerProperties};
-        use compositor_input::input_handler_types::TouchStartOrMoveEventListenerType;
         use layerize_commit::geometry::Rect;
         if !x.is_finite() || !y.is_finite() {
-            return false;
+            return None;
         }
-        let Some(host) = self.0.core.host.as_mut() else {
-            return false;
-        };
+        let host = self.0.core.host.as_mut()?;
         let _query = self
             .0
             .core
@@ -46,20 +45,22 @@ impl CompositorInputContext<'_> {
         let rect = Rect::FromXYWH(x as i32, y as i32, 1, 1);
         host.BaseMutable()
             .WithInputHandler(&mut context, |input, runtime| {
-                input.is_some_and(|handler| {
-                    if handler.EventListenerTypeForTouchStartOrMoveAt(runtime, rect, None)
-                        != TouchStartOrMoveEventListenerType::kNoHandler
-                    {
-                        return false;
-                    }
-                    // InputHandlerProxy::HitTestTouchEvent (input_handler_proxy.cc:
-                    // 1484-1512). Until blocking regions cover every target keep
-                    // the conservative fallback for mixed and blocking trees.
-                    matches!(
-                        handler.GetEventListenerProperties(runtime, EventListenerClass::kTouchStartOrMove),
-                        EventListenerProperties::kNone | EventListenerProperties::kPassive
-                    )
-                })
+                let handler = input?;
+                // InputHandlerProxy::HitTestTouchEvent (input_handler_proxy.cc:
+                // 1441-1481). The handler writes kAuto on a miss. A hit may
+                // still permit a subset of gestures, even when not cancelable.
+                let mut action = TouchAction::kAuto;
+                handler.EventListenerTypeForTouchStartOrMoveAt(runtime, rect, Some(&mut action));
+                if action == TouchAction::kNone {
+                    return None;
+                }
+                // Until blocking regions cover every target, keep the
+                // conservative fallback for mixed and blocking trees.
+                matches!(
+                    handler.GetEventListenerProperties(runtime, EventListenerClass::kTouchStartOrMove),
+                    EventListenerProperties::kNone | EventListenerProperties::kPassive
+                )
+                .then_some(action)
             })
     }
 }
@@ -99,7 +100,14 @@ impl CompositorInputResult {
 // Kept: blink::InputHandlerProxy binds cc input and handles synchronous dispositions.
 pub trait ICompositorInputEngine {
     fn Attach(&mut self, init: CompositorInputInit<'_>);
-    fn NoTouchHandlerAt(&mut self, context: CompositorInputContext<'_>, x: f64, y: f64) -> bool;
+    /// Return the allowed action when the compositor can acknowledge this
+    /// contact. None defers the decision to the document.
+    fn NonBlockingTouchActionAt(
+        &mut self,
+        context: CompositorInputContext<'_>,
+        x: f64,
+        y: f64,
+    ) -> Option<TouchAction>;
     fn Dispatch(
         &mut self,
         event: CompositorInput,
@@ -171,8 +179,13 @@ impl ICompositorInputEngine for CompositorInputEngine {
         self.proxy = Some(proxy);
     }
 
-    fn NoTouchHandlerAt(&mut self, context: CompositorInputContext<'_>, x: f64, y: f64) -> bool {
-        context.NoTouchHandlerAt(x, y)
+    fn NonBlockingTouchActionAt(
+        &mut self,
+        context: CompositorInputContext<'_>,
+        x: f64,
+        y: f64,
+    ) -> Option<TouchAction> {
+        context.NonBlockingTouchActionAt(x, y)
     }
 
     fn Dispatch(

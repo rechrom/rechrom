@@ -1653,8 +1653,10 @@ that implement the following contracts from `browser::compositing`.
 For a layered display without compositor gestures, pass `None` as the third
 argument. The page can still commit scroll offsets and repaint. Document
 interaction is selected separately. To customize event routing, wrap the
-default input engine and forward `Attach`, `NoTouchHandlerAt`, `Dispatch` and
-`Detach`. Use `CompositorInputResult::Unhandled(event)` to decline an event
+default input engine and forward `Attach`, `NonBlockingTouchActionAt`, `Dispatch`
+and `Detach`. Return the allowed `browser::compositing::TouchAction` for a
+contact that can be acknowledged on the compositor. Return `None` when the
+document must decide. Use `CompositorInputResult::Unhandled(event)` to decline an event
 before passing it to the default engine.
 
 Pass `None` as the fourth argument to omit impl-side

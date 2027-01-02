@@ -675,14 +675,14 @@ mod injection_tests {
                 CompositorInputEffect::GestureDisposition { dispatch_id: 17, handled: false }
             ]));
             assert!(!output.work_pending && output.frame.is_none());
-            assert!(!self.native.NoTouchHandlerAt(0., 0.));
+            assert_eq!(self.native.NonBlockingTouchActionAt(0., 0.), None);
             Ok(())
         }
         fn Shutdown(&mut self) {
             self.native.Shutdown()
         }
-        fn NoTouchHandlerAt(&mut self, x: f64, y: f64) -> bool {
-            self.native.NoTouchHandlerAt(x, y)
+        fn NonBlockingTouchActionAt(&mut self, x: f64, y: f64) -> Option<crate::compositing::TouchAction> {
+            self.native.NonBlockingTouchActionAt(x, y)
         }
         fn RunMainThreadTask(
             &mut self,
@@ -694,7 +694,10 @@ mod injection_tests {
             self.frames.set(self.frames.get() + 1);
             let output = self.native.BeginFrame(args)?;
             if self.with_input {
-                assert!(self.native.NoTouchHandlerAt(16., 16.));
+                assert_eq!(
+                    self.native.NonBlockingTouchActionAt(16., 16.),
+                    Some(crate::compositing::TouchAction::kAuto)
+                );
             }
             Ok(output)
         }

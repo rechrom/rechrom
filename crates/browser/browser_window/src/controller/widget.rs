@@ -717,9 +717,11 @@ pub(super) fn run(
                         touch: &mut touch,
                         queued_at,
                         scale,
-                        no_handler_at: |x, y| {
-                            presentation.client.viewport.valid()
-                                && presentation.compositor.no_touch_handler_at(x, y)
+                        nonblocking_action_at: |x, y| {
+                            if !presentation.client.viewport.valid() {
+                                return None;
+                            }
+                            presentation.compositor.nonblocking_touch_action_at(x, y)
                         },
                     })
                 else {

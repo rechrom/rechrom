@@ -241,7 +241,7 @@ pub mod compositing {
         ICompositorHitTestingEngine, LayerHitTest,
         CompositorInput, CompositorInputContext, CompositorInputEngine, CompositorInputInit,
         CompositorInputResult, CompositorScrollGesture, ICompositorInputEngine, ScrollInputType,
-        ScrollPhase, ScrollPhaseSource,
+        ScrollPhase, ScrollPhaseSource, TouchAction,
     };
     pub use compositor::output::{CompositorError, CompositorInputEffect};
     pub use compositor::frame::{

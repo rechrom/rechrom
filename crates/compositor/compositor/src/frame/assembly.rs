@@ -74,7 +74,12 @@ pub trait IProxyImpl {
     fn DidPresentFrame(&mut self, token: u32, details: CompositorFrameTimingDetails);
     fn ReclaimResources(&mut self, resources: Vec<RasterReturnedResource>);
     fn Poll(&mut self) -> Result<CompositorOutput, CompositorError>;
-    fn NoTouchHandlerAt(&mut self, input: &mut dyn ICompositorInputEngine, x: f64, y: f64) -> bool;
+    fn NonBlockingTouchActionAt(
+        &mut self,
+        input: &mut dyn ICompositorInputEngine,
+        x: f64,
+        y: f64,
+    ) -> Option<crate::input::TouchAction>;
     fn Input(
         &mut self,
         input: Option<&mut (dyn ICompositorInputEngine + 'static)>,

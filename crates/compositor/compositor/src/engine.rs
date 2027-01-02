@@ -425,7 +425,7 @@ pub trait IImplCompositorEngine {
         init: Box<ProxyImplInit>,
         to_main: layerize_commit::proxy::ProxyTaskQueue<ImplToMainTask>,
     ) -> Result<(), CompositorError>;
-    fn NoTouchHandlerAt(&mut self, x: f64, y: f64) -> bool;
+    fn NonBlockingTouchActionAt(&mut self, x: f64, y: f64) -> Option<crate::input::TouchAction>;
     fn Shutdown(&mut self);
     fn RunMainThreadTask(
         &mut self,
@@ -547,11 +547,9 @@ impl IImplCompositorEngine for CompositorEngine {
         Ok(())
     }
     /// InputHandlerProxy::HitTestTouchEvent on the impl sequence.
-    fn NoTouchHandlerAt(&mut self, x: f64, y: f64) -> bool {
-        let (Some(input), Some(proxy)) = (&mut self.input, &mut self.proxy) else {
-            return false;
-        };
-        proxy.NoTouchHandlerAt(&mut **input, x, y)
+    fn NonBlockingTouchActionAt(&mut self, x: f64, y: f64) -> Option<crate::input::TouchAction> {
+        let input = self.input.as_deref_mut()?;
+        self.proxy.as_mut()?.NonBlockingTouchActionAt(input, x, y)
     }
     /// ProxyMain::Stop -> DestroyProxyImplOnImplThread.
     fn Shutdown(&mut self) {

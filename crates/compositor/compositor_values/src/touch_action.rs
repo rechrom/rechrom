@@ -53,6 +53,11 @@ impl TouchAction {
             | Self::kInternalNotWritable.0,
     );
     pub const kMax: Self = Self((1 << kTouchActionBits) - 1);
+
+    /// Underlying cc bit mask, including the two internal flags.
+    pub const fn bits(self) -> i32 {
+        self.0
+    }
 }
 
 // Source: cc/input/touch_action.h:53-56.

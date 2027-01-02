@@ -44,7 +44,7 @@ def drag(browser, policy, host=None):
         viewport={"width": 390, "height": 700 + top}, device_scale_factor=2, has_touch=True
     )
     try:
-        html = PAGE.replace("ACTION", "none" if policy == "none" else "auto")
+        html = PAGE.replace("ACTION", "auto" if policy == "prevent" else policy)
         html = html.replace("BLOCK", "true" if policy == "prevent" else "false")
         html = html.replace("DYNAMIC", "true" if policy == "auto" else "false")
         page.route("**/welcome.html", lambda r: r.fulfill(content_type="text/html", body=html))
@@ -89,9 +89,9 @@ def drag(browser, policy, host=None):
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
-        for policy in ("auto", "none", "prevent"):
+        for policy in ("auto", "none", "prevent", "pan-x", "pan-y", "manipulation"):
             expected = drag(browser, policy)
-            moves = [True, False, True] if policy == "auto" else [False]
+            moves = [True, False, True] if policy == "auto" else [policy in ("pan-y", "manipulation")]
             assert [row[0] for row in expected] == moves, expected
             actual = drag(browser, policy, sys.argv[1])
             assert actual == expected, (policy, actual, expected)

@@ -84,8 +84,16 @@ impl PageCompositor {
         self.active && self.needs_poll
     }
 
-    pub fn no_touch_handler_at(&mut self, x: f64, y: f64) -> bool {
-        self.active && self.engine.NoTouchHandlerAt(x, y)
+    pub fn nonblocking_touch_action_at(
+        &mut self,
+        x: f64,
+        y: f64,
+    ) -> Option<interaction::queries::TouchAction> {
+        if !self.active {
+            return None;
+        }
+        let action = self.engine.NonBlockingTouchActionAt(x, y)?;
+        Some(interaction::queries::TouchAction(action.bits() as u8))
     }
 
     /// ProxyMain::InitializeOnImplThread (proxy_main.cc:80-89).

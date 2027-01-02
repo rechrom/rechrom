@@ -14,7 +14,9 @@ use crate::{
         },
     },
     public::mojom::input::input_event_result::{InputEventResultSource, InputEventResultState},
-    ui::events::gesture_detection::filtered_gesture_provider::GestureTouchActionFilterHandle,
+    ui::events::gesture_detection::filtered_gesture_provider::{
+        GestureTouchActionFilterHandle, TouchAction,
+    },
 };
 use foundation::begin_frame::BeginFrameArgs;
 use std::{
@@ -336,10 +338,10 @@ pub struct AdmitTouch<'a, F> {
     pub touch: &'a mut TouchEvent,
     pub queued_at: Instant,
     pub scale: f32,
-    pub no_handler_at: F,
+    pub nonblocking_action_at: F,
 }
 
-impl<F: FnOnce(f64, f64) -> bool> RouterInput for AdmitTouch<'_, F> {
+impl<F: FnOnce(f64, f64) -> Option<TouchAction>> RouterInput for AdmitTouch<'_, F> {
     type Output = Option<TouchAdmission>;
 
     fn apply(self, input: &mut WidgetState) -> Self::Output {
@@ -347,10 +349,10 @@ impl<F: FnOnce(f64, f64) -> bool> RouterInput for AdmitTouch<'_, F> {
             touch,
             queued_at,
             scale,
-            no_handler_at,
+            nonblocking_action_at,
         } = self;
         let (router, _) = input.touch.as_mut()?;
-        router.HitTestTouchEvent(touch, no_handler_at);
+        router.HitTestTouchEvent(touch, nonblocking_action_at);
         let (packet, ack) = router.Admit(touch, queued_at, scale, input.generation)?;
         let contact = contact(touch, queued_at);
         // A new primary contact can stop the old curve before the DOM ACK.

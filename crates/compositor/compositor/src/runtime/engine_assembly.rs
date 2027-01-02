@@ -529,8 +529,13 @@ impl EngineAssembly {
 }
 
 impl IProxyImpl for EngineAssembly {
-    fn NoTouchHandlerAt(&mut self, input: &mut dyn ICompositorInputEngine, x: f64, y: f64) -> bool {
-        input.NoTouchHandlerAt(CompositorInputContext(self), x, y)
+    fn NonBlockingTouchActionAt(
+        &mut self,
+        input: &mut dyn ICompositorInputEngine,
+        x: f64,
+        y: f64,
+    ) -> Option<crate::input::TouchAction> {
+        input.NonBlockingTouchActionAt(CompositorInputContext(self), x, y)
     }
 
     fn Input(

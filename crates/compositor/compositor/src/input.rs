@@ -20,4 +20,5 @@ pub use compositor_input::TouchFlingStep;
 pub use compositor_values::input_types::{
     ElementId, MainThreadHitTestReason, MainThreadHitTestReasons,
 };
+pub use compositor_values::touch_action::TouchAction;
 pub use compositor_values::ScrollGranularity;

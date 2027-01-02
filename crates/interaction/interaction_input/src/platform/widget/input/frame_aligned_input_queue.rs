@@ -1142,13 +1142,13 @@ impl TouchInputRouter {
 
     // InputHandlerProxy::HitTestTouchEvent / HandleTouchStart / HandleTouchMove
     // (input_handler_proxy.cc:1411-1650). Keep dispatching the original
-    // packet to Blink, but do not hold the gesture ACK on an unhandled touch.
-    // Preserve the live local-root guard until the new tree activates.
-    // Only a listener-free or passive-only root may use a negative hit.
+    // packet to Blink. A non-blocking disposition still has to respect
+    // the hit region's pan and zoom restrictions. Keep the live local-root
+    // guard until the new tree activates.
     pub fn HitTestTouchEvent(
         &mut self,
         touch: &mut TouchEvent,
-        no_handler_at: impl FnOnce(f64, f64) -> bool,
+        nonblocking_action_at: impl FnOnce(f64, f64) -> Option<TouchAction>,
     ) {
         let start = touch.r#type == TouchEventType::kStart;
         if !start && (touch.r#type != TouchEventType::kMove
@@ -1162,12 +1162,19 @@ impl TouchInputRouter {
                 !has.load(Ordering::Acquire)
                     || self.passive_start_or_move.upgrade()
                         .is_some_and(|passive| passive.load(Ordering::Acquire))
-            })
-            && no_handler_at(touch.points[0].position.x, touch.points[0].position.y);
-        self.nonblocking_start = eligible;
-        if eligible {
+            });
+        self.nonblocking_start = false;
+        if !eligible {
+            return;
+        }
+        let point = touch.points[0].position;
+        if let Some(action) = nonblocking_action_at(point.x, point.y) {
+            if action == TouchAction::kNone {
+                return;
+            }
+            self.nonblocking_start = true;
             if start {
-                self.ports.touch.lock().unwrap().action.SetTouchAction(TouchAction::kAuto);
+                self.ports.touch.lock().unwrap().action.SetTouchAction(action);
             }
             touch.dispatch_type = InputDispatchType::kNonBlocking;
             touch.compositor_nonblocking = true;
