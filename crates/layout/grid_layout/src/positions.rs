@@ -1,7 +1,7 @@
 use crate::{items::GridItemData, lines::GridLineResolver};
 use foundation::Vector;
 use layout_style::style::grid_area::{GridArea, GridSpan};
-use layout_style::style::grid_enums::GridTrackSizingDirection::{self, kForColumns};
+use layout_style::style::grid_enums::GridTrackSizingDirection::{self, kForColumns, kForRows};
 
 // cpp: layoutng_grid/grid_data.h:18-60
 // Owned vectors/resolver are moved into this record, preserving move ownership.
@@ -60,6 +60,10 @@ impl PartialEq for GridPlacementData {
 // The owner's span is in the destination grid. Descendant lines start at
 // zero inside that span and run in the owner's direction.
 pub(super) struct SubgridProjection {
+    // The destination chooses the baseline group. The current subgrid
+    // chooses the track collection and the lines used to reach it.
+    pub root_axis: GridTrackSizingDirection,
+    pub local_axis: GridTrackSizingDirection,
     span: GridSpan,
     reversed: bool,
 }
@@ -68,6 +72,8 @@ impl SubgridProjection {
     pub fn new(owner: &GridItemData, axis: GridTrackSizingDirection) -> Self {
         debug_assert!(owner.HasSubgriddedAxis(axis));
         Self {
+            root_axis: axis,
+            local_axis: owner.RelativeDirectionInSubgrid(axis),
             span: *owner.Span(axis),
             reversed: owner.IsOppositeDirectionInRootGrid(axis),
         }
@@ -85,11 +91,20 @@ impl SubgridProjection {
 
     // Compose once per nested subgrid. Two reversals cancel. An indefinite
     // ancestor leaves every descendant's start unresolved.
-    pub fn Nested(&self, owner: &GridItemData, axis: GridTrackSizingDirection) -> Self {
-        let child = Self::ForLanes(owner, axis);
+    pub fn Nested(&self, owner: &GridItemData) -> Self {
+        let child = Self::ForLanes(owner, self.local_axis);
         Self {
+            root_axis: self.root_axis,
+            local_axis: child.local_axis,
             span: self.Project(child.span),
             reversed: self.reversed != child.reversed,
+        }
+    }
+
+    pub fn StackingAxis(&self) -> GridTrackSizingDirection {
+        match self.local_axis {
+            kForColumns => kForRows,
+            kForRows => kForColumns,
         }
     }
 

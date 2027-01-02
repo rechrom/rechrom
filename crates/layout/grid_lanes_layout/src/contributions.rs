@@ -15,7 +15,7 @@ use grid_tracks::{
 use layout_base::{
     internal::{
         constraint_space::{ConstraintSpace, LayoutResultCacheSlot},
-        layout_object_factory_set::GridSubgridItemMargins,
+        layout_object_factory_set::GridSubgridItemMetrics,
         length_utils::{
             ComputeBorders, ComputeMarginsFor, ComputeMarginsForDirection,
             ComputeMinAndMaxContentContributionForSelf, ComputePadding,
@@ -28,10 +28,12 @@ use layout_base::{
 use layout_geometry::geometry::logical_size::LogicalSize;
 use layout_style::style::grid_enums::GridTrackSizingDirection::{self, kForColumns};
 
+#[derive(Clone, Copy)]
 pub(super) struct Measurement<'a> {
     base: &'a Base,
     axis: GridTrackSizingDirection,
     containing: LogicalSize,
+    projected: Option<GridSubgridItemMetrics>,
     constraint: SizingConstraint,
 }
 
@@ -52,11 +54,26 @@ impl<'a> Measurement<'a> {
             base,
             axis,
             containing,
+            projected: None,
             constraint,
         }
     }
 
-    // Lines 3267-3300. The stacking axis retains the available extent.
+    // Blink grid_lanes_layout_algorithm.cc:3267-3344. Each descendant
+    // takes its stacking extent from its own grid area. Keep this basis
+    // when a max-content fallback supplies a fixed inline size.
+    pub fn ForItem(mut self, projected: Option<GridSubgridItemMetrics>) -> Self {
+        if let Some(metrics) = projected {
+            if self.axis == kForColumns {
+                self.containing.block_size = metrics.stacking_size;
+            } else {
+                self.containing.inline_size = metrics.stacking_size;
+            }
+        }
+        self.projected = projected;
+        self
+    }
+
     fn Space(&self, item: &GridItemData, fixed_inline: Option<LayoutUnit>) -> ConstraintSpace {
         ChildSpace::Contribution.Build(
             self.base,
@@ -99,39 +116,29 @@ impl<'a> Measurement<'a> {
         (fragment.BlockSize(), baseline)
     }
 
-    fn BaselineMargin(
-        &self,
-        item: &GridItemData,
-        space: &ConstraintSpace,
-        extra: GridSubgridItemMargins,
-    ) -> LayoutUnit {
+    fn BaselineMargin(&self, item: &GridItemData, space: &ConstraintSpace) -> LayoutUnit {
         let margins = ComputeMarginsForDirection(
             space,
             item.node.Style(),
             item.BaselineWritingDirection(self.axis),
         );
-        item.BaselineMargin(self.axis, &margins) + extra.baseline
+        if let Some(metrics) = self.projected {
+            metrics.baseline.Resolve(&margins)
+        } else {
+            item.BaselineMargin(self.axis, &margins)
+        }
     }
 
-    pub fn Baseline(
-        &self,
-        item: &mut GridItemData,
-        extra: GridSubgridItemMargins,
-    ) -> Option<LayoutUnit> {
+    pub fn Baseline(&self, item: &mut GridItemData) -> Option<LayoutUnit> {
         if item.MustConsiderGridItemsForSizing(self.axis) {
             return None;
         }
         let space = self.Space(item, None);
         let (_, baseline) = self.Block(item, &space);
-        Some(baseline + self.BaselineMargin(item, &space, extra))
+        Some(baseline + self.BaselineMargin(item, &space))
     }
 
-    pub fn Add(
-        &self,
-        item: &mut GridItemData,
-        extra: GridSubgridItemMargins,
-        group: &mut Contributions,
-    ) {
+    pub fn Add(&self, item: &mut GridItemData, group: &mut Contributions) {
         // Lines 1994-2004. Only the projected descendants contribute.
         if item.MustConsiderGridItemsForSizing(self.axis) {
             return;
@@ -145,7 +152,9 @@ impl<'a> Measurement<'a> {
         } else {
             margins.BlockSum()
         };
-        let margin = margin + extra.contribution;
+        let margin = self
+            .projected
+            .map_or(margin, |metrics| margin + metrics.contribution);
         let shared = group.group_shared_baseline;
         let mut shim = LayoutUnit::new();
         let sizes = if inline {
@@ -153,7 +162,7 @@ impl<'a> Measurement<'a> {
             item.is_sizing_dependent_on_block_size |= result.depends_on_block_constraints;
             let mut sizes = result.sizes;
             if item.IsBaselineAligned(self.axis) {
-                let baseline = shared - self.BaselineMargin(item, &space, extra);
+                let baseline = shared - self.BaselineMargin(item, &space);
                 let min = baseline - GetSynthesizedLogicalBaseline(item, sizes.min_size, self.axis);
                 let max = baseline - GetSynthesizedLogicalBaseline(item, sizes.max_size, self.axis);
                 sizes.min_size += min;
@@ -165,7 +174,7 @@ impl<'a> Measurement<'a> {
             item.is_sizing_dependent_on_block_size |= columns;
             let (block, baseline) = self.Block(item, &space);
             if item.IsBaselineAligned(self.axis) {
-                shim = shared - baseline - self.BaselineMargin(item, &space, extra);
+                shim = shared - baseline - self.BaselineMargin(item, &space);
             }
             MinMaxSizes {
                 min_size: block + shim,
@@ -222,7 +231,6 @@ impl<'a> Measurement<'a> {
     pub fn StoreBaseline(
         &self,
         item: &mut GridItemData,
-        extra: GridSubgridItemMargins,
         tracks: &LaneTracks,
         baselines: &mut GridTrackBaselines,
     ) {
@@ -235,7 +243,7 @@ impl<'a> Measurement<'a> {
         item.ComputeSetIndices(tracks);
         let space = self.Space(item, None);
         let fragment = self.Fragment(item, &space);
-        let margin = self.BaselineMargin(item, &space, extra);
+        let margin = self.BaselineMargin(item, &space);
         baselines.StoreItemBaseline(item, axis, &fragment, margin);
     }
 }

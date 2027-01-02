@@ -16,7 +16,7 @@ use grid_tracks::{
     tracks::{GridRangeBuilder, GridSizingTrackCollection, GridTrackBaselines},
 };
 use layout_base::internal::{
-    baseline_utils::BaselineGroup, layout_object_factory_set::GridSubgridItemMargins,
+    baseline_utils::BaselineGroup, layout_object_factory_set::GridSubgridItemMetrics,
 };
 use layout_geometry::geometry::logical_size::LogicalSize;
 use layout_style::style::{
@@ -60,7 +60,7 @@ impl GroupKey {
 
 struct ProjectedItem {
     item: GridItemData,
-    margins: GridSubgridItemMargins,
+    metrics: GridSubgridItemMetrics,
 }
 
 #[derive(Clone, Copy)]
@@ -75,12 +75,12 @@ struct Sources<'a> {
 }
 
 impl Sources<'_> {
-    fn Get(&mut self, index: ItemIndex) -> (&mut GridItemData, GridSubgridItemMargins) {
+    fn Get(&mut self, index: ItemIndex) -> (&mut GridItemData, Option<GridSubgridItemMetrics>) {
         match index {
-            ItemIndex::Direct(i) => (self.direct.At(i), GridSubgridItemMargins::default()),
+            ItemIndex::Direct(i) => (self.direct.At(i), None),
             ItemIndex::Projected(i) => {
                 let child = &mut self.projected[i];
-                (&mut child.item, child.margins)
+                (&mut child.item, Some(child.metrics))
             }
         }
     }
@@ -99,16 +99,16 @@ impl ItemGroup {
         let mut shared = LayoutUnit::Min();
         if self.key.baseline.is_some() {
             for &index in &self.members {
-                let (item, margins) = sources.Get(index);
-                if let Some(baseline) = measure.Baseline(item, margins) {
+                let (item, metrics) = sources.Get(index);
+                if let Some(baseline) = measure.ForItem(metrics).Baseline(item) {
                     shared = shared.max(baseline);
                 }
             }
         }
         self.contributions = Contributions::new(shared);
         for &index in &self.members {
-            let (item, margins) = sources.Get(index);
-            measure.Add(item, margins, &mut self.contributions);
+            let (item, metrics) = sources.Get(index);
+            measure.ForItem(metrics).Add(item, &mut self.contributions);
         }
     }
 }
@@ -306,7 +306,7 @@ impl<'a> Groups<'a> {
             WithGrid(|grid| {
                 grid.VisitSubgridItems(GridSubgridItemsRequest {
                     space: &space,
-                    visit: &mut |node, parent, span, extra| {
+                    visit: &mut |node, parent, span, metrics| {
                         let mut item = GridItemData::new(
                             node.clone(),
                             parent,
@@ -326,10 +326,7 @@ impl<'a> Groups<'a> {
                             let key = GroupKey::new(&item, axis);
                             self.Add(key, ItemIndex::Projected(self.sources.projected.len()));
                         }
-                        self.sources.projected.push(ProjectedItem {
-                            item,
-                            margins: extra,
-                        });
+                        self.sources.projected.push(ProjectedItem { item, metrics });
                     },
                 });
             });
@@ -394,7 +391,8 @@ impl<'a> Groups<'a> {
     ) {
         if self.candidates.is_none() {
             if !self.subgrids.is_empty() {
-                let initial = LaneTracks::ForMeasure(&tracks.base, self.repetitions, self.offset);
+                let initial =
+                    LaneTracks::ForMeasure(&tracks.base, self.repetitions, self.offset, constraint);
                 self.CollectSubgriddedItems(base, available, &initial, true);
             }
             self.candidates = Some(self.BuildVirtualItems());
@@ -459,7 +457,11 @@ impl<'a> Groups<'a> {
             crate::algorithm::CollectTrackBaselines(base, available, self.sources.direct, tracks);
         let measure = Measurement::new(base, available, SizingConstraint::kLayout, axis);
         for child in projected {
-            measure.StoreBaseline(&mut child.item, child.margins, tracks, &mut baselines);
+            measure.ForItem(Some(child.metrics)).StoreBaseline(
+                &mut child.item,
+                tracks,
+                &mut baselines,
+            );
         }
         tracks.SetBaselines(baselines);
     }

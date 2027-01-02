@@ -686,8 +686,8 @@ combines the owner's span and direction with the parent's projection.
 Two reversals cancel. An automatic ancestor leaves the start unresolved
 while preserving the number of tracks (`grid_lanes/grid_lanes_node.cc:247-281`).
 Each leaf goes directly to the visitor with the immediate parent's
-writing mode and both margin adjustments. The projection belongs to
-the current walk. A later sizing pass uses the new placement.
+writing mode, its available stacking size and both margin adjustments.
+The projection belongs to the current walk. A later sizing pass uses the new placement.
 
 The comparison used three nested subgrids spanning five, four and
 three tracks of a six-track parent. In one column case, changing only
@@ -803,6 +803,60 @@ of −33,554,372px. Giving the peer first-baseline alignment supplies the
 missing zero baseline and moves the item to x = 0. The trace describes
 the Rust calculation. The Chromium comparison observes rectangles and
 pixels.
+
+##### Projecting a baseline across orthogonal subgrids
+
+The [projection](../../../crates/layout/grid_layout/src/positions.rs)
+keeps the requesting axis while translating the local axis at each
+level. When a vertical subgrid inherits a horizontal parent's columns,
+its local rows supply the set indices. The original Grid item selects
+the baseline group and the margin edge on the requesting (column)
+axis. The projected item supplies the writing direction used to resolve
+the margins. These two items can have different preferred baselines.
+See `grid_layout_utils.cc:144-163,183-208` and
+`grid_lanes_layout_algorithm.cc:1662-1701`.
+
+The [Grid visitor](../../../crates/layout/grid_layout/src/lanes.rs)
+now passes `GridSubgridItemMetrics` in place of `GridSubgridItemMargins`.
+Custom implementations of `IGridLayoutEngine::VisitSubgridItems` supply
+three values for each leaf.
+
+| Field | Supplied by Grid | Used by Grid Lanes |
+|---|---|---|
+| `contribution` | Total edge adjustment along the inherited axis | Intrinsic track contributions |
+| `baseline` | `GridBaselineMargin` with the track adjustment and the local item's first or last selection | Add the resolved block-start or block-end margin once |
+| `stacking_size` | Available size of the leaf's span in the other track collection | Available size and percentage basis during measurement |
+
+At the pin, `grid_lanes_layout_algorithm.cc:2763-2835` sizes standalone
+columns before measuring row contributions. In this path
+`LaneTracks::ForMeasure` also takes the current `SizingConstraint`.
+The selected Grid instance sizes the standalone tracks. For each leaf
+it reads the span including internal gaps. The
+[measurement](../../../crates/layout/grid_lanes_layout/src/contributions.rs)
+uses this value on the stacking axis, including during a max-content
+fallback. Direct children continue to use the outer container. See
+`grid_lanes_layout_algorithm.cc:2336-2379,3267-3344`.
+
+Two [Page regressions](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/lanes/subgrid.rs)
+exercise the handoff. In the first, reversing an orthogonal child's
+inline direction switches between a 5px and a 15px adjustment. Two
+children move from x = 40 and 35 to x = 50 and 45. Changing the
+local preferred baseline with asymmetric margins selects x = 31 and
+26. In the second, a 24px child with a 10% top margin shares its
+baseline with a 10px peer. The outer width changes from 226 to 190px
+while the child's 40px track stays fixed. The peer remains at
+y = 18px. On 60, 90 and 30px tracks the peer moves to 20, 23 and
+17px respectively.
+
+A separate Linux Page host compared 110 inputs across 474 states
+with Chromium 156.0.8078.79. All 4,804 rectangles and 474 RGBA
+images matched. Relative to `8cb34f286`, 98 frames changed, covering
+592 rectangles and 162,370 pixels. The 19 inputs with missing
+baselines still put descendants outside the viewport in 29 states
+in both browsers. The reference browser did not complete the first
+case in a separate group with two nested vertical grids. All eight
+inputs in that group ran in both Rust builds. Seven of their 32
+states changed geometry. They are excluded from the browser totals.
 
 #### Container baselines during reverse fill
 

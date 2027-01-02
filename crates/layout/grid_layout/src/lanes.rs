@@ -7,13 +7,15 @@ use crate::{
     sizing::{CalculateInitialFragmentGeometryForSubgrid, LargestAutoPlacedSubgridContribution},
     tree::{GridSizingSubtree, NoGridSizingSubtree, SubgriddedItemData},
 };
-use grid_tracks::lanes::GridLanesSubgrid;
+use grid_tracks::{lanes::GridLanesSubgrid, track_sizing::SizingConstraint};
 use layout_base::internal::{
     constraint_space::ConstraintSpace,
     layout_algorithm::LayoutAlgorithmParams,
-    layout_object_factory_set::{GridSubgridItemMargins, GridSubgridItemsRequest, GridSubgridLayoutRequest},
+    layout_object_factory_set::{
+        GridSubgridItemMetrics, GridSubgridItemsRequest, GridSubgridLayoutRequest,
+    },
 };
-use layout_style::style::grid_enums::GridTrackSizingDirection;
+use layout_style::style::grid_enums::GridTrackSizingDirection::kForRows;
 
 // Blink core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:2836-2875,
 // grid/grid_layout_utils.cc:1077-1140. The constraint retains the resolved
@@ -64,7 +66,20 @@ pub(super) fn VisitSubgridItems(mut request: GridSubgridItemsRequest<'_>) {
         // both axes, even though only one axis contributes to Grid Lanes.
         algorithm.InitializeTrackSizes(&root, algorithm.ParentItem(), None);
         let projection = SubgridProjection::ForLanes(owner, direction);
-        root.VisitSubgridItems(owner, direction, projection, &mut request);
+        // grid_lanes_layout_algorithm.cc:2763-2835. Standalone columns
+        // are sized before row contributions. Standalone rows can wait
+        // for the inherited columns. Translate the axis at each subgrid.
+        let sizing = parent.tracks.sizing_constraint;
+        if direction == kForRows || sizing.is_none() {
+            algorithm.CompleteTrackSizingAlgorithm(
+                &root,
+                algorithm.ParentItem(),
+                projection.StackingAxis(),
+                sizing.unwrap_or(SizingConstraint::kLayout),
+                std::ptr::null_mut(),
+            );
+        }
+        root.VisitSubgridItems(owner, projection, &mut request);
     });
 }
 
@@ -72,13 +87,13 @@ impl GridSizingSubtree {
     fn VisitSubgridItems(
         &self,
         owner: &GridItemData,
-        parent_axis: GridTrackSizingDirection,
         projection: SubgridProjection,
         request: &mut GridSubgridItemsRequest<'_>,
     ) {
-        let axis = owner.RelativeDirectionInSubgrid(parent_axis);
+        let axis = projection.local_axis;
         let layout = unsafe { &*self.LayoutData() };
         let tracks = layout.Tracks(axis);
+        let stacking_tracks = layout.Tracks(projection.StackingAxis());
         let items = unsafe { &*self.GetGridItems() };
         for child in items.DirectItems() {
             // The parent requests its inherited axis, independently of
@@ -86,8 +101,7 @@ impl GridSizingSubtree {
             if child.HasSubgriddedAxis(axis) {
                 self.SubgridSizingSubtree(child).VisitSubgridItems(
                     child,
-                    axis,
-                    projection.Nested(child, axis),
+                    projection.Nested(child),
                     request,
                 );
                 continue;
@@ -104,14 +118,17 @@ impl GridSizingSubtree {
                 let indices = child.SetIndices(axis);
                 tracks.StartExtraMargin(indices.begin) + tracks.EndExtraMargin(indices.end)
             };
-            // grid_layout_utils.cc:144-163. Only the shared edge participates
-            // in alignment. The item's own margin is resolved when measuring it.
-            let baseline = child.GetExtraMarginForBaseline(axis, &Default::default(), tracks);
+            // grid_layout_utils.cc:144-163. Use the original child's
+            // alignment before the visitor projects it into Grid Lanes.
+            let baseline = child.TrackBaselineMargin(projection.root_axis, tracks);
             (request.visit)(
                 &child.node,
                 owner.node.Style(),
                 projection.Project(*child.Span(axis)),
-                GridSubgridItemMargins {
+                GridSubgridItemMetrics {
+                    // grid_lanes_layout_algorithm.cc:3293-3344. The leaf
+                    // can share only part of the standalone track list.
+                    stacking_size: child.CalculateAvailableSize(stacking_tracks, None),
                     contribution,
                     baseline,
                 },

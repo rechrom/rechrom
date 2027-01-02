@@ -4,6 +4,7 @@ use crate::tracks::GridLayoutTrackCollection;
 use font_engine::description::FontBaseline;
 use foundation::{LayoutUnit, Vector, Visitor};
 use layout_base::internal::baseline_utils::BaselineGroup;
+use layout_base::internal::layout_object_factory_set::GridBaselineMargin;
 use layout_base::logical_box_fragment::LogicalBoxFragment;
 use layout_geometry::geometry::box_strut::BoxStrut;
 use layout_style::style::grid_area::GridArea;
@@ -135,16 +136,36 @@ impl GridItemData {
         (index as usize, group)
     }
 
+    // Blink grid_layout_utils.cc:144-163. Choose the baseline group and
+    // margin edge on the requesting axis. Only the set indices are local
+    // to the containing subgrid, whose tracks can be orthogonal.
+    pub fn TrackBaselineMargin(
+        &self,
+        direction: GridTrackSizingDirection,
+        tracks: &GridLayoutTrackCollection,
+    ) -> GridBaselineMargin {
+        let indices = self.SetIndices(tracks.Direction());
+        let extra = if self.BaselineGroup(direction) == BaselineGroup::kMajor {
+            tracks.StartExtraMargin(indices.begin)
+        } else {
+            tracks.EndExtraMargin(indices.end)
+        };
+        GridBaselineMargin {
+            extra,
+            is_last: self.IsLastBaselineSpecified(direction),
+        }
+    }
+
     pub fn BaselineMargin(
         &self,
         direction: GridTrackSizingDirection,
         margins: &BoxStrut,
     ) -> LayoutUnit {
-        if self.IsLastBaselineSpecified(direction) {
-            margins.block_end
-        } else {
-            margins.block_start
+        GridBaselineMargin {
+            is_last: self.IsLastBaselineSpecified(direction),
+            ..Default::default()
         }
+        .Resolve(margins)
     }
 
     pub fn GetExtraMarginForBaseline(
@@ -153,15 +174,9 @@ impl GridItemData {
         margins: &BoxStrut,
         tracks: &GridLayoutTrackCollection,
     ) -> LayoutUnit {
-        // An orthogonal subgrid can use the opposite track direction.
-        let indices = self.SetIndices(tracks.Direction());
-        let extra = if self.BaselineGroup(direction) == BaselineGroup::kMajor {
-            tracks.StartExtraMargin(indices.begin)
-        } else {
-            tracks.EndExtraMargin(indices.end)
-        };
-        extra + self.BaselineMargin(direction, margins)
+        self.TrackBaselineMargin(direction, tracks).Resolve(margins)
     }
+
     // Blink core/layout/grid/grid_layout_utils.cc:210-237. Read the baseline
     // in the item's baseline writing direction, the extent in its parent's.
     pub fn ComputeBaselineOffset(

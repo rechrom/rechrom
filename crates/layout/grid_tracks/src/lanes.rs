@@ -4,6 +4,7 @@
 use crate::{
     items::GridItemData,
     lines::GridLineResolver,
+    track_sizing::SizingConstraint,
     tracks::{GridLayoutTrackCollection, GridTrackBaselines},
 };
 use foundation::{MakeGarbageCollected, Member, Traceable, Visitor};
@@ -18,6 +19,9 @@ pub struct LaneTracks {
     baselines: Member<GridTrackBaselines>,
     pub repetitions: u32,
     pub start_offset: u32,
+    // A provisional set of tracks still participates in intrinsic sizing.
+    // Final placement and baseline alignment both use layout constraints.
+    pub sizing_constraint: Option<SizingConstraint>,
 }
 
 impl LaneTracks {
@@ -27,6 +31,7 @@ impl LaneTracks {
         tracks: &GridLayoutTrackCollection,
         repetitions: u32,
         start_offset: u32,
+        constraint: SizingConstraint,
     ) -> Self {
         let mut result = GridLayoutTrackCollection::new(tracks.Direction());
         result.gutter_size_ = tracks.GutterSize();
@@ -35,7 +40,9 @@ impl LaneTracks {
         result.properties_ = tracks.properties_;
         result.last_indefinite_index_ = tracks.last_indefinite_index_.clone();
         result.collapsed_track_indexes_ = tracks.collapsed_track_indexes_.clone();
-        Self::new(result, repetitions, start_offset)
+        let mut initial = Self::new(result, repetitions, start_offset);
+        initial.sizing_constraint = Some(constraint);
+        initial
     }
 
     pub fn new(mut tracks: GridLayoutTrackCollection, repetitions: u32, start_offset: u32) -> Self {
@@ -46,6 +53,7 @@ impl LaneTracks {
             baselines: Member::default(),
             repetitions,
             start_offset,
+            sizing_constraint: None,
         }
     }
 
@@ -120,6 +128,7 @@ impl PartialEq for GridLanesSubgrid {
         self.style.Get() == other.style.Get()
             && self.tracks.repetitions == other.tracks.repetitions
             && self.tracks.start_offset == other.tracks.start_offset
+            && self.tracks.sizing_constraint == other.tracks.sizing_constraint
             && self.item.is_auto_placed == other.item.is_auto_placed
             && self.item.resolved_position == other.item.resolved_position
             // A peer can change a baseline without resizing a fixed track.

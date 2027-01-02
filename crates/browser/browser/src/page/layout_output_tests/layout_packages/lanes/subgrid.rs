@@ -368,6 +368,86 @@ fn grid_lanes_subgrid_baselines_follow_each_inherited_set_and_gutter() {
     });
 }
 
+// Blink grid_layout_utils.cc:144-163. The inherited rows are local to
+// the vertical grid. The parent still asks for column alignment.
+#[test]
+fn grid_lanes_orthogonal_subgrid_keeps_the_parent_baseline_axis() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let grid = PackageProbe::observe(GridLayoutEngine);
+        let owner = "display:grid;grid-column:1;grid-template-rows:subgrid;height:63px;\
+                     writing-mode:vertical-rl;align-items:baseline;justify-items:baseline;\
+                     margin:4px 7px 8px 2px;padding:9px 8px 4px 3px";
+        let mut page = subgrid_page(
+            &context,
+            grid.clone(),
+            "width:226px;height:126px;gap:5px;grid-template-columns:74px;justify-items:baseline",
+            &format!(
+                r#"<div id="a" style="{owner}"><div id="b" style="width:14px;height:16px"></div>
+                <div id="c" style="width:24px;height:16px"></div></div>
+                <div id="e" style="grid-column:1;width:31px;height:16px"></div>"#
+            ),
+        );
+        assert_eq!(rect(&page, "b"), [40., 13., 14., 16.]);
+        // Reversing the inline direction exchanges the 5px and 15px edges.
+        let rtl = format!("{owner};direction:rtl");
+        restyle(&mut page, "a", &rtl);
+        assert_eq!(rect(&page, "b"), [50., 13., 14., 16.]);
+        assert_eq!(rect(&page, "c"), [45., 13., 24., 16.]);
+
+        // The projected item still aligns on its first baseline. Its
+        // local column alignment now selects the opposite margin edge.
+        set_style(
+            &mut page,
+            "b",
+            "width:14px;height:16px;margin:1px 3px 6px 9px",
+        );
+        set_style(
+            &mut page,
+            "c",
+            "width:24px;height:16px;margin:1px 3px 6px 9px",
+        );
+        restyle(
+            &mut page,
+            "a",
+            &format!("{rtl};justify-items:last baseline"),
+        );
+        assert_eq!(rect(&page, "b"), [31., 54., 14., 16.]);
+        assert_eq!(rect(&page, "c"), [26., 54., 24., 16.]);
+        drop(page);
+        assert_eq!(Arc::strong_count(&grid), 1);
+    });
+}
+
+// Blink grid_lanes_layout_algorithm.cc:2818-2835,3319-3344.
+#[test]
+fn grid_lanes_resolves_projected_margins_against_the_child_track() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let owner = "display:grid;grid-template-rows:subgrid;grid-row:1;align-items:baseline";
+        let mut page = subgrid_page(
+            &context,
+            PackageProbe::observe(GridLayoutEngine),
+            "width:226px;grid-template-rows:74px;align-items:baseline",
+            &format!(
+                r#"<div id="a" style="{owner};width:80px;grid-template-columns:1fr 1fr">
+                <div style="width:16px;height:14px;margin:10% 0"></div>
+                <div style="width:16px;height:24px;margin:10% 0"></div></div>
+                <div id="e" style="width:16px;height:10px;grid-row:1"></div>"#
+            ),
+        );
+        // The taller child's track is 40px wide, so the baseline is 24 + 4.
+        assert_eq!(rect(&page, "e"), [84., 18., 16., 10.]);
+        restyle(&mut page, "lanes", "width:190px");
+        assert_eq!(rect(&page, "e"), [84., 18., 16., 10.]);
+        for (tracks, y) in [("1fr 1fr", 20.), ("30px 90px", 23.), ("90px 30px", 17.)] {
+            let style = format!("{owner};width:120px;grid-template-columns:{tracks}");
+            restyle(&mut page, "a", &style);
+            assert_eq!(rect(&page, "e"), [124., y, 16., 10.]);
+        }
+    });
+}
+
 #[test]
 fn grid_lanes_subgrid_inherits_last_column_baseline() {
     crate::test_thread::run(|| {
@@ -582,9 +662,16 @@ impl crate::IStyleAdjusterEngine for LanesStyle {
         context: &mut crate::StyleAdjustmentContext<'_>,
     ) -> Result<(), &'static str> {
         if let Some(element) = context.GetElement() {
-            let node = context.document.Node(element.Index(context.document).unwrap());
-            if node.FindAttribute("id").is_some_and(|id| id.value == "lanes") {
-                context.builder.SetDisplay(style_values::EDisplay::kGridLanes);
+            let node = context
+                .document
+                .Node(element.Index(context.document).unwrap());
+            if node
+                .FindAttribute("id")
+                .is_some_and(|id| id.value == "lanes")
+            {
+                context
+                    .builder
+                    .SetDisplay(style_values::EDisplay::kGridLanes);
             }
         }
         self.0.AdjustComputedStyle(context)
@@ -622,7 +709,9 @@ fn subgrid_reuses_equal_track_geometry_after_a_lane_line_rename() {
         };
         let styles = crate::style_instances(&rendering.initial.document.borrow(), components);
         rendering.initial.SetTestStyle(styles);
-        rendering.initial.SetTestLayout(crate::layout_instances(registry, Default::default()));
+        rendering
+            .initial
+            .SetTestLayout(crate::layout_instances(registry, Default::default()));
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         page.ParseDocumentSource(
             r#"<!doctype html><style>body{margin:0}

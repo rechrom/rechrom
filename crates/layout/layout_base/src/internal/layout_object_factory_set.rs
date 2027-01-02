@@ -317,18 +317,42 @@ pub trait IFlexLayoutEngine:
     ) -> usize;
 }
 
-/// Edge adjustments accumulated by Grid along the inherited axis.
+/// Blink grid_layout_utils.cc:144-163. The local Grid item selects the
+/// margin edge. Only the measuring engine has the child's resolved margins.
 #[derive(Clone, Copy, Default)]
-pub struct GridSubgridItemMargins {
+pub struct GridBaselineMargin {
+    pub extra: foundation::LayoutUnit,
+    pub is_last: bool,
+}
+
+impl GridBaselineMargin {
+    pub fn Resolve(
+        self,
+        margins: &layout_geometry::geometry::box_strut::BoxStrut,
+    ) -> foundation::LayoutUnit {
+        let edge = if self.is_last {
+            margins.block_end
+        } else {
+            margins.block_start
+        };
+        self.extra + edge
+    }
+}
+
+/// The descendant's available size across the stack, plus the edge
+/// adjustments accumulated by Grid along the inherited axis.
+#[derive(Clone, Copy)]
+pub struct GridSubgridItemMetrics {
+    pub stacking_size: foundation::LayoutUnit,
     pub contribution: foundation::LayoutUnit,
-    pub baseline: foundation::LayoutUnit,
+    pub baseline: GridBaselineMargin,
 }
 
 /// The visitor receives each contributing descendant of a Grid child of
-/// Grid Lanes, its immediate parent's style, projected span and margins.
+/// Grid Lanes, its immediate parent's style, projected span and metrics.
 pub struct GridSubgridItemsRequest<'a> {
     pub space: &'a ConstraintSpace,
-    pub visit: &'a mut dyn FnMut(&BlockNode, &ComputedStyle, GridSpan, GridSubgridItemMargins),
+    pub visit: &'a mut dyn FnMut(&BlockNode, &ComputedStyle, GridSpan, GridSubgridItemMetrics),
 }
 
 /// Grid Lanes lends the resolved parent axis for one child. Grid may
