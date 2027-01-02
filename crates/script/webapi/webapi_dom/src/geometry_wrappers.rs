@@ -207,21 +207,6 @@ fn NodeIndex(document: &RefCell<DOM>, id: u64) -> Option<usize> {
     document.borrow().GetDocument().FindNodeById(id)
 }
 
-/// Element.scrollTop / scrollLeft (`geometry::ElementScrollOffset`): the
-/// axis, then a setter's value.
-pub fn ElementScrollOffset(
-    document: &RefCell<DOM>,
-    read_metric: Option<&mut ReadUsedMetric>,
-    write_scroll: Option<&mut WriteElementScroll>,
-    receiver: u64,
-    arguments: &[HostValue],
-) -> HostResult {
-    let Some(node) = NodeIndex(document, receiver) else {
-        return type_error("Scrolling requires an element");
-    };
-    geometry::ElementScrollOffset(document, node, arguments, read_metric, write_scroll)
-}
-
 /// The CSSOM View attributes of the generated Element (element.idl
 /// scrollTop / scrollLeft / scrollWidth / scrollHeight / clientTop /
 /// clientLeft / clientWidth / clientHeight; element.cc): host members
@@ -241,17 +226,19 @@ pub fn ElementScrollAttribute(
     }
     match member {
         "scrollTop" | "scrollLeft" => {
-            let axis = HostValue::String(if member == "scrollLeft" { "x" } else { "y" }.into());
-            let mut arguments = vec![axis];
-            if let Some(value) = setter {
-                arguments.push(value.first().cloned().unwrap_or(HostValue::Number(0.0)));
-            }
-            let result = ElementScrollOffset(document, read_metric, write_scroll, receiver, &arguments);
-            Some(if setter.is_some() && result.exception.is_none() {
-                HostResult::default()
-            } else {
-                result
-            })
+            let Some(node) = NodeIndex(document, receiver) else {
+                return Some(type_error("Scrolling requires an element"));
+            };
+            // The generated setter already converted the unrestricted double.
+            let value = match setter {
+                None => None,
+                Some([]) => Some(0.0),
+                Some([HostValue::Number(value), ..]) => Some(*value),
+                Some(_) => return Some(HostResult::default()),
+            };
+            Some(geometry::ElementScrollOffset(
+                document, node, member == "scrollLeft", value, read_metric, write_scroll,
+            ))
         }
         "scrollWidth" | "scrollHeight" | "clientTop" | "clientLeft" | "clientWidth" | "clientHeight" => {
             if setter.is_some() {

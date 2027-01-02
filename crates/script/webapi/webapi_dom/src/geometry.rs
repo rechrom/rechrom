@@ -467,44 +467,37 @@ mod client_bounds_tests {
     }
 }
 
-/// Element.scrollTop / scrollLeft (element.cc:2678-2690 and the setters):
-/// the `scrollOffset` host call on the element at arena index `node` (its
-/// `dom::Element` names it to the doors) with an axis ("x" / "y") and,
-/// for a write, the new value. A read
-/// synchronously updates layout through the used-metric door and reads the
-/// offset from the box's PaintLayerScrollableArea, its only owner; a write
-/// clamps to the scroll range and goes through the Page's scroll door
-/// (without one there is no scrollable area to move). The result is the
-/// offset in CSS pixels of the element's zoom.
-pub fn ElementScrollOffset(
+/// Element::scrollLeft / scrollTop (element.cc:2638-2725) and
+/// setScrollLeft / setScrollTop (element.cc:2727-2837). Read through
+/// the used-metric door before borrowing the updated style for zoom.
+pub(super) fn ElementScrollOffset(
     document: &std::cell::RefCell<dom::DOM>,
     node: usize,
-    arguments: &[HostValue],
+    axis_x: bool,
+    new_value: Option<f64>,
     mut read_metric: Option<&mut crate::doors::ReadUsedMetric>,
     write_scroll: Option<&mut crate::doors::WriteElementScroll>,
 ) -> HostResult {
-    let Some(HostValue::String(axis)) = arguments.first() else {
-        return webapi_bindings::host_result::type_error("Invalid scroll axis");
-    };
-    // Element::scrollTop/scrollLeft synchronously update layout before
-    // reading the scrollable area's offset (element.cc:2678-2690). The
-    // native metric boundary performs that measurement/overflow clamp.
     let element = document.borrow().GetDocument().ElementHandle(node);
-    let mut offset = foundation::LayoutOffset::default();
-    if let (Some(read), Some(element)) = (read_metric.as_deref_mut(), element) {
-        offset.x = read(element, "scrollOffsetLeft").unwrap_or(0.0);
-        offset.y = read(element, "scrollOffsetTop").unwrap_or(0.0);
-    }
+    // Each metric synchronously updates style and layout. A getter needs
+    // only the requested component. A setter preserves only the other
+    // component of the scrollable area's current offset.
+    let read_x = if new_value.is_some() { !axis_x } else { axis_x };
+    let metric = if read_x { "scrollOffsetLeft" } else { "scrollOffsetTop" };
+    let current = match (read_metric.as_deref_mut(), element) {
+        (Some(read), Some(element)) => read(element, metric).unwrap_or(0.0),
+        _ => 0.0,
+    };
     let zoom = document
         .borrow()
         .GetDocument()
         .ResolvedStyleFor(node)
         .and_then(|resolved| resolved.ComputedStyle())
         .map_or(1.0, |style| style.EffectiveZoom() as f64);
-    if let Some(HostValue::Number(value)) = arguments.get(1) {
-        let mut value = if value.is_finite() { *value } else { 0.0 };
-        if let (Some(read), Some(element)) = (read_metric.as_deref_mut(), element) {
-            let (minimum, maximum) = if axis == "x" {
+    if let Some(value) = new_value {
+        let mut value = NormalizeNonFiniteScroll(value);
+        if let (Some(read), Some(element)) = (read_metric, element) {
+            let (minimum, maximum) = if axis_x {
                 ("minimumScrollLeft", "maximumScrollLeft")
             } else {
                 ("minimumScrollTop", "maximumScrollTop")
@@ -513,33 +506,26 @@ pub fn ElementScrollOffset(
             let maximum = read(element, maximum).unwrap_or(minimum).max(minimum);
             value = value.clamp(minimum, maximum);
         }
-        if axis == "x" {
-            offset.x = value * zoom
-        } else {
-            offset.y = value * zoom
-        }
         if let (Some(write), Some(element)) = (write_scroll, element) {
+            let offset = if axis_x {
+                foundation::LayoutOffset { x: value * zoom, y: current }
+            } else {
+                foundation::LayoutOffset { x: current, y: value * zoom }
+            };
             write(element, crate::doors::ElementScroll {
                 offset,
                 behavior: "auto",
                 relative: false,
-            })
+            });
         }
+        return HostResult::default();
     }
     // AdjustForAbsoluteZoom::AdjustScroll (adjust_for_absolute_zoom.h):
-    // the float scroll offset divided by the float EffectiveZoom, in float
-    // arithmetic (a double division of the float values would expose
-    // 24.9999996 for a 25px offset at zoom 0.8).
-    let adjust_scroll = |value: f64| {
-        let zoom = zoom as f32;
-        let value = value as f32;
-        f64::from(if zoom == 1.0 { value } else { value / zoom })
-    };
-    webapi_bindings::host_result::value(HostValue::Number(if axis == "x" {
-        adjust_scroll(offset.x)
-    } else {
-        adjust_scroll(offset.y)
-    }))
+    // divide in float so a 25px offset at zoom 0.8 still reads as 25.
+    let zoom = zoom as f32;
+    let value = current as f32;
+    let adjusted = if zoom == 1.0 { value } else { value / zoom };
+    webapi_bindings::host_result::value(HostValue::Number(f64::from(adjusted)))
 }
 
 /// One Element.scroll / scrollTo / scrollBy call (element.idl's
