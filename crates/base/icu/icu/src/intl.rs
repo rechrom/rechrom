@@ -23,7 +23,7 @@ pub use date::{DateTimeProvider, DateTimeRequest, IcuDateTimeProvider};
 pub use relative::{IcuRelativeTimeProvider, RelativeTimeProvider, RelativeTimeRequest};
 mod names;
 pub use names::{IcuDisplayNamesProvider, IcuTimeZoneNamesProvider};
-pub use icu_text::words::{
+pub use icu_break::words::{
     IcuWordBreakProvider, TextBreakLocale, UnicodeWordBreakProvider, WordBreakProvider, WordKind,
 };
 

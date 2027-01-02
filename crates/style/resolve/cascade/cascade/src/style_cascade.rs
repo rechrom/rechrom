@@ -408,10 +408,10 @@ impl<'a, 's> StyleCascade<'a, 's> {
     }
     // cpp: style_cascade.cc:297-334
     pub fn Apply(&mut self, filter: CascadeFilter) {
-        if browser_tracing::enabled() {
+        if trace_event::enabled() {
             DECLARATION_PROFILE.with(|profile| profile.set(DeclarationProfile::default()));
         }
-        let _trace = browser_tracing::span("style_resolve", "StyleCascade.Apply");
+        let _trace = trace_event::span("style_resolve", "StyleCascade.Apply");
         self.CollectDeclarationsIfNeeded();
         self.state_.InvalidateLengthConversionData();
         if self.has_applied_ {
@@ -421,13 +421,13 @@ impl<'a, 's> StyleCascade<'a, 's> {
         let b = self.state_;
         let mut resolver = CascadeResolver::new(filter);
         {
-            let _phase = browser_tracing::span("style_resolve", "StyleCascade.ApplyHighPriority");
+            let _phase = trace_event::span("style_resolve", "StyleCascade.ApplyHighPriority");
             self.ApplyCascadeAffecting(&mut resolver);
             self.ApplyViewportUnitAffecting(&mut resolver);
             self.ApplyHighPriority(&mut resolver);
         }
         {
-            let _phase = browser_tracing::span("style_resolve", "StyleCascade.UpdateFont");
+            let _phase = trace_event::span("style_resolve", "StyleCascade.UpdateFont");
             self.state_.UpdateFont();
         }
         if self.map_.NativeBitset().Has(CSSPropertyID::kLineHeight) {
@@ -435,7 +435,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
         }
         self.state_.UpdateLineHeight();
         {
-            let _phase = browser_tracing::span("style_resolve", "StyleCascade.ApplyMatchResult");
+            let _phase = trace_event::span("style_resolve", "StyleCascade.ApplyMatchResult");
             self.ApplyWideOverlapping(&mut resolver);
             self.ApplyMatchResult(&mut resolver);
         }
@@ -810,8 +810,8 @@ impl<'a, 's> StyleCascade<'a, 's> {
     }
     // cpp: style_cascade.cc:810-852
     fn ApplyMatchResult(&mut self, resolver: &mut CascadeResolver) {
-        let mut trace = browser_tracing::span("style_resolve", "StyleCascade.ApplyDeclarations");
-        let native_started = browser_tracing::enabled().then(std::time::Instant::now);
+        let mut trace = trace_event::span("style_resolve", "StyleCascade.ApplyDeclarations");
+        let native_started = trace_event::enabled().then(std::time::Instant::now);
         let properties: Vec<_> = self.map_.NativeBitset().BeginAfterHighPriority().collect();
         let mut native_applied = 0usize;
         for id in properties {
@@ -827,14 +827,14 @@ impl<'a, 's> StyleCascade<'a, 's> {
             native_applied += 1;
             self.LookupAndApplyDeclaration(&name, property, resolver);
         }
-        let custom_started = browser_tracing::enabled().then(std::time::Instant::now);
+        let custom_started = trace_event::enabled().then(std::time::Instant::now);
         let custom: Vec<_> = self.map_.GetCustomMap().keys().cloned().collect();
         trace.set("native", native_applied as f64);
         trace.set("custom", custom.len() as f64);
         if let (Some(native), Some(custom_t)) = (native_started, custom_started) {
             trace.set("native_ms", custom_t.duration_since(native).as_secs_f64() * 1e3);
         }
-        if browser_tracing::enabled() {
+        if trace_event::enabled() {
             let p =
                 DECLARATION_PROFILE.with(|profile| profile.replace(DeclarationProfile::default()));
             trace.set("resolve_ms", p.resolve_ns as f64 / 1e6);
@@ -1005,7 +1005,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
         };
         let scope = self.GetTreeScope(priority);
         let mixin = self.GetMixinParameterBindings(priority);
-        let started = browser_tracing::enabled().then(std::time::Instant::now);
+        let started = trace_event::enabled().then(std::time::Instant::now);
         let value = self.ResolveValue(
             property,
             name,
@@ -1621,12 +1621,12 @@ impl<'a, 's> StyleCascade<'a, 's> {
                 let mut stream = TokenStream::new(StringView::from(&text), 0);
                 let parser_context = {
                     let _phase =
-                        browser_tracing::span("style_resolve", "StyleCascade.PendingParserContext");
+                        trace_event::span("style_resolve", "StyleCascade.PendingParserContext");
                     this.GetParserContext(&shorthand)
                 };
                 let resolved = {
                     let _phase =
-                        browser_tracing::span("style_resolve", "StyleCascade.PendingResolveTokens");
+                        trace_event::span("style_resolve", "StyleCascade.PendingResolveTokens");
                     this.ResolveTokensInto(
                         &mut stream,
                         scope,
@@ -1647,7 +1647,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
                 );
                 let parsed = {
                     let _phase =
-                        browser_tracing::span("style_resolve", "StyleCascade.PendingParseShorthand");
+                        trace_event::span("style_resolve", "StyleCascade.PendingParseShorthand");
                     let context = b.UnparsedParserContext(&shorthand);
                     b.ParseShorthand(id, &mut stream, context.as_deref())
                 };

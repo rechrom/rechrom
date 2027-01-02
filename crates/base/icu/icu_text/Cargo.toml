@@ -6,9 +6,6 @@ edition = "2021"
 [dependencies]
 icu_casemap = "2"
 icu_locale_core = "2"
-icu_normalizer = "2"
+# Decomposition queries normalize one UTF-8 scalar.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 icu_properties = "2"
-icu_segmenter = "2"
-unicode-bidi = "0.3.18"
-unicode-segmentation = "1.13"
-encoding_rs = "0.8"

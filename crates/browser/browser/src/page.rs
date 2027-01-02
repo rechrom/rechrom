@@ -1370,6 +1370,7 @@ mod programmatic_scroll;
 mod scroll;
 mod widget;
 mod session_history;
+mod unique_name;
 mod web_animations;
 pub use widget::{ImplToMainQueue, MainFrameResult, MainToImplQueue};
 pub(crate) mod synchronous_presenter;

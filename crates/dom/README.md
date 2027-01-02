@@ -9,11 +9,15 @@ owner), typed DOM mutation, event paths, ranges, mutation observers and the
 
 | Package | Sits | Holds |
 |---|---|---|
-| `dom_node` (`crates/dom/dom_node`) | below Layout and Style | the node tree: Document arena, `Node` / `Element` handles, DOM mutation, event paths, ranges, mutation observers, the DOM-owned SVG resource graphs (`layout_mapping::{svg_clip_path_graph, svg_filter_graph, svg_shape_data}`) and the node facts a LayoutObject reads (`node_layout_facts`: `ContentLockState`, `VideoLayoutState`, `MediaChildKind`, `EditingNodeFacts`). Names no Layout package. |
+| `style_contracts` | shared by DOM and Style | Stable handles, borrowed node and sheet views, dirty traversal and computed style values. |
+| `dom_node` (`crates/dom/dom_node`) | below Layout | the node tree: Document arena, `Node` / `Element` handles, DOM mutation, event paths, ranges, mutation observers, the DOM-owned SVG resource graphs (`layout_mapping::{svg_clip_path_graph, svg_filter_graph, svg_shape_data}`) and the node facts a LayoutObject reads (`node_layout_facts`: `ContentLockState`, `VideoLayoutState`, `MediaChildKind`, `EditingNodeFacts`). Names no Layout package. |
 | `dom` (`crates/dom`) | above Layout | `pub use dom_node::*`, so every `dom::...` path names the same item; Blink's `LayoutTreeBuilder` (`layout_mapping`: `AttachLayoutTree`, the element metadata projection, and the `DOMLayoutMutations` methods `EmitLayoutMutations`, `DetachLayoutTree`, ... that send `LayoutTreeUpdate` requests to `LayoutEngine::UpdateTree`); the image completions that write the Document's PaintImage catalog Layout receives through `LayoutMutation::ImagesChanged` (`image_resource`). |
 
-Style depends on `dom_node` (renamed `dom` in its manifests), so it no
-longer sits above Layout through `dom`. `layout_base` depends on
+The Style engine uses [IStyleDocument](style_contracts/src/style_document.rs).
+The [native adapter](dom_node/src/style_document.rs) implements the interface
+for the DOM and its document. It projects attributes and control state on
+demand. Standalone trees can reuse the same handles and dirty traversal
+without linking the browser DOM. `layout_base` depends on
 `dom_node` so a LayoutObject can reach its real node
 (`LayoutObject::GetNode`); the `dom -> layout` edge stays for the builder.
 Callers of the `Emit*` / `DetachLayoutTree` methods import
@@ -108,7 +112,7 @@ one handle defined here, used by every engine and as the WebAPI IDL object.
 node, as in Blink. The goal is fewer concepts: a handle is deleted, never
 wrapped or moved.
 
-### Contract (`dom_node/src/node_handle.rs`)
+### Contract (`style_contracts/src/node_handle.rs`)
 
 ```rust
 // Blink Node* (node.h). Copy + Eq + Hash; compares like a pointer.

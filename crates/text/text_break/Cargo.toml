@@ -7,6 +7,9 @@ edition = "2021"
 # character properties, hyphenation and LayoutLocale. A platform root below
 # font_engine (platform/fonts depends on platform/text).
 [dependencies]
+icu_bidi = { path = "../../base/icu/icu_bidi" }
+icu_break = { path = "../../base/icu/icu_break" }
+text_properties = { path = "../text_properties" }
 foundation = { path = "../../base/foundation" }
 icu_text = { path = "../../base/icu/icu_text" }
 icu_properties = "2.3"

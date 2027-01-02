@@ -31,7 +31,7 @@ pub(super) struct LocalFrame {
     /// above lets a child walk up without creating a strong reference cycle.
     children: RefCell<Vec<Rc<LocalFrame>>>,
     pub name: RefCell<Rc<[u16]>>,
-    pub(super) unique_name: RefCell<navigation_history::unique_name::UniqueNameHelper>,
+    pub(super) unique_name: RefCell<super::unique_name::UniqueNameHelper>,
     pub(super) generation: Cell<u64>,
     // Only InstallPreparedDocument writes these slots. The document is
     // published last, after the other engines and their clients are ready.
@@ -711,7 +711,7 @@ impl LocalFrame {
         parent: u64,
         owner_document: Weak<dyn document::engine::IDocumentEngine>,
         name: Rc<[u16]>,
-        unique_name: navigation_history::unique_name::UniqueNameHelper,
+        unique_name: super::unique_name::UniqueNameHelper,
         pending_policy: Option<FrameOwnerPolicy>,
     ) -> Rc<Self> {
         Rc::new(Self {

@@ -1042,7 +1042,10 @@ Implementations still have to supply compatible fragments, cursors and
 other result types. Queries that compute lists can allocate, and mutating
 an artifact shared with an older frame can trigger copy-on-write.
 
-Construct each document with `StyleEngine::new(source, inputs, components, metrics, measurement)`.
+Construct each document with `StyleEngine::new(source, inputs, components, metrics, measurement, tracing)`.
+The browser supplies `Some(Rc::new(browser_tracing::TracingProvider))` for
+the main document, its replacements, isolated SVG and staging documents.
+A standalone engine can pass `None` to suppress tracing for its own calls.
 The [named fields](../style/style/src/engine/assembly.rs) of
 `StyleComponents` hold the selected instances. Supply all fields to build
 without constructing defaults. To replace only the stylesheet engine,
@@ -1062,7 +1065,7 @@ fn with_sheets(
         ..StyleComponents::default()
     };
     let source = Rc::downgrade(document.arena());
-    StyleEngine::new(source, inputs, components, None, None)
+    StyleEngine::new(source, inputs, components, None, None, None)
 }
 ```
 
@@ -1839,6 +1842,7 @@ let style = browser::assemble_style(document.arena(), Rc::new(|owner, bindings| 
         browser::StyleComponents::default(),
         Some(metrics),
         None,
+        None,
     )))
 }));
 let rendering = browser::PageRendering::new(
@@ -2613,6 +2617,10 @@ validates the result and retains no native decoder handles.
 
 The `web_contents` package owns one browsing context. Pass it the history
 controller and storage namespace that will survive Page replacement.
+Each local frame owns its [unique name](browser/src/page/unique_name.rs).
+The frame generates it using live ancestor and sibling information.
+The shared `navigation_history` values carry the resulting name for matching
+on restore.
 
 ```rust,ignore
 use web_contents::{NavigationController, PageStatus, SessionStorageNamespace, WebContents};

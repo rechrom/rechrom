@@ -1,8 +1,8 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Live tree-scope and flat-tree operations shared by Style passes.
-use dom::style_document::StyleNodeState;
-use dom::style_document::StyleRelation;
-use dom::{persistent_document::DOMNodeType, style_document::StyleDocument};
+use style_contracts::style_document::StyleNodeState;
+use style_contracts::style_document::StyleRelation;
+use style_contracts::{values::DOMNodeType, style_document::StyleDocument};
 use std::collections::HashSet;
 
 pub use crate::element::{
@@ -40,5 +40,5 @@ pub fn FlatTreeStyleParentElement(document: &StyleDocument, index: usize) -> Opt
 }
 
 pub fn AddSubtree(document: &StyleDocument, root: usize, targets: &mut HashSet<usize>) {
-    targets.extend(dom::style_state::StyleSubtree::new(document, root));
+    targets.extend(style_contracts::style_state::StyleSubtree::new(document, root));
 }

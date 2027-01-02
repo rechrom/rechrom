@@ -3,7 +3,7 @@
 use super::{ComputedStyleChange, StyleSheetUpdate};
 
 use crate::document_base_url::DocumentURLValue;
-use crate::persistent_document::*;
+use crate::values::*;
 use cssom::CSSStyleSheet;
 use foundation::Persistent;
 use layout_style::style::computed_style::ComputedStyle;
@@ -27,7 +27,6 @@ pub struct StyleDocumentContext {
     pub(super) sheet_allocator: cssom::StyleSheetAllocators,
     pub(super) pending: bool,
     base: Rc<DocumentURLValue>,
-    security: SecurityContext,
     pub settings: StyleSettings,
     pub has_media_elements: bool,
     pub has_fullscreen_elements: bool,
@@ -48,7 +47,11 @@ impl StyleDocumentContext {
         self.changes.DirtyTraverser(document)
     }
 
-    pub fn ClearStyleChanges(&mut self, current: super::StyleChanges, consumed: super::StyleChanges) {
+    pub fn ClearStyleChanges(
+        &mut self,
+        current: super::StyleChanges,
+        consumed: super::StyleChanges,
+    ) {
         self.changes.Acknowledge(current, consumed);
     }
 
@@ -149,7 +152,9 @@ impl StyleDocumentContext {
         change: ComputedStyleChange,
     ) {
         match change {
-            ComputedStyleChange::Resolved { style, .. } | ComputedStyleChange::Ensured(style) => *slot = Some(style),
+            ComputedStyleChange::Resolved { style, .. } | ComputedStyleChange::Ensured(style) => {
+                *slot = Some(style)
+            }
             ComputedStyleChange::Clear => *slot = None,
             ComputedStyleChange::Retain { .. } => {}
             ComputedStyleChange::Viewport(style) => self.viewport = Some(style),
@@ -174,7 +179,7 @@ impl Default for StyleDocumentContext {
             changes: Default::default(),
             counters: None,
             sheets: vec![],
-            arena: NEXT_ARENA_ID.fetch_add(1, Ordering::Relaxed),
+            arena: AllocateArenaId(),
             versions: super::StyleTreeVersions {
                 dom_tree_version: std::cell::Cell::new(1),
                 // Standalone trees do not maintain cross-pass selector epochs.
@@ -188,7 +193,6 @@ impl Default for StyleDocumentContext {
             },
             pending: false,
             base: DocumentURLValue::Absolute("about:blank"),
-            security: SecurityContext::NewInitial(Rc::new(SecurityOriginSchemeRegistry::default())),
             has_media_elements: false,
             has_fullscreen_elements: false,
             settings: {
@@ -215,10 +219,12 @@ impl Drop for StyleDocumentContext {
 impl StyleDocumentContext {
     pub(super) fn parser_environment(&self) -> super::CSSParserEnvironment<'_> {
         super::CSSParserEnvironment {
+            // Single-scope hosts have the initial, opaque about:blank origin.
+            // Browser documents supply the current policy at each query.
             policy: super::StylePolicy {
                 has_window: false,
-                secure: self.security.IsSecureContext(),
-                opaque_origin: self.security.Origin().IsOpaque(),
+                secure: false,
+                opaque_origin: true,
                 sanitize: false,
             },
             urls: super::StyleURLs {

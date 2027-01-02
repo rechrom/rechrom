@@ -10,7 +10,7 @@ use style_sheets::media_queries::{
 use style_sheets::style_rule::ContainerQuery;
 
 pub struct ContainerSelectionContext<'a> {
-    pub element: dom::Element,
+    pub element: style_contracts::Element,
     pub style: &'a ComputedStyle,
     /// None means the recalc walk is looking for its nearest size container.
     pub selector: Option<&'a ContainerSelector>,
@@ -18,7 +18,7 @@ pub struct ContainerSelectionContext<'a> {
 
 pub trait IContainerSelectionEngine {
     fn Matches(&self, candidate: &ContainerSelectionContext<'_>) -> bool;
-    fn DidDetach(&self, _document: dom::Node) {}
+    fn DidDetach(&self, _document: style_contracts::Node) {}
 }
 
 #[derive(Default)]

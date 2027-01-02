@@ -6,7 +6,7 @@ use font_contracts::description::{
     FontDescription, FontHeight, FontPalette, FontSelectionValue, FontSizeAdjust,
     FontVariantEmoji,
 };
-use text_break::layout_locale::LayoutLocale;
+use text_properties::layout_locale::LayoutLocale;
 use foundation::{g_null_atom, AtomicString, BlendMode, Color, GCedHeapHashSet, HashSet, LayoutUnit, MakeGarbageCollected, Member, PhysicalToLogical, RuntimeEnabledFeatures, String, TabSize, TabSizeValueType, TextDirection, VectorExt, Visitor, WeakMember, WritingDirectionMode};
 use style_values::{CSSBitset, CSSPropertyID, EAspectRatioType, EBorderCollapse, EBorderStyle, EBoxDirection, EBoxOrient, EBoxSizing, EClear, EContentVisibility, EContinue, EDisplay, EFlexDirection, EFloat, EForcedColorAdjust, EFrameSizing, EGridLanesPack, EImageRendering, EInsideLink, EInternalOverscrollContainer, EInternalOverscrollPosition, EInternalUnbounded, EIsolation, EOverflow, EOverflowWrap, EOverlay, EOverscrollContainerType, EPageMarginSafety, EPointerEvents, EPosition, EResize, EScrollTargetGroup, EScrollbarWidth, ETableLayout, ETextBoxTrim, ETextCombine, ETransformStyle3D, EUserModify, EUserSelect, EVisibility, EWordBreak, LineBreak};
 use foundation::{Length, LengthBox, LengthPoint};

@@ -9,27 +9,26 @@ edition = "2021"
 # name the real node. The `dom` crate above Layout re-exports it and hosts
 # LayoutTreeBuilder.
 [dependencies]
+style_contracts = { path = "../style_contracts" }
 memory_allocator = { path = "../../base/memory_allocator" }
 dom_values = { path = "../../base/dom_values" }
 style_values = { path = "../../base/style_values" }
 weborigin = { path = "../../base/weborigin" }
 gfx = { path = "../../base/gfx" }
-navigation_history = { path = "../../base/navigation_history" }
+navigation_values = { path = "../../base/navigation_values" }
 intersection_observer = { path = "../../script/webapi/intersection_observer" }
 resize_observer = { path = "../../script/webapi/resize_observer" }
-getrandom = "0.4"
 base64 = "0.22"
-sha2 = "0.10"
 # Chromium net/http structured-header parser wrapper uses this exact RFC parser.
-sfv = "=0.15.0"
+sfv = { version = "=0.15.0", default-features = false }
 fileapi = { path = "../../script/webapi/fileapi" }
 canvas_element = { path = "../../graphics/canvas/canvas_element" }
-browser_tracing = { path = "../../base/tracing" }
+trace_event = { path = "../../base/trace_event" }
 cssom = { path = "../cssom" }
 
 css_parser = { path = "../css_parser", features = ["tokenizer", "color_parser"] }
 font_contracts = { path = "../../text/font_contracts" }
-text_break = { path = "../../text/text_break" }
+text_properties = { path = "../../text/text_properties" }
 foundation = { path = "../../base/foundation" }
 image_resource = { path = "../../base/image_resource" }
 layout_style = { path = "../../layout/layout_style" }

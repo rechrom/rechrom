@@ -14,7 +14,7 @@
 //! code points that fit).
 
 use crate::wrapper_store::FetchBindingsHost;
-use foundation::text_codec::{Decoder, TextEncoding};
+use text_codec::{Decoder, TextEncoding};
 use interaction::script::ScriptNativeObject;
 use javascript::javascript_runtime::{HostObjectRef, HostResult, HostValue, JavaScriptHostRuntime};
 use std::{any::Any, cell::RefCell, rc::Rc, sync::Arc};

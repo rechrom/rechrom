@@ -519,6 +519,7 @@ impl SVGImageDecoder {
         let mut isolated = IsolatedSVGDocument {
             style_engine: Box::new(style::StyleEngine::new(
                 source, style_inputs.clone(), self.style_components.clone(), None, None,
+                Some(Rc::new(browser_tracing::TracingProvider)),
             )),
             style_inputs,
             document,

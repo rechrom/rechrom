@@ -749,7 +749,7 @@ impl HeapState {
     }
 
     fn prepare_collection_index_until(&mut self, deadline: Option<std::time::Instant>) -> bool {
-        let mut trace = browser_tracing::span("gc", "LayoutHeap.PrepareIndex");
+        let mut trace = trace_event::span("gc", "LayoutHeap.PrepareIndex");
         self.prepare_pointer_queries();
         if self.index_merge.is_none() {
             if self.pending_object_ranges.is_empty() {
@@ -905,7 +905,7 @@ impl HeapState {
         assert_eq!(self.scopes, 0);
         assert!(!self.collecting);
         self.collecting = true;
-        self.profile_collection = browser_tracing::profile_input();
+        self.profile_collection = trace_event::profile_input();
         self.profile_mark_edges = 0;
         self.profile_mark_cache_hits = 0;
         let profile = self.profile_collection.then(std::time::Instant::now);
@@ -915,12 +915,12 @@ impl HeapState {
         self.activity_since_collection = false;
         self.allocated_bytes_since_collection = 0;
         self.collection_requested = false;
-        let mut root_trace = browser_tracing::span("gc", "LayoutHeap.RootRegistry");
+        let mut root_trace = trace_event::span("gc", "LayoutHeap.RootRegistry");
         root_trace.set("slots", self.roots.len() as f64);
         let roots = self.roots.live_roots();
         root_trace.set("live_cells", roots.len() as f64);
         drop(root_trace);
-        let reset_trace = browser_tracing::span("gc", "LayoutHeap.ResetMarks");
+        let reset_trace = trace_event::span("gc", "LayoutHeap.ResetMarks");
         for object in self.objects.iter_mut().filter_map(Option::as_mut) {
             object.marked = false;
             object.strongly_marked = false;
@@ -931,7 +931,7 @@ impl HeapState {
         self.weak_backings.clear();
         self.ephemerons.clear();
         drop(reset_trace);
-        let mut roots_trace = browser_tracing::span("gc", "LayoutHeap.MarkRoots");
+        let mut roots_trace = trace_event::span("gc", "LayoutHeap.MarkRoots");
         roots_trace.set("live_cells", roots.len() as f64);
         for root in roots {
             if root.weak {
@@ -942,7 +942,7 @@ impl HeapState {
         }
         drop(roots_trace);
         let roots_done = profile.map(|start| start.elapsed());
-        let mut mark_trace = browser_tracing::span("gc", "LayoutHeap.MarkGraph");
+        let mut mark_trace = trace_event::span("gc", "LayoutHeap.MarkGraph");
         let mut visitor = Visitor { heap: self };
         let mut traced_objects = 0;
         loop {
@@ -970,7 +970,7 @@ impl HeapState {
         mark_trace.set("traced_objects", traced_objects as f64);
         drop(mark_trace);
         let trace_done = profile.map(|start| start.elapsed());
-        let weak_trace = browser_tracing::span("gc", "LayoutHeap.ProcessWeak");
+        let weak_trace = trace_event::span("gc", "LayoutHeap.ProcessWeak");
         {
             let broker = LivenessBroker {
                 heap: &*visitor.heap,
@@ -996,7 +996,7 @@ impl HeapState {
         }
         drop(weak_trace);
         let weak_done = profile.map(|start| start.elapsed());
-        let dead_trace = browser_tracing::span("gc", "LayoutHeap.FindDead");
+        let dead_trace = trace_event::span("gc", "LayoutHeap.FindDead");
         let mut dead = Vec::new();
         for object in visitor.heap.objects.iter().flatten() {
             if !object.marked {
@@ -1077,7 +1077,7 @@ struct SweepState {
 }
 
 fn start_collection() {
-    let mut trace = browser_tracing::span("gc", "LayoutHeap.StartCollection");
+    let mut trace = trace_event::span("gc", "LayoutHeap.StartCollection");
     HEAP.with(|heap| {
         let mut heap = heap.borrow_mut();
         assert!(
@@ -1116,7 +1116,7 @@ fn sweep_until(deadline: Option<std::time::Instant>) {
     let has_time = || deadline.is_none_or(|limit| std::time::Instant::now() < limit);
     SWEEPING.set(true);
     {
-        let mut trace = browser_tracing::span("gc", "LayoutHeap.Finalize");
+        let mut trace = trace_event::span("gc", "LayoutHeap.Finalize");
         let started = state.finalized;
         while state.finalized < state.dead.len() && has_time() {
             let address = state.dead[state.finalized];
@@ -1135,7 +1135,7 @@ fn sweep_until(deadline: Option<std::time::Instant>) {
         trace.set("objects", (state.finalized - started) as f64);
     }
     {
-        let mut trace = browser_tracing::span("gc", "LayoutHeap.Sweep");
+        let mut trace = trace_event::span("gc", "LayoutHeap.Sweep");
         let started = state.released;
         if state.finalized == state.dead.len() {
             HEAP.with(|heap| {
@@ -1175,7 +1175,7 @@ fn sweep_until(deadline: Option<std::time::Instant>) {
 }
 
 fn collect() {
-    let _trace = browser_tracing::span("gc", "LayoutHeap.Collect");
+    let _trace = trace_event::span("gc", "LayoutHeap.Collect");
     if HEAP.with(|heap| heap.borrow().sweep.is_some()) {
         sweep_until(None);
     }
@@ -1190,7 +1190,7 @@ fn collect() {
 /// The owner reposts while IsLayoutHeapCollectionRequested() remains true.
 pub fn CollectLayoutHeapIncrementally(budget: std::time::Duration) {
     let deadline = std::time::Instant::now() + budget;
-    let mut trace = browser_tracing::span("gc", "LayoutHeap.CollectionTask");
+    let mut trace = trace_event::span("gc", "LayoutHeap.CollectionTask");
     let (requested, sweeping) = HEAP.with(|heap| {
         let heap = heap.borrow();
         assert_eq!(heap.scopes, 0);

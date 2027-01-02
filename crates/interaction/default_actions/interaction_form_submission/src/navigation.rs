@@ -3,7 +3,7 @@
 //! request itself is built by the embedding from the live entry list.
 
 use super::{FormSubmissionEngine, FormSubmissionInput};
-use interaction_event_dispatch::core::fileapi::form_data::FormData;
+use text_codec::TextEncoding;
 
 #[derive(Clone)]
 pub struct FormSubmissionAttributes {
@@ -131,10 +131,16 @@ impl FormSubmissionEngine {
             return Some(Destination::Dialog);
         }
         let target = value("target", "formtarget");
-        let encoding = FormData::EncodingFromAcceptCharset(
-            attribute(form_index, "accept-charset").unwrap_or_default(),
-            document.EncodingName(),
-        );
+        // FormDataEncoder.cc:102-119. Only registered output encodings
+        // can supply _charset_ and the bytes of the submitted form.
+        let encoding = attribute(form_index, "accept-charset")
+            .unwrap_or_default()
+            .split(|c: char| c == ',' || c.is_ascii_whitespace())
+            .filter(|part| !part.is_empty())
+            .find_map(TextEncoding::for_form)
+            .or_else(|| TextEncoding::for_form(document.EncodingName()))
+            .unwrap_or(TextEncoding::UTF8)
+            .name();
         let parameters = FormSubmissionParameters {
             scheduling: None,
             form,

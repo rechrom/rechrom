@@ -5,5 +5,5 @@ edition = "2021"
 
 [dependencies]
 style_invalidation = { path = "../style_invalidation" }
-dom = { package = "dom_node", path = "../../dom/dom_node" }
+style_contracts = { path = "../../dom/style_contracts" }
 layout_style = { path = "../../layout/layout_style" }

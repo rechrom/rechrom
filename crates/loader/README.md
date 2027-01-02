@@ -215,6 +215,14 @@ from every codec. Only the standalone decoder constructors select the
 The value roots `image_resource` and
 `navigation_history` live in `crates/base/`.
 
+For inline navigation, [DecodeJavaScriptURL](frame/src/javascript_url.rs)
+returns a `DecodedJavaScriptURL` implementing
+[`CSPInlineNavigation`](../base/weborigin/src/content_security_policy.rs).
+Pass that value by reference to `AllowInlineNavigation`. The document checks
+its compiled directives, requests digests lazily and prepares violations.
+The frame caches each requested digest for this navigation. After approval
+the Window reads the same decoded string and strips the scheme for execution.
+
 ## Ownership
 
 ```text

@@ -20,7 +20,7 @@ impl StyleResolveRequest<'_> {
         self.inputs.matching.document
     }
 
-    pub fn GetElement(&self) -> dom::Element {
+    pub fn GetElement(&self) -> style_contracts::Element {
         self.GetDocument()
             .ElementHandle(self.inputs.matching.element_index)
             .expect("validated style target")
@@ -179,7 +179,7 @@ impl StyleResolveRequest<'_> {
         } = self.inputs;
         let document = inputs.document;
         let element = inputs.element_index;
-        let mut trace = browser_tracing::span("style_resolve", "StyleResolver.ResolveElement");
+        let mut trace = trace_event::span("style_resolve", "StyleResolver.ResolveElement");
         trace.set("node_id", document.Query(element).node.Id() as f64);
         trace.set("pseudo", collaborators.pseudo_id.value() as f64);
         trace.set(
@@ -207,7 +207,7 @@ impl StyleResolveRequest<'_> {
         // the originating element of a pseudo request.
         collaborators.subject_node.get_or_insert(element);
         let setup_trace =
-            browser_tracing::span("style_resolve", "StyleResolver.ResolveElementSetup");
+            trace_event::span("style_resolve", "StyleResolver.ResolveElementSetup");
         if let Some(state) = self.document_state {
             state.Bind(document, &mut collaborators);
         }
@@ -217,10 +217,10 @@ impl StyleResolveRequest<'_> {
         let context = {
             // The nearest-size-container ancestor walk (style_recalc_context.cc:15-64).
             let _trace =
-                browser_tracing::span("style_resolve", "StyleResolver.NewStyleRecalcContext");
+                trace_event::span("style_resolve", "StyleResolver.NewStyleRecalcContext");
             resolver.NewStyleRecalcContext()
         };
-        let state_trace = browser_tracing::span("style_resolve", "StyleResolver.NewResolverState");
+        let state_trace = trace_event::span("style_resolve", "StyleResolver.NewResolverState");
         let mut state = resolver.NewStyleResolverState(element, &request);
         state.parent = parent.map(Rc::new);
         state.layout_parent = state.parent.clone();
@@ -234,7 +234,7 @@ impl StyleResolveRequest<'_> {
         resolver.ResolveStyle(element, &context, &request, &mut state, &mut cascade);
         drop(cascade);
         let _finish_trace =
-            browser_tracing::span("style_resolve", "StyleResolver.ResolveElementFinish");
+            trace_event::span("style_resolve", "StyleResolver.ResolveElementFinish");
         // cpp: style_resolver.cc:1408-1412 and StyleResolverState::TakeStyle
         // (style_resolver_state.cc:179-196): a kForRenderer pseudo request
         // that matched no properties yields no style; the builder is still

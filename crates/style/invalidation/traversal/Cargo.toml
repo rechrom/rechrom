@@ -5,9 +5,10 @@ edition = "2021"
 
 [dependencies]
 style_invalidation = { path = "../../style_invalidation" }
-dom = { package = "dom_node", path = "../../../dom/dom_node" }
-browser_tracing = { path = "../../../base/tracing" }
+style_contracts = { path = "../../../dom/style_contracts" }
+trace_event = { path = "../../../base/trace_event" }
 
 [dev-dependencies]
+dom = { package = "dom_node", path = "../../../dom/dom_node" }
 foundation = { path = "../../../base/foundation" }
 layout_style = { path = "../../../layout/layout_style" }

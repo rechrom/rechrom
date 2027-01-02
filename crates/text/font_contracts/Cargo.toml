@@ -6,4 +6,4 @@ edition = "2021"
 [dependencies]
 memory_allocator = { path = "../../base/memory_allocator" }
 foundation = { path = "../../base/foundation" }
-text_break = { path = "../text_break" }
+text_properties = { path = "../text_properties" }

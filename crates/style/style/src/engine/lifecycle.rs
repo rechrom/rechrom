@@ -23,7 +23,7 @@ impl AsMut<dyn StyleQueries> for DocumentStyleEngine {
 
 impl IStyleDocumentObserver for DocumentStyleEngine {
     fn DidDetach(&mut self) {
-        DocumentStyleEngine::DidDetach(self);
+        trace_event::with_provider(self.tracing.clone(), || DocumentStyleEngine::DidDetach(self));
     }
 }
 
@@ -63,7 +63,7 @@ impl IStyleEngine for DocumentStyleEngine {
         }
         let result = {
             let mut document = self.BorrowForUpdate(owner.as_ref())?;
-            self.RecalcStyleForDocument(&mut *document)
+            trace_event::with_provider(self.tracing.clone(), || self.RecalcStyleForDocument(&mut *document))
         };
         let font_metrics_pending = self.TakeFontMetricsPending();
         match result {

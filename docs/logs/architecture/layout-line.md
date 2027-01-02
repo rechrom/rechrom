@@ -150,7 +150,7 @@ Chromium's `chrome/browser/ui/prefs/prefs_tab_helper.cc` selects defaults
 from `chrome/app/resources/locale_settings_linux.grd`. Blink's
 `platform/fonts/generic_font_family_settings.cc` looks up a family list
 by content script. In Rechrom, both LayoutLocale and the Linux host use
-[the same script lookup](../../../crates/text/text_break/src/locale_to_script_mapping.rs)
+[the same script lookup](../../../crates/text/text_properties/src/locale_to_script_mapping.rs)
 from `platform/text/locale_to_script_mapping.cc`. It checks a full locale
 before removing suffixes. For example, `zh-HK` selects Traditional Han
 and `zh-Hans-HK` selects Simplified Han.

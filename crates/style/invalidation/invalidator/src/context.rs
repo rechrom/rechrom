@@ -58,7 +58,7 @@ impl<'a> StyleInvalidationContext<'a> {
         self.request.document
     }
 
-    pub fn EnsureTarget(&self) -> Option<dom::Element> {
+    pub fn EnsureTarget(&self) -> Option<style_contracts::Element> {
         self.request
             .ensure_target
             .and_then(|index| self.request.document.ElementHandle(index))
@@ -87,7 +87,7 @@ impl<'a> StyleInvalidationContext<'a> {
 
     /// An ordinary recalc overrides an incremental or animation-only hint.
     /// Handles from another Document and removed elements have no effect.
-    pub fn SetNeedsStyleRecalc(&mut self, element: dom::Element) {
+    pub fn SetNeedsStyleRecalc(&mut self, element: style_contracts::Element) {
         if let Some(index) = element
             .StyleIndex(self.request.document)
             .filter(|&i| ConnectedElement(self.request.document, i))
@@ -154,7 +154,7 @@ impl StyleInvalidationContext<'_> {
             animation_style_changes.clear();
         }
         let root = StyleRecalcRoot::new(document, dirty);
-        browser_tracing::instant(
+        trace_event::instant(
             "style_invalidation",
             "StyleInvalidationOutcome",
             &[

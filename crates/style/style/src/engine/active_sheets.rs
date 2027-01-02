@@ -58,11 +58,11 @@ impl DocumentStyleEngine {
         ua: UserAgentStyleSheetInput<'_>,
         environment_variables: Option<&dyn EnvironmentVariableResolver>,
     ) -> Result<
-        (ActiveStyleUpdate, browser_tracing::Span, browser_tracing::Span),
+        (ActiveStyleUpdate, trace_event::Span, trace_event::Span),
         DocumentStyleError,
     > {
         let sheets_trace =
-            browser_tracing::span("style_rules", "StyleEngine.UpdateActiveStyleSheets");
+            trace_event::span("style_rules", "StyleEngine.UpdateActiveStyleSheets");
         self.diagnostics.clear();
         self.translated_rule_shadow_stats = Default::default();
         self.EnsureAttached()?;
@@ -152,9 +152,9 @@ impl DocumentStyleEngine {
         };
         drop(sheets_trace);
         let invalidation_trace =
-            browser_tracing::span("style_invalidation", "StyleEngine.Invalidate");
+            trace_event::span("style_invalidation", "StyleEngine.Invalidate");
         let global_invalidation =
-            browser_tracing::span("style_invalidation", "StyleEngine.InvalidateGlobalInputs");
+            trace_event::span("style_invalidation", "StyleEngine.InvalidateGlobalInputs");
         // cpp: StyleEngine::UpdateActiveStyle (style_engine.cc:829-836) collects the
         // @font-feature-values, @function and @property rules of the active
         // sheets only when the active style sheets or the media query results
@@ -442,7 +442,7 @@ impl DocumentStyleEngine {
         // RuleSet compilation. The sheet synchronizer counts physical builds.
         let mut rule_sets_built = 0;
         let mut dependency_trace =
-            browser_tracing::span("style_rules", "StyleEngine.SelectorDependencies");
+            trace_event::span("style_rules", "StyleEngine.SelectorDependencies");
         let mut retained_hits = 0;
         let mut contents_hits = 0;
         let mut legacy_parses = 0;

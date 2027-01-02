@@ -1,6 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Shared preconditions for ordinary collection and changed-rule probes.
-use dom::{persistent_document::DOMNamespace, style_document::StyleDocument};
+use style_contracts::{values::DOMNamespace, style_document::StyleDocument};
 use style_model::css_selector::{CSSSelector, MatchType, PseudoType, RelationType};
 
 /// RuleSet's strongest subject-compound key. Both normal collection and

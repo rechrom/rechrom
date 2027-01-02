@@ -1,6 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-use dom::persistent_document::StyleChangeType;
-use dom::style_document::StyleDocument;
+use style_contracts::values::StyleChangeType;
+use style_contracts::style_document::StyleDocument;
 use style_invalidation::pending_invalidations::{PendingInvalidationMap, PendingInvalidations};
 use style_invalidation::tree::ConnectedElement;
 
@@ -11,7 +11,7 @@ pub trait IInvalidationTraversalEngine {
     fn Invalidate(&self, context: &mut InvalidationTraversalContext<'_>);
 
     /// The same engine can still be serving a different document.
-    fn DidDetach(&self, _document: dom::Node) {}
+    fn DidDetach(&self, _document: style_contracts::Node) {}
 }
 
 /// Blink StyleInvalidator::Invalidate (style_invalidator.cc:24-50).
@@ -46,19 +46,19 @@ impl<'a> InvalidationTraversalContext<'a> {
         self.document
     }
 
-    pub fn RootElement(&self) -> Option<dom::Element> {
+    pub fn RootElement(&self) -> Option<style_contracts::Element> {
         self.root.and_then(|root| self.document.ElementHandle(root))
     }
 
     /// Invalidation sources in unspecified order. Use the document tree for
     /// traversal order, including sibling order.
-    pub fn PendingNodes(&self) -> impl Iterator<Item = dom::Node> + '_ {
+    pub fn PendingNodes(&self) -> impl Iterator<Item = style_contracts::Node> + '_ {
         self.pending
             .keys()
             .map(|&index| self.document.NodeHandle(index))
     }
 
-    pub fn HasSiblingInvalidations(&self, node: dom::Node) -> bool {
+    pub fn HasSiblingInvalidations(&self, node: style_contracts::Node) -> bool {
         node.StyleIndex(self.document)
             .and_then(|index| self.pending.get(&index))
             .is_some_and(|sets| !sets.Siblings().is_empty())
@@ -66,7 +66,7 @@ impl<'a> InvalidationTraversalContext<'a> {
 
     /// Match a candidate against the compiled descendant sets scheduled on
     /// this node. The traversal chooses the candidate and its tree scope.
-    pub fn MatchesDescendant(&self, node: dom::Node, candidate: dom::Element) -> bool {
+    pub fn MatchesDescendant(&self, node: style_contracts::Node, candidate: style_contracts::Element) -> bool {
         let Some(element) = candidate.StyleIndex(self.document) else {
             return false;
         };
@@ -79,15 +79,15 @@ impl<'a> InvalidationTraversalContext<'a> {
             })
     }
 
-    pub fn SetNeedsStyleRecalc(&self, element: dom::Element) {
+    pub fn SetNeedsStyleRecalc(&self, element: style_contracts::Element) {
         self.Mark(element, StyleChangeType::LocalStyleChange);
     }
 
-    pub fn SetNeedsSubtreeStyleRecalc(&self, element: dom::Element) {
+    pub fn SetNeedsSubtreeStyleRecalc(&self, element: style_contracts::Element) {
         self.Mark(element, StyleChangeType::SubtreeStyleChange);
     }
 
-    fn Mark(&self, element: dom::Element, change: StyleChangeType) {
+    fn Mark(&self, element: style_contracts::Element, change: StyleChangeType) {
         if let Some(index) = element
             .StyleIndex(self.document)
             .filter(|&i| ConnectedElement(self.document, i))

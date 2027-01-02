@@ -78,35 +78,47 @@ impl NetworkPermissionsPolicy {
                 format!("Permissions policy declaration exceeds size limit({length}>65536)"),
             );
         } else {
-            let dictionary = sfv::Parser::new(modern.as_bytes())
-                .with_version(sfv::Version::Rfc8941)
-                .with_lenient_mode(true)
-                .parse::<sfv::Dictionary>();
-            match dictionary {
-                Err(_)=>message(&mut messages,PolicyMessageLevel::Error,"Parse of permissions policy failed because of errors reported by structured header parser.".into()),
-                Ok(dictionary)=>{
-                    for (name,value) in dictionary {
-                        let Some(feature)=feature(name.as_str())else{continue;};
-                        let (items,params)=match value {
-                            sfv::ListEntry::Item(item)=>(vec![sfv::Item{bare_item:item.bare_item,params:Default::default()}],item.params),
-                            sfv::ListEntry::InnerList(list)=>(list.items,list.params),
+            use crate::policy_dictionary::{ListItem, MemberValue};
+            use sfv::BareItemFromInput as FieldValue;
+            match crate::policy_dictionary::parse(modern.as_bytes()) {
+                Err(_) => message(&mut messages, PolicyMessageLevel::Error,
+                    "Parse of permissions policy failed because of errors reported by structured header parser.".into()),
+                Ok(dictionary) => {
+                    for (name, member) in dictionary {
+                        let Some(feature) = feature(name.as_str()) else { continue };
+                        let mut tokens = Vec::new();
+                        let mut add = |value: &FieldValue<'_>, has_params: bool| {
+                            if has_params {
+                                message(&mut messages, PolicyMessageLevel::Warning,
+                                    format!("Feature {}'s parameters are ignored.", name.as_str()));
+                            }
+                            match value {
+                                FieldValue::Token(token) if token.as_str() == "*" => tokens.push("*".into()),
+                                FieldValue::Token(token) if token.as_str() == "self" => tokens.push("'self'".into()),
+                                FieldValue::String(value) => tokens.push(value.as_str().to_owned()),
+                                _ => message(&mut messages, PolicyMessageLevel::Warning,
+                                    format!("Invalid allowlist item for feature {}. Allowlist item must be *, self, or quoted url.", name.as_str())),
+                            }
                         };
-                        let endpoint=params.get("report-to").and_then(|value|match value{sfv::BareItem::Token(value)=>Some(value.as_str().to_owned()),_=>None});
-                        let mut tokens=Vec::new();
-                        for item in items {
-                            if !item.params.is_empty(){message(&mut messages,PolicyMessageLevel::Warning,format!("Feature {}'s parameters are ignored.",name.as_str()));}
-                            match item.bare_item {
-                                sfv::BareItem::Token(token)if token.as_str()=="*"=>tokens.push("*".into()),
-                                sfv::BareItem::Token(token)if token.as_str()=="self"=>tokens.push("'self'".into()),
-                                sfv::BareItem::String(value)=>tokens.push(value.as_str().to_owned()),
-                                _=>message(&mut messages,PolicyMessageLevel::Warning,format!("Invalid allowlist item for feature {}. Allowlist item must be *, self, or quoted url.",name.as_str())),
+                        match &member.value {
+                            MemberValue::Item(value) => add(value, false),
+                            MemberValue::List(items) => {
+                                for ListItem { value, has_params } in items {
+                                    add(value, *has_params);
+                                }
                             }
                         }
                         // Empty structured lists mean 'none'. Empty legacy
                         // declarations, by contrast, mean 'self'.
-                        let mut allowlist=parse_allowlist(&tokens,origin,false,None,&mut messages);
-                        allowlist.reporting_endpoint=endpoint;
-                        declarations.insert(feature,allowlist);
+                        let mut allowlist = parse_allowlist(&tokens, origin, false, None, &mut messages);
+                        allowlist.reporting_endpoint = member.params().find_map(|(key, value)| {
+                            if key.as_str() == "report-to" {
+                                value.as_token().map(|token| token.as_str().to_owned())
+                            } else {
+                                None
+                            }
+                        });
+                        declarations.insert(feature, allowlist);
                     }
                 }
             }

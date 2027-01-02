@@ -130,7 +130,7 @@ fn ResolveSVGMarkerLengths(
     stats: &mut StyleUpdateStats,
     impact: &mut StyleUpdateImpact,
 ) -> Result<Vec<(usize, ResolvedStyleResources)>, DocumentStyleError> {
-    let mut trace = browser_tracing::span("style_resolve", "StyleEngine.ResolveSVGMarkerLengths");
+    let mut trace = trace_event::span("style_resolve", "StyleEngine.ResolveSVGMarkerLengths");
     let mut updates = Vec::new();
     let mut markers = 0;
     for node in resident_svg_styles.iter().copied() {
@@ -279,7 +279,7 @@ impl DocumentStyleEngine {
             impact,
         )?;
         let _publish_trace =
-            browser_tracing::span("style_commit", "StyleEngine.PublishSVGResourceStyles");
+            trace_event::span("style_commit", "StyleEngine.PublishSVGResourceStyles");
         for (index, resources) in svg_updates {
             document_owner.SetComputedStyle(index, ComputedStyleChange::Resources(resources));
         }

@@ -174,7 +174,7 @@ pub struct StyleResolverState<'a> {
     has_unsupported_guaranteed_invalid_: Cell<bool>,
 
     // The document's owners (Blink: GetDocument() and its StyleEngine).
-    document: Option<&'a dom::style_document::StyleDocument>,
+    document: Option<&'a style_contracts::style_document::StyleDocument>,
     media: MediaValuesCachedData,
     root_font_size: f32,
     color_scheme_settings: ColorSchemeSettings,
@@ -483,7 +483,7 @@ impl<'a> StyleResolverState<'a> {
     // cpp: style_resolver_state.cc:443-469
     pub fn GetParserMode(&self) -> CSSParserMode {
         if self.document.is_some_and(|document| {
-            document.Query(document.Root()).DocumentInfo().mode == dom::persistent_document::CompatibilityMode::kQuirks
+            document.Query(document.Root()).DocumentInfo().mode == style_contracts::values::CompatibilityMode::kQuirks
         }) {
             CSSParserMode::kHTMLQuirksMode
         } else {
@@ -571,7 +571,7 @@ impl<'a> StyleResolverState<'a> {
     pub fn GetStyledElement(&self) -> Option<Rc<ElementResolveContext>> {
         self.styled_element_.clone()
     }
-    pub(crate) fn Document(&self) -> Option<&dom::style_document::StyleDocument> {
+    pub(crate) fn Document(&self) -> Option<&style_contracts::style_document::StyleDocument> {
         self.document
     }
     pub fn GetElement(&self) -> Rc<ElementResolveContext> {

@@ -143,7 +143,7 @@ impl ViewTransition {
         scope: Option<crate::Node>,
         tracker_element: Option<crate::Node>,
     ) -> Rc<Self> {
-        assert!(scope.is_none_or(|scope| scope.arena_id == document.arena_id));
+        assert!(scope.is_none_or(|scope| scope.ArenaId() == document.ArenaId()));
         Rc::new(Self {
             is_preview: false,
             document,

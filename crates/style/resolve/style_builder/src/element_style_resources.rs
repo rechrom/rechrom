@@ -6,7 +6,7 @@
 
 use crate::longhand_dispatch::LonghandApplicationError;
 use crate::style_builder::FetchedImageBinding;
-use dom::style_document::{StyleDocument, StyleRelation};
+use style_contracts::style_document::{StyleDocument, StyleRelation};
 use layout_style::style::style_fetched_image::StyleFetchedImage;
 use layout_style::style::style_image::StyleImage;
 
@@ -108,7 +108,7 @@ impl ElementStyleResources<'_> {
         override_resolution: f32,
     ) -> Result<FetchedImageBinding, LonghandApplicationError> {
         let source = value.url_data.resolved_url.Utf8();
-        use dom::style_document::StyleImageResource;
+        use style_contracts::style_document::StyleImageResource;
         let (resource, content, failed, is_document_image) = match self.document.Query(self.originating_index).Image(&source) {
             StyleImageResource::Loaded { metadata, content, is_document } =>
                 (Some(metadata), Some(content), false, is_document),

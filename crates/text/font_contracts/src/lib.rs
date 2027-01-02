@@ -6,7 +6,7 @@
 use description::{FontDescription, FontMetrics};
 use std::sync::Arc;
 use system::SystemFontSettings;
-use text_break::layout_locale::LayoutLocale;
+use text_properties::layout_locale::LayoutLocale;
 
 pub mod description;
 pub mod font_baseline;

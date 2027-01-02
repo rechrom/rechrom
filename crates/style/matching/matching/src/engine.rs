@@ -8,7 +8,7 @@ use crate::{
     EasySelectorContext, EasySelectorEngine, IEasySelectorEngine, ISelectorCheckingEngine,
     SelectorCheckContext, SelectorCheckingEngine,
 };
-use dom::style_document::StyleDocument;
+use style_contracts::style_document::StyleDocument;
 use layout_style::style::computed_style_constants::PseudoId;
 use style_sheets::rule_set::RuleData;
 
@@ -18,7 +18,7 @@ use style_sheets::rule_set::RuleData;
 pub trait IStyleRuleMatchingEngine {
     fn Match(&self, context: RuleMatchingContext<'_, '_>) -> bool;
 
-    fn DidDetach(&self, _document: dom::Node) {}
+    fn DidDetach(&self, _document: style_contracts::Node) {}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,7 +69,7 @@ impl<'a, 'd> RuleMatchingContext<'a, 'd> {
         self.checker.SelectorDocument().document()
     }
 
-    pub fn GetElement(&self) -> dom::Element {
+    pub fn GetElement(&self) -> style_contracts::Element {
         self.GetDocument()
             .ElementHandle(self.checking.element)
             .expect("selector subject")
@@ -140,7 +140,7 @@ impl IStyleRuleMatchingEngine for StyleRuleMatchingEngine {
         context.CheckSelector(self.checking.as_ref())
     }
 
-    fn DidDetach(&self, document: dom::Node) {
+    fn DidDetach(&self, document: style_contracts::Node) {
         self.checking.DidDetach(document);
         self.easy.DidDetach(document);
     }

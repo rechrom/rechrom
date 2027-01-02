@@ -6,7 +6,7 @@
 //! translated ElementRuleCollector (`matching::element_rule_collector`).
 #![allow(non_snake_case)]
 
-use dom::{persistent_document::CompatibilityMode, style_document::StyleDocument};
+use style_contracts::{values::CompatibilityMode, style_document::StyleDocument};
 use std::{collections::HashSet, rc::Rc};
 use matching::{
     selector_bucket::{SelectorBucket, SelectorBucketForComplexSubject, UnsupportedParsedFeature},
@@ -30,7 +30,7 @@ pub(super) fn InvalidateRuleSets(
     selectors: &mut SelectorDocumentState,
     elements: &[usize],
 ) -> Option<HashSet<usize>> {
-    let mut trace = browser_tracing::span(
+    let mut trace = trace_event::span(
         "style_invalidation",
         "StyleEngine.InvalidateProductionRuleSets",
     );
@@ -88,7 +88,7 @@ pub(super) fn InvalidateRuleSets(
             reason.map(|reason| {
                 (
                     reason,
-                    if browser_tracing::enabled() {
+                    if trace_event::enabled() {
                         data.Selector().SelectorText().Utf8()
                     } else {
                         String::new()
@@ -98,8 +98,8 @@ pub(super) fn InvalidateRuleSets(
         })
     });
     if let Some((reason, selector)) = unsupported {
-        if browser_tracing::enabled() {
-            browser_tracing::instant_with_text(
+        if trace_event::enabled() {
+            trace_event::instant_with_text(
                 "style_invalidation",
                 "RuleSetInvalidationFallback",
                 &format!("reason={reason} selector={selector}"),
@@ -180,8 +180,8 @@ pub(super) fn InvalidateRuleSets(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dom::style_document::{IStyleDocument, StyleRelation};
-    use dom::persistent_document::{DOMAttribute, DOMNamespace, DOMShadowRootMode};
+    use style_contracts::style_document::{IStyleDocument, StyleRelation};
+    use style_contracts::values::{DOMAttribute, DOMNamespace, DOMShadowRootMode};
     use foundation::{AtomicString, Persistent, String as WTFString};
     use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
     use layout_style::style::computed_style_constants::PseudoId;

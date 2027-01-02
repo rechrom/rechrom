@@ -62,7 +62,7 @@ pub use frame::{
     ChildFrameNavigation, HistoryItemRequest, RestoreChildFrameNavigation, RestoreHistoryRequest,
 };
 pub use frame_loader::{
-    default_loader_engine, loader_engine_with_document, DecodeJavaScriptURL,
+    default_loader_engine, loader_engine_with_document, DecodeJavaScriptURL, DecodedJavaScriptURL,
     FrameLoader, FrameLoaderQueries, FrameLoaderQuery, IFrameLoaderEngine,
     ILoaderEngine, LocalFrameClient, ProvisionalFrameOwner, ProvisionalNavigation,
 };

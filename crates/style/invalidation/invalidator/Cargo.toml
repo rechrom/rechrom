@@ -11,8 +11,8 @@ style_parser = { path = "../../style_parser" }
 style_invalidation = { path = "../../style_invalidation" }
 style_sheets = { path = "../../style_sheets" }
 matching = { path = "../../matching/matching" }
-dom = { package = "dom_node", path = "../../../dom/dom_node" }
+style_contracts = { path = "../../../dom/style_contracts" }
 cssom = { path = "../../../dom/cssom" }
 foundation = { path = "../../../base/foundation" }
 layout_style = { path = "../../../layout/layout_style" }
-browser_tracing = { path = "../../../base/tracing" }
+trace_event = { path = "../../../base/trace_event" }

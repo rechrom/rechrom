@@ -419,7 +419,7 @@ impl DocumentStyleEngine {
         document: &StyleDocument,
         sheets: &[(&CSSStyleSheet, CascadeOrigin)],
     ) -> RuleCandidateIndex {
-        let mut trace = browser_tracing::span("style_rules", "StyleEngine.BuildRuleCandidateIndex");
+        let mut trace = trace_event::span("style_rules", "StyleEngine.BuildRuleCandidateIndex");
         trace.set("sheets", sheets.len() as f64);
         let quirks = document.Query(document.Root()).DocumentInfo().mode == CompatibilityMode::kQuirks;
         let mut index = RuleCandidateIndex {

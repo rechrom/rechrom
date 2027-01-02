@@ -8,12 +8,13 @@ style_model = { path = "../../style_model" }
 style_sheets = { path = "../../style_sheets" }
 matching = { path = "../../matching/matching" }
 style_invalidation = { path = "../../style_invalidation" }
-dom = { package = "dom_node", path = "../../../dom/dom_node" }
+style_contracts = { path = "../../../dom/style_contracts" }
 cssom = { path = "../../../dom/cssom" }
 foundation = { path = "../../../base/foundation" }
 layout_style = { path = "../../../layout/layout_style" }
-browser_tracing = { path = "../../../base/tracing" }
+trace_event = { path = "../../../base/trace_event" }
 
 [dev-dependencies]
+dom = { package = "dom_node", path = "../../../dom/dom_node" }
 style_parser = { path = "../../style_parser" }
 html_parser = { path = "../../../loader/loading/document/parser/html_parser" }

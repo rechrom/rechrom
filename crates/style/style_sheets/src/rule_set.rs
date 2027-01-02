@@ -2645,7 +2645,7 @@ impl RuleSet {
         layer: Option<CascadeLayer>,
         scope: Option<Rc<StyleScope>>,
     ) {
-        let mut trace = browser_tracing::span("style_rules", "RuleSet.AddRulesFromSheet");
+        let mut trace = trace_event::span("style_rules", "RuleSet.AddRulesFromSheet");
         trace.set("child_rules", sheet.ChildRules().len() as f64);
         for rule in sheet.PreImportLayerStatementRules().clone() {
             let StyleRuleBase::LayerStatement(rule) = rule.as_ref() else {

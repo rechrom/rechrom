@@ -8,7 +8,7 @@
 // MatchRequest (RuleSetGroup, scope, ScopedStyleResolver).
 #![allow(non_snake_case)]
 
-use dom::style_document::{StyleNodeState, StyleRelation};
+use style_contracts::style_document::{StyleNodeState, StyleRelation};
 use super::*;
 use style_parser::css_property_value_set::RulePropertySetRef;
 
@@ -635,7 +635,7 @@ impl<'d> StyleResolver<'d, '_> {
         sheet_for_index: impl Fn(usize) -> Option<(u64, u64)>,
     ) {
         let _transfer_trace = ProfileStyleRules()
-            .then(|| browser_tracing::span("style_match", "StyleResolver.TransferMatchedRules"));
+            .then(|| trace_event::span("style_match", "StyleResolver.TransferMatchedRules"));
         let first_result = collector.MatchedResult().GetMatchedProperties().len();
         collector.SortAndTransferMatchedRules(origin, is_vtt_embedded_style);
         let matched_rules = collector.MatchedRulesForTest();
@@ -1320,7 +1320,7 @@ impl<'d> StyleResolver<'d, '_> {
         state: &StyleResolverState,
         collector: &mut ElementRuleCollector<'_, 'd>,
     ) {
-        let _trace = browser_tracing::span("style_match", "StyleResolver.MatchAllRules");
+        let _trace = trace_event::span("style_match", "StyleResolver.MatchAllRules");
         let element = state.element;
         // collector.GetPseudoId() before the ::placeholder matching swap:
         // ApplyBaseStyleNoCache sets the pseudo-element request only for an
@@ -1371,7 +1371,7 @@ fn ScopedRules(
         .cloned()
         .collect::<Vec<_>>();
     let collection = (!inputs.is_empty()).then(|| {
-        let mut trace = browser_tracing::span("style_match", "StyleResolver.PrepareRuleCollection");
+        let mut trace = trace_event::span("style_match", "StyleResolver.PrepareRuleCollection");
         let (prepared, cache_hit) = if let Some(cache) = cache {
             cache.Prepare(&inputs, CascadeOrigin::kAuthor)
         } else {

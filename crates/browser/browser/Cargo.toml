@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+sha2 = "0.10"
 browser_inspection = { path = "../inspection", optional = true }
 platform = { path = "../../platform/platform" }
 dom_values = { path = "../../base/dom_values" }

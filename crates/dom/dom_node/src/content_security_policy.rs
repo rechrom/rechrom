@@ -14,7 +14,6 @@ use base64::{
     Engine as _,
 };
 use weborigin::content_security_policy::*;
-use sha2::{Digest, Sha256, Sha384, Sha512};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, Mutex, RwLock},
@@ -153,12 +152,12 @@ impl CSPRequestPolicy for PolicyContainerView {
     }
     fn AllowInlineNavigation(
         &self,
-        decoded_url: &str,
+        navigation: &dyn CSPInlineNavigation,
         world: CSPWorld,
         source_location: CSPSourceLocation,
     ) -> CSPRequestVerdict {
         self.Current()
-            .AllowInlineNavigation(decoded_url, world, source_location)
+            .AllowInlineNavigation(navigation, world, source_location)
     }
     fn RequiresTrustedTypesForScript(&self, world: CSPWorld) -> bool {
         self.Current().RequiresTrustedTypesForScript(world)
@@ -445,12 +444,12 @@ impl CSPRequestPolicy for DocumentContentSecurityPolicy {
     }
     fn AllowInlineNavigation(
         &self,
-        decoded_url: &str,
+        navigation: &dyn CSPInlineNavigation,
         world: CSPWorld,
         source_location: CSPSourceLocation,
     ) -> CSPRequestVerdict {
         self.Snapshot()
-            .AllowInlineNavigation(decoded_url, world, source_location)
+            .AllowInlineNavigation(navigation, world, source_location)
     }
     fn RequiresTrustedTypesForScript(&self, world: CSPWorld) -> bool {
         self.Snapshot().RequiresTrustedTypesForScript(world)
@@ -536,11 +535,11 @@ impl CSPRequestPolicy for PolicySnapshot {
     }
     fn AllowInlineNavigation(
         &self,
-        decoded_url: &str,
+        navigation: &dyn CSPInlineNavigation,
         world: CSPWorld,
         source_location: CSPSourceLocation,
     ) -> CSPRequestVerdict {
-        self.CheckInlineNavigation(decoded_url, world, source_location)
+        self.CheckInlineNavigation(navigation, world, source_location)
     }
     fn RequiresTrustedTypesForScript(&self, world: CSPWorld) -> bool {
         self.Policies(world)
@@ -568,12 +567,11 @@ impl PolicySnapshot {
     /// HTMLScriptElement; unsafe-hashes gates its full decoded URL hash.
     fn CheckInlineNavigation(
         &self,
-        content: &str,
+        navigation: &dyn CSPInlineNavigation,
         world: CSPWorld,
         location: CSPSourceLocation,
     ) -> CSPRequestVerdict {
         let mut result = allowed_verdict();
-        let (mut sha256, mut sha384, mut sha512) = (None, None, None);
         for (index, policy) in self.Policies(world).iter().enumerate() {
             let operative = policy
                 .script_src_elem
@@ -600,16 +598,13 @@ impl PolicySnapshot {
             }
             if list.allow_unsafe_hashes
                 && list.hashes.iter().any(|(algorithm, expected)| {
-                    let actual = match algorithm {
-                        HashAlgorithm::Sha256 => sha256
-                            .get_or_insert_with(|| Sha256::digest(content.as_bytes()).to_vec()),
-                        HashAlgorithm::Sha384 => sha384
-                            .get_or_insert_with(|| Sha384::digest(content.as_bytes()).to_vec()),
-                        HashAlgorithm::Sha512 => sha512
-                            .get_or_insert_with(|| Sha512::digest(content.as_bytes()).to_vec()),
+                    let actual: &[u8] = match algorithm {
+                        HashAlgorithm::Sha256 => navigation.Sha256(),
+                        HashAlgorithm::Sha384 => navigation.Sha384(),
+                        HashAlgorithm::Sha512 => navigation.Sha512(),
                         HashAlgorithm::Ed25519 => return false,
                     };
-                    actual.as_slice() == expected.as_slice()
+                    actual == expected.as_slice()
                 })
             {
                 continue;
@@ -672,7 +667,7 @@ impl PolicySnapshot {
                 // ReportViolation cc1374+: strip whitespace, truncate 40 WTF
                 // UTF-16 units, retaining a final unpaired high surrogate.
                 sample: if list.report_sample {
-                    content.trim().encode_utf16().take(40).collect()
+                    navigation.DecodedURL().trim().encode_utf16().take(40).collect()
                 } else {
                     Vec::new()
                 },

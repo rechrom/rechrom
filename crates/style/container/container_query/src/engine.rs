@@ -69,7 +69,7 @@ pub trait IContainerQueryEngine {
         &self,
         request: &ContainerEvaluationContext<'_>,
     ) -> Result<ContainerQueryResult, &'static str>;
-    fn DidDetach(&self, _document: dom::Node) {}
+    fn DidDetach(&self, _document: style_contracts::Node) {}
 }
 pub struct ContainerQueryEngine {
     selection: Box<dyn IContainerSelectionEngine>,
@@ -107,7 +107,7 @@ impl IContainerQueryEngine for ContainerQueryEngine {
     ) -> Result<ContainerQueryResult, &'static str> {
         self.evaluation.Evaluate(request)
     }
-    fn DidDetach(&self, document: dom::Node) {
+    fn DidDetach(&self, document: style_contracts::Node) {
         self.evaluation.DidDetach(document);
         self.selection.DidDetach(document);
     }
@@ -134,7 +134,7 @@ pub type NodeCustomPropertiesMap = foundation::TrustedIdentityHashMap<usize, Rc<
 /// exporting DOM or evaluator internals across the public StyleEngine boundary.
 pub struct ContainerQueryEvaluator<'a> {
     pub engine: &'a dyn IContainerQueryEngine,
-    pub document: &'a dom::style_document::StyleDocument,
+    pub document: &'a style_contracts::style_document::StyleDocument,
     pub media: &'a MediaValuesCachedData,
     pub states: &'a HashMap<usize, ContainerState>,
     pub snapped_dependencies: Option<&'a std::cell::RefCell<std::collections::HashSet<usize>>>,

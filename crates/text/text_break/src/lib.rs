@@ -5,7 +5,10 @@
 //! DOM and editing name these values and algorithms directly.
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 
-pub mod unicode_data;
+pub use text_properties::{
+    hyphenation, hyphenation_services, layout_locale, locale_to_script_mapping,
+    unicode_data,
+};
 pub mod bidi_paragraph;
 pub mod character;
 pub mod character_break_iterator;
@@ -14,11 +17,7 @@ pub mod emoji_property_data;
 pub mod emoji_segmentation_category;
 mod fast_line_break_data;
 pub mod grapheme_break_property_data;
-pub mod hyphenation;
-pub mod hyphenation_services;
 pub mod justification_opportunity;
-pub mod layout_locale;
-pub mod locale_to_script_mapping;
 pub mod line_break_rule_data;
 pub mod line_break_rule_engine;
 pub mod line_break_tailoring_data;

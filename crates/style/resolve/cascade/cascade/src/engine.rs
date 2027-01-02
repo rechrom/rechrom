@@ -39,7 +39,7 @@ pub trait IStyleCascadeEngine {
         false
     }
 
-    fn DidDetach(&self, _document: dom::Node) {}
+    fn DidDetach(&self, _document: style_contracts::Node) {}
 }
 
 /// Facts needed by the next pass, including animation base construction.
@@ -57,7 +57,7 @@ pub struct CascadeEffects {
 pub struct CascadeTarget<'a, 's>(pub(crate) &'a StyleResolverState<'s>);
 
 impl CascadeTarget<'_, '_> {
-    pub fn Element(&self) -> Option<(&dom::style_document::StyleDocument, dom::Element)> {
+    pub fn Element(&self) -> Option<(&style_contracts::style_document::StyleDocument, style_contracts::Element)> {
         let document = self.0.Document()?;
         Some((
             document,
@@ -251,7 +251,7 @@ impl IStyleCascadeEngine for StyleCascadeEngine {
         self.substitution.CanReuseMatchedProperties() && self.interpolation.CanReuseMatchedProperties()
     }
 
-    fn DidDetach(&self, document: dom::Node) {
+    fn DidDetach(&self, document: style_contracts::Node) {
         self.interpolation.DidDetach(document);
         self.substitution.DidDetach(document);
     }

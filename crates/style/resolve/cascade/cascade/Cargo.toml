@@ -15,11 +15,11 @@ matching = { path = "../../../matching/matching" }
 style_sheets = { path = "../../../style_sheets" }
 style_values = { path = "../../../../base/style_values" }
 cssom = { path = "../../../../dom/cssom" }
-dom = { package = "dom_node", path = "../../../../dom/dom_node" }
+style_contracts = { path = "../../../../dom/style_contracts" }
 font_contracts = { path = "../../../../text/font_contracts" }
 foundation = { path = "../../../../base/foundation" }
 gfx = { path = "../../../../base/gfx" }
 layout_style = { path = "../../../../layout/layout_style" }
 layout_style_paint = { path = "../../../../layout/layout_style_paint" }
 paint_input_types = { path = "../../../../layout/paint_input_types" }
-browser_tracing = { path = "../../../../base/tracing" }
+trace_event = { path = "../../../../base/trace_event" }

@@ -3,7 +3,7 @@
 use crate::media_queries::container_query_evaluation::{
     ContainerStyleResolver, DocumentMediaValues,
 };
-use dom::persistent_document::DOMNamespace;
+use style_contracts::values::DOMNamespace;
 use std::cell::Cell;
 use style_model::kleene_value::KleeneValue;
 use style_sheets::{
@@ -26,8 +26,8 @@ pub struct ContainerQueryResult {
 }
 
 pub struct ContainerEvaluationContext<'a> {
-    pub document: &'a dom::style_document::StyleDocument,
-    pub container: dom::Element,
+    pub document: &'a style_contracts::style_document::StyleDocument,
+    pub container: style_contracts::Element,
     pub query: &'a ContainerQuery,
     pub values: &'a DocumentMediaValues<'a>,
     pub custom: Option<&'a CustomProperties>,
@@ -41,7 +41,7 @@ pub trait IContainerEvaluationEngine {
         &self,
         request: &ContainerEvaluationContext<'_>,
     ) -> Result<ContainerQueryResult, &'static str>;
-    fn DidDetach(&self, _document: dom::Node) {}
+    fn DidDetach(&self, _document: style_contracts::Node) {}
 }
 
 #[derive(Default)]

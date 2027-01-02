@@ -6,35 +6,35 @@ use crate::document_style_engine::{DocumentStyleEngine, DocumentStyleError};
 use crate::media_queries::container_query_evaluation::ContainerState;
 use crate::media_queries::MediaValuesCachedData;
 use crate::resolver::style_builder::ColorSchemeSettings;
-use dom::{style_state::StyleUpdateImpact, DOM};
+use style_contracts::{style_state::StyleUpdateImpact, style_document::StyleDocument};
 
 pub use crate::document_style_engine::UserAgentStyleSheetInput;
 
 pub trait StyleEngineTesting {
     fn for_document(
-        owner: &dom::style_document::StyleDocument,
+        owner: &StyleDocument,
         inputs: std::rc::Rc<crate::embedder::StyleEnvironment>,
         components: crate::embedder::StyleComponents,
     ) -> Self where Self: Sized;
     fn for_document_with_fonts(
-        owner: &dom::style_document::StyleDocument,
+        owner: &StyleDocument,
         inputs: std::rc::Rc<crate::embedder::StyleEnvironment>,
         metrics: std::rc::Rc<dyn crate::embedder::IFontMetricsEngine>,
         measurement: std::rc::Rc<dyn crate::embedder::ITextMeasurementEngine>,
     ) -> Self where Self: Sized;
     fn RecalcStyleForDocument(
         &mut self,
-        document: &mut dom::style_document::StyleDocument,
+        document: &mut StyleDocument,
     ) -> Result<StyleUpdateImpact, DocumentStyleError>;
     fn UpdateWith<'a>(
         &mut self,
-        owner: &mut DOM,
+        owner: &mut StyleDocument,
         media: &MediaValuesCachedData,
         ua: impl Into<UserAgentStyleSheetInput<'a>>,
     ) -> Result<StyleUpdateImpact, DocumentStyleError>;
     fn EnsureComputedStyle<'a>(
         &mut self,
-        owner: &mut DOM,
+        owner: &mut StyleDocument,
         media: &MediaValuesCachedData,
         ua: impl Into<UserAgentStyleSheetInput<'a>>,
         node: usize,
@@ -43,18 +43,18 @@ pub trait StyleEngineTesting {
     fn PropertyRegistry(&self) -> &crate::property_registry::PropertyRegistry;
     fn RegisterProperty(
         &mut self,
-        owner: &mut DOM,
+        owner: &mut StyleDocument,
         name: foundation::AtomicString,
         registration: crate::property_registry::PropertyRegistration,
     ) -> Result<(), DocumentStyleError>;
     fn SetColorSchemeSettings(
         &mut self,
-        owner: &mut DOM,
+        owner: &mut StyleDocument,
         settings: ColorSchemeSettings,
     ) -> Result<(), DocumentStyleError>;
     fn SetContainerState(
         &mut self,
-        owner: &mut DOM,
+        owner: &mut StyleDocument,
         node: usize,
         state: Option<ContainerState>,
     ) -> Result<bool, DocumentStyleError>;
@@ -62,29 +62,29 @@ pub trait StyleEngineTesting {
 
 impl StyleEngineTesting for DocumentStyleEngine {
     fn for_document(
-        owner: &dom::style_document::StyleDocument,
+        owner: &StyleDocument,
         inputs: std::rc::Rc<crate::embedder::StyleEnvironment>,
         components: crate::embedder::StyleComponents,
     ) -> Self {
         Self::for_document(owner, inputs, components)
     }
     fn for_document_with_fonts(
-        owner: &dom::style_document::StyleDocument,
+        owner: &StyleDocument,
         inputs: std::rc::Rc<crate::embedder::StyleEnvironment>,
         metrics: std::rc::Rc<dyn crate::embedder::IFontMetricsEngine>,
         measurement: std::rc::Rc<dyn crate::embedder::ITextMeasurementEngine>,
     ) -> Self {
-        Self::build(owner, inputs, Default::default(), Some(metrics), Some(measurement))
+        Self::build(owner, inputs, Default::default(), Some(metrics), Some(measurement), None)
     }
     fn RecalcStyleForDocument(
         &mut self,
-        document: &mut dom::style_document::StyleDocument,
+        document: &mut StyleDocument,
     ) -> Result<StyleUpdateImpact, DocumentStyleError> {
         self.RecalcStyleForDocument(document)
     }
     fn UpdateWith<'a>(
         &mut self,
-        owner: &mut DOM,
+        owner: &mut StyleDocument,
         media: &MediaValuesCachedData,
         ua: impl Into<UserAgentStyleSheetInput<'a>>,
     ) -> Result<StyleUpdateImpact, DocumentStyleError> {
@@ -92,12 +92,12 @@ impl StyleEngineTesting for DocumentStyleEngine {
     }
     fn EnsureComputedStyle<'a>(
         &mut self,
-        owner: &mut DOM,
+        owner: &mut StyleDocument,
         media: &MediaValuesCachedData,
         ua: impl Into<UserAgentStyleSheetInput<'a>>,
         node: usize,
     ) -> Result<(), DocumentStyleError> {
-        DocumentStyleEngine::EnsureComputedStyle(self, owner.GetDocumentMut(), media, ua, node)
+        DocumentStyleEngine::EnsureComputedStyle(self, owner, media, ua, node)
     }
     fn Diagnostics(&self) -> &[DocumentStyleError] {
         self.Query().Diagnostics()
@@ -107,7 +107,7 @@ impl StyleEngineTesting for DocumentStyleEngine {
     }
     fn RegisterProperty(
         &mut self,
-        owner: &mut DOM,
+        owner: &mut StyleDocument,
         name: foundation::AtomicString,
         registration: crate::property_registry::PropertyRegistration,
     ) -> Result<(), DocumentStyleError> {
@@ -115,14 +115,14 @@ impl StyleEngineTesting for DocumentStyleEngine {
     }
     fn SetColorSchemeSettings(
         &mut self,
-        owner: &mut DOM,
+        owner: &mut StyleDocument,
         settings: ColorSchemeSettings,
     ) -> Result<(), DocumentStyleError> {
         DocumentStyleEngine::SetColorSchemeSettings(self, owner, settings)
     }
     fn SetContainerState(
         &mut self,
-        owner: &mut DOM,
+        owner: &mut StyleDocument,
         node: usize,
         state: Option<ContainerState>,
     ) -> Result<bool, DocumentStyleError> {

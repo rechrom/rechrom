@@ -5,7 +5,7 @@
 #![allow(non_snake_case)]
 use super::*;
 
-pub(super) fn PseudoUsesViewportUnits(pseudo: &dom::persistent_document::PseudoElement) -> bool {
+pub(super) fn PseudoUsesViewportUnits(pseudo: &style_contracts::values::PseudoElement) -> bool {
     unsafe { pseudo.computed_style_owner.Get().as_ref() }
         .is_some_and(|style| style.HasViewportUnits())
         || pseudo
@@ -15,7 +15,7 @@ pub(super) fn PseudoUsesViewportUnits(pseudo: &dom::persistent_document::PseudoE
 }
 
 pub(super) fn ResolvedStyleUsesViewportUnits(
-    style: &dom::persistent_document::ResolvedNodeStyle,
+    style: &style_contracts::values::ResolvedNodeStyle,
 ) -> bool {
     unsafe { style.computed_style_owner.Get().as_ref() }
         .is_some_and(|style| style.HasViewportUnits())
@@ -78,7 +78,7 @@ pub(super) fn ShouldStoreComputedStyle(
     let view = document.Query(index);
     // Element::ShouldStoreComputedStyle cc:10526-10558. Cache picker
     // appearance before display:none discards the style.
-    if view.SelectPartKind() == Some(dom::persistent_document::DOMSelectUAPartKind::Picker) {
+    if view.SelectPartKind() == Some(style_contracts::values::DOMSelectUAPartKind::Picker) {
         if let Some(select) = document.Traverse(index, StyleRelation::SelectPartOwner).First() {
             if let Some(host) = document.Query(select).style.and_then(|s| s.ComputedStyle()) {
                 let supports = |appearance| crate::resolver::document_cascade::SupportsBaseAppearance(
@@ -138,7 +138,7 @@ pub(super) fn StyleImpact(
     new: &ResolvedNodeStyle,
 ) -> (StyleUpdateImpact, bool) {
     // The `style_diff` trace category outlives the former style_diff crate.
-    let _trace = browser_tracing::span("style_diff", "ResolvedStyle.ComputeImpact");
+    let _trace = trace_event::span("style_diff", "ResolvedStyle.ComputeImpact");
     let Some(old) = old else {
         return (StyleUpdateImpact::TREE, true);
     };

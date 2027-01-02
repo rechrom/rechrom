@@ -2,6 +2,7 @@
 //! DocumentLoader.cc:739-844; ScriptController.cc:293-305. Snapshot the clone
 //! parameters before unload can run script. The original history item is kept
 //! separately: it is NOT the new loader's history item (cc:750-752).
+use ::dom::IDocumentToken as _;
 use super::*;
 use dom::persistent_document::SecurityOrigin;
 

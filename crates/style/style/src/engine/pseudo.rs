@@ -1,6 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Resolve generated pseudo-elements and their nested markers.
-use dom::style_document::StyleRelation;
+use style_contracts::style_document::StyleRelation;
 use super::*;
 
 pub(super) struct ResolvedPseudoOutput {
@@ -103,7 +103,7 @@ impl PseudoStyleKind {
         matches!(self, Self::BeforeMarker | Self::AfterMarker)
     }
 
-    pub(super) fn CanMatch(self, node: dom::style_document::StyleNode<'_>, builder: &ComputedStyleBuilder) -> bool {
+    pub(super) fn CanMatch(self, node: style_contracts::style_document::StyleNode<'_>, builder: &ComputedStyleBuilder) -> bool {
         match self {
             PseudoStyleKind::Marker => matches!(
                 builder.Display(),
@@ -271,7 +271,7 @@ impl DocumentStyleEngine {
         current_custom: &NodeCustomPropertiesMap,
         root_style: Option<&ComputedStyle>,
     ) -> Result<Option<ResolvedPseudoOutput>, DocumentStyleError> {
-        let mut trace = browser_tracing::span("style_resolve", "StyleEngine.ResolvePseudoStyle");
+        let mut trace = trace_event::span("style_resolve", "StyleEngine.ResolvePseudoStyle");
         trace.set("node_id", document.Query(index).node.Id() as f64);
         trace.set("pseudo", kind.Id().value() as f64);
         trace.set("rules", rules.rules.len() as f64);
@@ -353,7 +353,7 @@ impl DocumentStyleEngine {
         // Declared before every resolver input so it is dropped after them:
         // its span, opened once the result is ready, covers their teardown.
         let mut inputs_drop = DeferredSpan::default();
-        let setup_trace = browser_tracing::span("style_resolve", "StyleEngine.PseudoStyleSetup");
+        let setup_trace = trace_event::span("style_resolve", "StyleEngine.PseudoStyleSetup");
         let resolver_environment = CascadeEnvironment::new(environment_variables, media);
         let resolver_attribute_source = PersistentAttributeSource::new(document, index, true);
         let resolver_attribute_state = AttributeResolutionState::new();
@@ -433,7 +433,7 @@ impl DocumentStyleEngine {
         collaborators.function_registry = function_registry;
         collaborators.font_metrics = self.font_selector.Resolver();
         let mut interpolation_trace =
-            browser_tracing::span("style_resolve", "StyleEngine.PseudoStyleInterpolations");
+            trace_event::span("style_resolve", "StyleEngine.PseudoStyleInterpolations");
         let subject = animation_subject.map(|index| document.Query(index));
         let animation_samples = subject.map(|view| view.AnimationStyles());
         interpolation_trace.set(
@@ -476,7 +476,7 @@ impl DocumentStyleEngine {
         // StyleResolver.ResolveElement span nests here) and the return of its
         // output, so the parent span's remaining self time is attributable.
         let resolver_trace =
-            browser_tracing::span("style_resolve", "StyleEngine.PseudoStyleResolver");
+            trace_event::span("style_resolve", "StyleEngine.PseudoStyleResolver");
         let resolved = rule_sets.ResolveStyle(
             self.resolver.as_ref(),
             self.matching.as_ref(),
@@ -491,7 +491,7 @@ impl DocumentStyleEngine {
         let result = match resolved {
             Ok(output) => {
                 let mut take_trace =
-                    browser_tracing::span("style_resolve", "StyleEngine.PseudoStyleTakeStyle");
+                    trace_event::span("style_resolve", "StyleEngine.PseudoStyleTakeStyle");
                 let metrics = &output.metrics;
                 self.text_link_colors.Merge(metrics);
                 self.translated_rule_shadow_stats.translated_collector_calls +=
@@ -547,7 +547,7 @@ impl DocumentStyleEngine {
                 }
                 drop(take_trace);
                 if !has_nested_marker && !kind.IsNestedMarker() {
-                    let mut reuse_trace = browser_tracing::span(
+                    let mut reuse_trace = trace_event::span(
                         "style_resolve",
                         "StyleEngine.PseudoStyleReuseCached",
                     );
@@ -570,7 +570,7 @@ impl DocumentStyleEngine {
                 }
                 let computed_style = unsafe { &*style.Get() };
                 {
-                    let _cache_trace = browser_tracing::span(
+                    let _cache_trace = trace_event::span(
                         "style_resolve",
                         "StyleEngine.PseudoStyleAddCached",
                     );
@@ -597,7 +597,7 @@ impl DocumentStyleEngine {
                             | PseudoStyleKind::AfterMarker
                     ) && computed_style.ContentPreventsBoxGeneration()));
                 let value = if needs_layout_object {
-                    let _project_trace = browser_tracing::span(
+                    let _project_trace = trace_event::span(
                         "style_resolve",
                         "StyleEngine.PseudoStyleProject",
                     );
@@ -606,7 +606,7 @@ impl DocumentStyleEngine {
                         custom_properties: output.custom_properties,
                     })
                 } else {
-                    let _drop_trace = browser_tracing::span(
+                    let _drop_trace = trace_event::span(
                         "style_resolve",
                         "StyleEngine.PseudoStyleDropOutput",
                     );
@@ -615,7 +615,7 @@ impl DocumentStyleEngine {
                     None
                 };
                 {
-                    let _drop_trace = browser_tracing::span(
+                    let _drop_trace = trace_event::span(
                         "style_resolve",
                         "StyleEngine.PseudoStyleDropOutput",
                     );
@@ -678,7 +678,7 @@ impl DocumentStyleEngine {
         root_style: Option<&ComputedStyle>,
     ) -> Result<Option<PseudoElement>, DocumentStyleError> {
         let mut trace =
-            browser_tracing::span("style_resolve", "StyleEngine.ResolveNestedMarkerStyle");
+            trace_event::span("style_resolve", "StyleEngine.ResolveNestedMarkerStyle");
         trace.set("node_id", document.Query(index).node.Id() as f64);
         trace.set("rules", rules.rules.len() as f64);
         let parent = unsafe { &*originating.computed_style_owner.Get() };

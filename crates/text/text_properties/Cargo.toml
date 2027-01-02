@@ -1,0 +1,8 @@
+[package]
+name = "text_properties"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+foundation = { path = "../../base/foundation" }
+icu_properties = "2.3"

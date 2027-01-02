@@ -32,7 +32,7 @@ pub trait StyleQueries {
     fn StyleStats(&self) -> StyleUpdateStats;
 
     // Synchronous lookups can populate caches. A shared view only exposes reads.
-    fn EnsureElement(&mut self, element: dom::Element) -> Result<(), DocumentStyleError>;
+    fn EnsureElement(&mut self, element: style_contracts::Element) -> Result<(), DocumentStyleError>;
     fn FirstLine(
         &mut self,
         document: &StyleDocument,
@@ -149,7 +149,7 @@ pub trait StyleQueries {
 #[inline]
 fn DocumentNeedsStyleUpdate(document: &StyleDocument) -> bool {
     let state = document.GetDirtyTraverser();
-    document.Query(document.Root()).Has(dom::style_document::StyleNodeState::LifecycleDirty)
+    document.Query(document.Root()).Has(style_contracts::style_document::StyleNodeState::LifecycleDirty)
         || state.GlobalInputsChanged()
         || state.HasNodeChanges()
         || state.FontsNeedUpdate()
@@ -161,49 +161,61 @@ impl StyleQueries for DocumentStyleEngine {
         self.last_stats
     }
 
-    fn EnsureElement(&mut self, element: dom::Element) -> Result<(), DocumentStyleError> {
-        let doc = self.AttachedDocument()?;
-        let mut document = self.BorrowForUpdate(&doc)?;
-        self.EnsureElementStyle(&mut *document, element)
+    fn EnsureElement(&mut self, element: style_contracts::Element) -> Result<(), DocumentStyleError> {
+        trace_event::with_provider(self.tracing.clone(), || {
+            let doc = self.AttachedDocument()?;
+            let mut document = self.BorrowForUpdate(&doc)?;
+            self.EnsureElementStyle(&mut *document, element)
+        })
     }
     fn FirstLine(
         &mut self,
         document: &StyleDocument,
         request: crate::FirstLineStyleRequest<'_>,
     ) -> ResolvedStyle {
-        self.ResolveFirstLineStyle(document, request)
+        trace_event::with_provider(self.tracing.clone(), || {
+            self.ResolveFirstLineStyle(document, request)
+        })
     }
     fn Scrollbar(
         &mut self,
         node: u64,
         part: Option<(ScrollbarPart, ScrollbarPartStyleState)>,
     ) -> ResolvedStyle {
-        let doc = self.AttachedDocument()?;
-        let mut document = self.BorrowForUpdate(&doc)?;
-        match part {
-            Some((part, state)) => self.ResolveScrollbarPart(&mut *document, node, part, state),
-            None => self.ResolveScrollCorner(&mut *document, node),
-        }
+        trace_event::with_provider(self.tracing.clone(), || {
+            let doc = self.AttachedDocument()?;
+            let mut document = self.BorrowForUpdate(&doc)?;
+            match part {
+                Some((part, state)) => self.ResolveScrollbarPart(&mut *document, node, part, state),
+                None => self.ResolveScrollCorner(&mut *document, node),
+            }
+        })
     }
     fn PrintPageStyles<'a>(
         &'a mut self,
         document: &'a StyleDocument,
     ) -> Option<Box<dyn IPageStyleResolver + 'a>> {
-        self.BindPrintPageStyles(document)
+        trace_event::with_provider(self.tracing.clone(), || {
+            self.BindPrintPageStyles(document)
+        })
     }
     fn Serialization(
         &mut self,
         document: &StyleDocument,
         operation: SerializationStyleOperation,
     ) -> Result<cssom::CSSInlineStyle, EditingStyleError> {
-        crate::editing_style::QuerySerializationEditingStyle(self, document, operation, None)
+        trace_event::with_provider(self.tracing.clone(), || {
+            crate::editing_style::QuerySerializationEditingStyle(self, document, operation, None)
+        })
     }
     fn Replacement(
         &mut self,
         document: &StyleDocument,
         operation: ReplacementStyleOperation,
     ) -> Result<ReplacementStyleResult, EditingStyleError> {
-        crate::editing_style::QueryReplacementEditingStyle(self, document, operation, None)
+        trace_event::with_provider(self.tracing.clone(), || {
+            crate::editing_style::QueryReplacementEditingStyle(self, document, operation, None)
+        })
     }
     #[cfg(feature = "inspector")]
     fn InspectorRules(
@@ -211,7 +223,9 @@ impl StyleQueries for DocumentStyleEngine {
         document: &StyleDocument,
         index: usize,
     ) -> Result<InspectorRules, DocumentStyleError> {
-        self.InspectorRulesForElement(document, index)
+        trace_event::with_provider(self.tracing.clone(), || {
+            self.InspectorRulesForElement(document, index)
+        })
     }
 
     #[inline]
@@ -232,19 +246,21 @@ impl StyleQueries for DocumentStyleEngine {
         property: CSSPropertyID,
         pixels: f64,
     ) -> Option<crate::queries::CSSInlineDeclarationMutation> {
-        if !self.BelongsTo(document) {
-            return None;
-        }
-        let index = document.FindNodeById(node_id)?;
-        let value =
-            crate::css_values::numeric(pixels, crate::css_primitive_value::UnitType::kPixels);
-        Some(crate::SetInlineCSSPropertyValue(
-            &document.Query(index).node.InlineStyle(),
-            property,
-            value,
-            document.Query(document.Root()).DocumentInfo().mode
-                == dom::persistent_document::CompatibilityMode::kNoQuirks,
-        ))
+        trace_event::with_provider(self.tracing.clone(), || {
+            if !self.BelongsTo(document) {
+                return None;
+            }
+            let index = document.FindNodeById(node_id)?;
+            let value =
+                crate::css_values::numeric(pixels, crate::css_primitive_value::UnitType::kPixels);
+            Some(crate::SetInlineCSSPropertyValue(
+                &document.Query(index).node.InlineStyle(),
+                property,
+                value,
+                document.Query(document.Root()).DocumentInfo().mode
+                    == style_contracts::values::CompatibilityMode::kNoQuirks,
+            ))
+        })
     }
     #[inline]
     fn IsDetached(&self) -> bool {

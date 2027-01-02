@@ -5,7 +5,8 @@ use tokenizer::token::TokenType;
 use tokenizer::tokenizer::HTMLTokenizer;
 use tokenizer::segmented_string::SegmentedString;
 use tokenizer::tags::{html_names::HTMLTag, LookupHtmlTag};
-use foundation::{text_codec::TextEncoding, BlinkString};
+use foundation::BlinkString;
+use text_codec::TextEncoding;
 use std::{ops::ControlFlow, pin::Pin};
 
 pub(crate) struct HTMLMetaCharsetParser {

@@ -78,8 +78,8 @@ fn ExtractCharset(mut value: &str) -> Option<&str> {
 // cpp: html/parser/html_parser_idioms.cc:380-411
 pub fn EncodingFromMetaAttributes(
     attributes: &[super::token::Attribute],
-) -> Option<foundation::text_codec::TextEncoding> {
-    use foundation::text_codec::TextEncoding;
+) -> Option<text_codec::TextEncoding> {
+    use text_codec::TextEncoding;
     let get = |name: &str| {
         attributes
             .iter()

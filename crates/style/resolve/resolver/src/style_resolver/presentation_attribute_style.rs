@@ -297,7 +297,7 @@ impl<'d> StyleResolver<'d, '_> {
         // aspect-ratio only (html_element.cc:1104-1131).
         let dimension = |value: &str| {
             if element_name == "canvas" {
-                dom::html_parser_idioms::ParseHTMLNonNegativeInteger(value).map(f64::from)
+                style_contracts::html_parser_idioms::ParseHTMLNonNegativeInteger(value).map(f64::from)
             } else {
                 HTMLAbsoluteDimension(value)
             }
@@ -317,7 +317,7 @@ impl<'d> StyleResolver<'d, '_> {
     // and remain subject to the author cascade.
     fn CollectPictureSourceStyle(
         &self,
-        source: dom::style_document::StyleNode<'_>,
+        source: style_contracts::style_document::StyleNode<'_>,
         properties: &CSSPropertyValueSetRuleHandle,
     ) {
         let width = source.FindAttribute("width").map(|a| a.value.as_str());
@@ -626,7 +626,7 @@ impl<'d> StyleResolver<'d, '_> {
                 }
                 "size" => {
                     if let Some(keyword) =
-                        dom::persistent_document::CssValueFromFontSizeNumber(value.as_bytes())
+                        style_contracts::values::CssValueFromFontSizeNumber(value.as_bytes())
                     {
                         self.SetLonghandProperty(properties, CSSPropertyID::kFontSize, keyword);
                     }
@@ -1065,7 +1065,7 @@ impl<'d> StyleResolver<'d, '_> {
     fn CreatePresentationAttributeStyle(
         &self,
         element: usize,
-        source: Option<dom::style_document::StyleNode<'_>>,
+        source: Option<style_contracts::style_document::StyleNode<'_>>,
     ) -> Option<RulePropertySetRef> {
         let view = self.document.Query(element);
         let node = view.node;
@@ -1424,17 +1424,17 @@ pub(super) struct PresentationAttributeCacheEntry {
 struct PresentationAttributeCacheKey<'k> {
     namespace: DOMNamespace,
     tag_name: &'k str,
-    attributes: &'k [dom::persistent_document::DOMAttribute],
+    attributes: &'k [style_contracts::values::DOMAttribute],
     direction: Option<TextDirection>,
     outermost_svg: bool,
 }
 
-fn IsStyleAttribute(attribute: &dom::persistent_document::DOMAttribute) -> bool {
+fn IsStyleAttribute(attribute: &style_contracts::values::DOMAttribute) -> bool {
     attribute.namespace_uri.is_empty() && attribute.local_name == "style"
 }
 
 impl PresentationAttributeCacheKey<'_> {
-    fn KeyAttributes(&self) -> impl Iterator<Item = &dom::persistent_document::DOMAttribute> {
+    fn KeyAttributes(&self) -> impl Iterator<Item = &style_contracts::values::DOMAttribute> {
         self.attributes.iter().filter(|attribute| !IsStyleAttribute(attribute))
     }
 

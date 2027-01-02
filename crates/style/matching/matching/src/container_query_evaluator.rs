@@ -41,7 +41,7 @@ pub fn ApplyContainerUnitDependencies(unit_flags: u32, result: &mut MatchResult)
 mod tests {
     use super::*;
     use crate::style_request::ComputedStyleHandle;
-    use dom::persistent_document::{DOMNamespace, DOMNodeType};
+    use style_contracts::values::{DOMNamespace, DOMNodeType};
     use foundation::{Persistent, String};
     use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
     use layout_style::style::computed_style_constants::PseudoId;
@@ -175,12 +175,12 @@ mod tests {
         let light = node_with_id(document, "light");
         let unslotted = node_with_id(document, "unslotted");
         let shadow =
-            document.AttachShadowRoot(host, dom::persistent_document::DOMShadowRootMode::kOpen);
+            document.AttachShadowRoot(host, style_contracts::values::DOMShadowRootMode::kOpen);
         let container = document.CreateElementDefault(DOMNamespace::kHTML, "section".into());
         let slot = document.CreateElement(
             DOMNamespace::kHTML,
             "slot".into(),
-            vec![dom::persistent_document::DOMAttribute {
+            vec![style_contracts::values::DOMAttribute {
                 local_name: "name".into(),
                 value: "named".into(),
                 ..Default::default()

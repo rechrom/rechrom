@@ -127,7 +127,7 @@ impl<'a> DocumentQuery<'a> {
     ) -> Option<foundation::Persistent<layout_style::style::counter_style::CounterStyle>> {
         let styles = self.0.counter_styles.as_ref()?;
         let root = self.0.StyleTreeScopeRoot(scope)?;
-        styles.FindCounterStyle(self.0.LiveNodeAt(root), name)
+        styles.FindCounterStyle(self.0, root, name)
     }
 }
 

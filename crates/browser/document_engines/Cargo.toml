@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+browser_tracing = { path = "../../base/tracing" }
 animation = { path = "../../animation/animation" }
 document = { path = "../document/document" }
 dom = { path = "../../dom/dom" }

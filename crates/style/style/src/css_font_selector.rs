@@ -3,7 +3,7 @@
 //! providers own font lookup. Each document tracks its own need for a retry.
 #![allow(non_snake_case)]
 use crate::resolver::style_builder::FontMetricsResolver;
-use dom::persistent_document::{DateTimeCustomStyleError, DateTimeCustomStyleTextMetrics};
+use style_contracts::values::{DateTimeCustomStyleError, DateTimeCustomStyleTextMetrics};
 use font_contracts::description::{FontDescription, FontMetrics};
 use font_contracts::{IFontMetricsEngine, ITextMeasurementEngine, StyleFontResult};
 use layout_style::style::computed_style::ComputedStyle;

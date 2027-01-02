@@ -2,8 +2,8 @@
 //! CustomStyleForLayoutObject for the UA shadow elements of text controls.
 //! One lookup identifies the host for inheritance and the custom style to
 //! apply after resolution. The indices live only for this recalc step.
-use dom::style_document::{StyleNodeState, StyleRelation};
-use dom::{persistent_document::DOMNamespace, style_document::IStyleDocument};
+use style_contracts::style_document::{StyleNodeState, StyleRelation};
+use style_contracts::{values::DOMNamespace, style_document::IStyleDocument};
 use layout_style::{css::white_space::EWhiteSpace, style::computed_style::ComputedStyleBuilder};
 use style_values::{EDisplay, EOverflow, EOverflowWrap, EScrollbarWidth, EUserModify, EUserSelect};
 
@@ -119,11 +119,11 @@ pub fn AdjustStyleForEditingValues(builder: &mut ComputedStyleBuilder) {
     }
 }
 
-use dom::persistent_document::{
+use style_contracts::values::{
     CompatibilityMode, DOMNodeType, DOMShadowRootMode, DateTimeCustomStyleError,
     DateTimeCustomStyleTextMetrics,
 };
-use dom::style_document::{ImageFallbackPart, StyleNodeView};
+use style_contracts::style_document::{ImageFallbackPart, StyleNodeView};
 use foundation::{AtomicString, Persistent};
 use layout_style::style::{
     computed_style::ComputedStyle,

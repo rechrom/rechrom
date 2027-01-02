@@ -6,8 +6,8 @@
 //! ChildNeedsStyleRecalc paths it must enter.
 #![allow(non_snake_case)]
 use cssom::css_style_sheet::CSSStyleSheet;
-use dom::{
-    persistent_document::{CompatibilityMode, DOMNodeType, StyleChangeType},
+use style_contracts::{
+    values::{CompatibilityMode, DOMNodeType, StyleChangeType},
     style_state::StyleChange,
     style_document::StyleDocument,
 };

@@ -15,6 +15,7 @@ pub(crate) fn start_sampler(
                 loop {
                     {
                         let report = browser_app::MemoryReport::sample(&scope, &provider);
+                        let report = report.view();
                         let json = serde_json::json!({
                             "global": report.captured_heap, "instance": report.heap, "platform": report.platform,
                         });

@@ -1,0 +1,10 @@
+[package]
+name = "icu_break"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+icu_text = { path = "../icu_text" }
+icu_properties = "2"
+icu_segmenter = "2"
+unicode-segmentation = "1.13"

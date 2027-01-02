@@ -29,6 +29,7 @@
 #![allow(non_snake_case)]
 
 mod control;
+mod encoding;
 mod input;
 
 use dom::persistent_document::DOMInputType;
@@ -92,7 +93,7 @@ impl IFormDataEngine for FormDataEngine {
                 break;
             }
         }
-        let mut data = FormData::WithEncoding(input.encoding);
+        let mut data = encoding::EntryList(input.encoding);
         for &control in input.controls {
             let Some(i) = d.FindNodeById(control) else {
                 continue;

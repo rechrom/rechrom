@@ -2,36 +2,7 @@
 //! Chromium settings.json5:118-125,559-565; document.h:2062-2064;
 //! document.cc:8367-8415 / html_meta_element.cc TextScaleMetaChanged callers.
 use super::*;
-/// Settings read by Style. The document owns the only live copy.
-pub struct StyleSettings {
-    pub select_source_features: DOMSelectSourceFeatures,
-    pub default_font_size: f32,
-    pub default_fixed_font_size: f32,
-    pub text_areas_are_resizable: bool,
-    pub scripting_enabled: bool,
-    pub minimum_logical_font_size: i32,
-    pub accessibility_scale_factor: f64,
-    text_scale_meta_present: bool,
-}
-impl Default for StyleSettings {
-    fn default() -> Self {
-        Self {
-            select_source_features: Default::default(),
-            default_font_size: 16.,
-            default_fixed_font_size: 13.,
-            text_areas_are_resizable: true,
-            scripting_enabled: false,
-            minimum_logical_font_size: 0,
-            accessibility_scale_factor: 1.0,
-            text_scale_meta_present: false,
-        }
-    }
-}
-impl StyleSettings {
-    pub fn TextScaleMetaTagPresent(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::TextScaleMetaTagEnabled() && self.text_scale_meta_present
-    }
-}
+pub use style_contracts::values::StyleSettings;
 impl PersistentDocument {
     pub fn StyleSettings(&self) -> &StyleSettings {
         &self.style_settings

@@ -458,7 +458,7 @@ fn RetainLazyInlineProperties(
 ) -> cssom::CSSInlineStyle {
     let serialized = properties.clone();
     let style = cssom::CSSInlineStyle::FromLazySource(move || {
-        let mut serialize = browser_tracing::span("style", "CSSOM.SerializeInlineStyle");
+        let mut serialize = trace_event::span("style", "CSSOM.SerializeInlineStyle");
         serialize.set("properties", serialized.PropertyCount() as f64);
         crate::parsed_style_sheet::SerializeProperties(&serialized)
     });
@@ -499,7 +499,7 @@ fn ResolveInlineStyleInternal(
     mode: crate::parser::css_parser_mode::CSSParserMode,
     context: Option<&crate::DocumentCSSOMContext>,
 ) -> Rc<ParsedInlineStyle> {
-    let mut trace = browser_tracing::span("style_parser", "StyleResolver.ParseInlineStyle");
+    let mut trace = trace_event::span("style_parser", "StyleResolver.ParseInlineStyle");
     if let Some(parsed) = style
         .ParsedBacking::<ParsedInlineStyle>()
         .filter(|p| p.mode == mode)
@@ -673,7 +673,7 @@ pub fn SetInlineCSSText(
     standard_mode: bool,
     context: Option<&crate::DocumentCSSOMContext>,
 ) -> CSSInlineDeclarationMutation {
-    let mut trace = browser_tracing::span("style", "CSSOM.SetInlineCSSText");
+    let mut trace = trace_event::span("style", "CSSOM.SetInlineCSSText");
     trace.set("source_bytes", text.len() as f64);
     let mode = context.map_or_else(|| InlineParserMode(standard_mode), |c| c.InlineMode());
     let source = foundation::String::FromUtf8(text.as_bytes());
@@ -851,16 +851,16 @@ fn SetInlineCSSPropertyInternal(
 use style_values::{CSSPropertyID};
     // Attribution boundary for AbstractPropertySetCSSStyleDeclaration::
     // SetPropertyInternal (resolve, parse, projection) inside a JS callback.
-    let mut trace = browser_tracing::span("style", "CSSOM.SetInlineProperty");
+    let mut trace = trace_event::span("style", "CSSOM.SetInlineProperty");
     let mode = InlineParserMode(standard_mode);
-    let resolve_trace = browser_tracing::span("style", "CSSOM.ResolveInlineDeclaration");
+    let resolve_trace = trace_event::span("style", "CSSOM.ResolveInlineDeclaration");
     let parsed = source_context.map_or_else(
         || ResolveInlineStyle(style, mode),
         |context| ResolveInlineStyleWithContext(style, context),
     );
     let mut properties = parsed.properties.MutableCopy();
     drop(resolve_trace);
-    let parse_trace = browser_tracing::span("style", "CSSOM.ParseInlineValue");
+    let parse_trace = trace_event::span("style", "CSSOM.ParseInlineValue");
     let result = if value.empty() {
         let removed = if id == CSSPropertyID::kVariable {
             properties.RemoveProperty(custom_name.expect("actual custom property name"), None)
@@ -918,7 +918,7 @@ use style_values::{CSSPropertyID};
         }
     };
     drop(parse_trace);
-    let _retain_trace = browser_tracing::span("style", "CSSOM.RetainInlineDeclaration");
+    let _retain_trace = trace_event::span("style", "CSSOM.RetainInlineDeclaration");
     trace.set(
         "changed",
         if result >= SetResult::kModifiedExisting {

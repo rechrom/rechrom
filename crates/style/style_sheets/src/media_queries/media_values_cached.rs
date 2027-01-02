@@ -280,7 +280,7 @@ impl MediaValuesCached {
 }
 impl MediaValues for MediaValuesCached {
     // cpp: media_values_cached.cc:293-295.
-    fn GetDocument(&self) -> Option<&dom::style_document::StyleDocument> {
+    fn GetDocument(&self) -> Option<&style_contracts::style_document::StyleDocument> {
         None
     }
     // cpp: css_length_resolver.cc:24-238; media_values_cached.cc:105-218.

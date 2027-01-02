@@ -41,7 +41,7 @@ instead of preserving obsolete wording.
 ```text
 URL / input
   -> Loader      loader (facade) over network, fetch, decode, parsing and image codecs
-  -> DOM         dom_node, dom, cssom
+  -> DOM         dom_node, dom, cssom, style_contracts
   -> Style       style_*
   -> Layout      layout (facade) over layout_base, layout_*
   -> Paint       prepaint, paint_*
@@ -66,22 +66,25 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 
 | Folder | Packages |
 |---|---|
-| `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `discardable_memory`, `executor`, `skia`, `icu/{icu_text,icu}`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
+| `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `trace_event`, `browser_tracing`, `memory_allocator`, `discardable_memory`, `executor`, `skia`, `icu/{icu_text,icu_break,icu_bidi,text_codec,icu}`, `image_resource`, `navigation_values`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
 | `loader/` | `loader`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `dom_parser`, `html`, `html_scanner`, `tokenizer`, `html_input`, `html_tokens`, `xml_parser`, `resources`, `resource_load`, `document_fetch`, `fetcher`, `url_loader`, `data_url`, `file_url`, `cors`, `http_client`, `http_exchange`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_contracts`, `decoder`, `bitmap`, `document_images`, `image_codec`, `avif_decoder`, `image_decoders` |
-| `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
+| `dom/` | `dom`, `dom_node`, `style_contracts`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `surface_store`, `display_damage`, `aggregator`, `frame_resolution`, `display_scheduler`, `surface_data`, `viz_common` |
 | `renderer/` | `renderer`, `render_contracts`, `occlusion`, `direct_renderer`, `render_pass_planning`, `quad_order`, `software_renderer`, `software_contracts`, `picture_playback`, `pass_filters`, `video_sampling` |
 | `interaction/` | Interaction packages |
 | `animation/` | `animation`, `document_timeline`, `web_animations`, `animation_data`, `css/{css_animation_update,css_animations,transitions,compositor_planning,playback}` |
-| `text/` | `font_contracts`, `font_engine`, `text_break`, `web_font_base`, `web_font` |
+| `text/` | `font_contracts`, `font_engine`, `text_properties`, `text_break`, `web_font_base`, `web_font` |
 | `script/` | `javascript`, `script_runner`, `quickjs`, `quickjs_tools`, `wasm_engine`, `webapi/*` |
 | `graphics/` | `raster/*` (`raster`, `raster_contracts`, `replay/*`, `drag/*`, `image_scaler`, `ui_surface`), `canvas/*`, `gpu/*` |
 | `media/` | `webaudio` (Blink modules/webaudio + platform/audio), `media` (Chromium media/ playback + Blink platform/media WebMediaPlayerImpl) |
 | `platform/` | `platform` (host contracts), `platform_system` (system defaults), `platform_desktop` (shared window backend), `platform_linux`, `platform_macos`, `platform_windows`, `platform_ios`, `platform_android` (native providers), `platform_web` (web canvas host) |
 | `browser/` | the assembly: `browser`, `browser_app`, `browser_profile`, `browser_window`, `browser_ui`, `browser_devtools`, `browser_renderer`, `web_contents`, `browser_inspection`, `url_formatter`, `document`, `document_engines`, `document_contracts`, `document_mutations`, `document_animation`, `animation_events`, `document_scroll`, `scroll_events`, `document_resources`, `document_image`, `event_loop`, `task_queue` |
 
-Engine owners write probes at the source through `browser_tracing`. The
+Engine owners write probes at the source. Style, DOM nodes and the GC use
+`trace_event`. The browser supplies `browser_tracing::TracingProvider` to
+Style at construction. Keep recording, JSON and timeline export in
+`browser_tracing`. The
 browser URLLoader shares a request ID with its optional resource observer.
 At the workspace root, `devtools/` holds two independent crates. `devtools_backend`
 owns CDP sessions and protocol agents. `devtools_client` bundles the HTML,
@@ -589,7 +592,13 @@ downcast the parser services, pipeline or executor. The
 `fetch` and `network` topics), `html_parser` for fragment and SVG-document
 parsing, and the `image_decoders` codec root. `tools/crate_ladder`
 (`loader_three_doors`) checks every package under `crates/loader`.
-The value roots `image_resource` and `navigation_history` live in `base/`.
+The value roots `image_resource` and `navigation_values` live in `base/`.
+The node arena stores immutable navigation metadata and form state contracts.
+`navigation_history` re-exports those values and owns mutable HistoryItems,
+sequences and UUID creation. The DOM facade binds `IDocumentToken::Token` to
+the OS source. The arena keeps lazy token identity and commit observers.
+Memory counters stay in `memory_allocator`. The browser serializes a borrowed
+`MemoryReport::view()`, including the platform's pressure observation.
 `ILoaderEngine` has three doors: `Apply(LoaderMutation) -> Vec<LoaderEffect>`
 for every outside input (each variant cites its Blink call),
 `Update(LoaderUpdate)` for the lifecycle steps that
@@ -613,19 +622,20 @@ keeps the browser navigation callback for ordinary commits. The inspector
 observes document installation on both paths. Loader packages
 never mutate Layout, Paint, tiles, Renderer or native windows.
 
-**DOM** (`dom_node`, `dom`, `cssom`): `dom_node` is the node tree below
-Layout and Style (the Document arena, `dom::Node` / `dom::Element`, DOM
-mutation, event paths, ranges, the SVG shape geometry projections and the
-node facts a LayoutObject reads), so Style and `LayoutObject::GetNode` name
-the real node; it names no Layout package. `dom` sits above Layout,
+**DOM**. The `style_contracts` package defines stable node handles, the borrowed
+style document interface, dirty traversal and computed style publication.
+The `dom_node` package owns the Document arena, mutations, event paths,
+ranges and SVG shape geometry. It implements those queries over the live
+tree. `LayoutObject::GetNode` uses this concrete tree. The `dom` package
 re-exports `dom_node` unchanged (every `dom::...` path still resolves) and
 hosts `LayoutTreeBuilder` (`dom::layout_mapping`, with the
 `DOMLayoutMutations` methods that hand tree and frame updates to the
 `LayoutEngine`) and the image completions that send Layout its image
 catalog (`LayoutMutation::ImagesChanged`). Each text control's cached
 selection is DOM state on its element (TextControlElement); Layout and
-Interaction read it from the Document. Style packages depend on `dom_node` (named
-`dom` in their source). Input is typed DOM/CSSOM mutation; output is
+Interaction read it from the Document. Keep `dom_node` out of the entire
+production Style dependency graph. Tests can use it as a dev-dependency.
+Input is typed DOM/CSSOM mutation. Output is
 retained document state plus the minimal invalidation/mutation facts consumed
 by Page, Style, Layout and script bindings. DOM supplies event-path values
 from its tree/slot owner (per-scope retargeting, closed-root
@@ -737,7 +747,7 @@ on-demand resolution that may populate caches. Edit declarations through CSSOM. 
 resolvers via `IStyleDocumentObserver::DidDetach` during document shutdown.
 Check for work under a shared document borrow before taking exclusive access.
 Keep traversal and element publication on
-[IStyleDocument](crates/dom/dom_node/src/style_document.rs).
+[IStyleDocument](crates/dom/style_contracts/src/style_document.rs).
 Use the same contract for a standalone tree and the full browser pass.
 `Root()` returns only the document node index. `Traverse` returns indices.
 Read document data with `Query(document.Root()).DocumentInfo()` and
@@ -747,7 +757,7 @@ Keep sheet synchronization (`SetStyleSheet`), environmental invalidation
 (`InvalidateStyle`) and pointer targets (`SetUserActionTargets`) explicit.
 Count the data and behavior accessible through returned values when
 reviewing dependencies. Keep document-specific effects inside the host.
-Use the borrowed [style node view](crates/dom/dom_node/src/style_document/node.rs)
+Use the borrowed [style node view](crates/dom/style_contracts/src/style_document/node.rs)
 for selector facts. Read live states on demand. Route node relationships
 through `Traverse`, including control owners, UA shadow parts, focused
 elements and SVG instances. Use `Iter()` for sparse registries.
@@ -785,10 +795,13 @@ Each new document shares these implementations and starts with fresh
 pending changes and caches. Pass the same StyleComponents to
 `DocumentEngines::default_in` for the initial document and
 `default_page_paint` for isolated SVG image documents.
-Use one `StyleEngine::new(source, environment, components, metrics, measurement)` for defaults, selected
+Use one `StyleEngine::new(source, environment, components, metrics, measurement, tracing)` for defaults, selected
 services and successor documents. Bind isolated SVG and staging documents
 through the same weak reference. End document borrows before calling
 `IStyleEngine::RecalcStyle()` and consume its `StyleChangeSet` directly.
+Pass `None` for tracing in a standalone engine, or supply one
+`Rc<dyn ITracingProvider>` for the synchronous pass and on-demand resolution.
+Nested calls restore the previous provider when the call returns.
 Reserve the stack-owned fixture helpers for tests.
 Only `StyleComponents::default()` chooses the normal algorithms.
 Inject optional `Rc<dyn IFontMetricsEngine>` and `Rc<dyn ITextMeasurementEngine>`
@@ -2542,7 +2555,13 @@ host. No GPU playback backend exists yet.
   Style publishes CSSAnimationUpdate values from `css_animation_update`.
   The frame hands them to AnimationEngine. Keep playback, timeline sampling,
   compositor planning and drawing backends outside Style's dependency graph.
-  Foundation and text breaking use `icu_text` for Unicode operations.
+  Foundation uses `icu_text` for Unicode properties, case mapping and bidi
+  classes. Only paragraph consumers need `icu_bidi`. Parsers, script and
+  submission select `text_codec` directly. FormData receives a non-UTF-8
+  encoder through `IFormEncoding` when the entry list is constructed.
+  Keep ICU break iterators and word providers in `icu_break`. Layout supplies
+  `icu_break::count_graphemes` when formatting counters. Style retains the
+  counter description and fallback links independently of segmentation.
   Locale-aware search and the full Intl providers belong to `icu`.
   Style resolves `font-size: math` from the parent's description and
   `IFontMetricsEngine::MathScriptScales`. Layout binds that resolved size
@@ -2599,11 +2618,11 @@ host. No GPU playback backend exists yet.
   (`font_engine::testing` in tests); per-platform modules
   (`font_cache_win`, ...) stay internal and are reached through `system`.
   Trace category: `font_engine` (shape, metrics, fallback and system-query
-  counters). Below it, `text_break` (`crates/text/text_break`, Blink
-  platform/text: break iterators, bidi paragraphs, character properties,
-  hyphenation, LayoutLocale and their Unicode tables) is a Platform root
-  naming only Base roots; font_engine, Layout, DOM and editing name it
-  directly. `tools/crate_ladder` (`font_engine_three_doors`) enforces it.
+  counters). Below it, `text_properties` owns LayoutLocale, hyphenation
+  services and first-strong direction lookup. DOM, Style and `font_contracts`
+  share these primitives directly. The `text_break` platform root assembles
+  them with bidi paragraphs and iterators for shaping, Layout and editing. `tools/crate_ladder`
+  (`font_engine_three_doors`) enforces this direction.
 - **`image_decoders`**: encoded bitmap bytes → bitmap frames shared by `Arc`.
   The optional profile `ImageProvider` creates local decoders for the
   loader, embedded SVG resources and Window/worker Blob decoding. The

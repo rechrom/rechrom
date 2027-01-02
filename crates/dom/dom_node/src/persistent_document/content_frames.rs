@@ -80,7 +80,7 @@ pub trait LazyLoadFrameObserverSource {
     fn DeferLoadUntilNearViewport(
         &self,
         request: crate::frame_owner_loading::FrameOwnerResourceRequest,
-        load_type: navigation_history::FrameLoadType,
+        load_type: navigation_values::FrameLoadType,
     ) -> Result<(), crate::frame_owner_loading::FrameOwnerLoadError>;
 }
 #[derive(Clone)]
@@ -90,10 +90,10 @@ pub struct ContentFrameOwner {
 }
 impl PersistentDocument {
     fn FrameOwnerIndex(&self, owner: crate::Node) -> Result<usize, FrameOwnerError> {
-        if owner.arena_id != self.arena_id {
+        if owner.ArenaId() != self.arena_id {
             return Err(FrameOwnerError::WrongDocument);
         }
-        self.FindNodeById(owner.node_id)
+        self.FindNodeById(owner.Id())
             .ok_or(FrameOwnerError::MissingOwner)
     }
     /// Frame::Initialize, frame.cc:552-560. Creation supplies the real Frame;

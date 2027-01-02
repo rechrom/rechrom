@@ -19,7 +19,7 @@ impl ScriptFetchOptions {
     /// ScriptLoader::PrepareScript and PreloadRequest::Start use the same
     /// fallback when a classic script has no usable charset attribute.
     pub fn ClassicEncoding(document: &dom::Document, charset: Option<&str>) -> &'static str {
-        use foundation::text_codec::TextEncoding;
+        use text_codec::TextEncoding;
         charset.and_then(|label| TextEncoding::for_label(label.as_bytes()))
             .map_or_else(|| document.EncodingName(), TextEncoding::name)
     }

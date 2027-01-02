@@ -924,7 +924,16 @@ fn standalone_host_recalculates_without_a_browser_document() {
         )),
         ..Default::default()
     };
-    let mut engine = DocumentStyleEngine::new(weak, inputs.clone(), components, None, None);
+    #[derive(Default)]
+    struct Probes(Cell<usize>);
+    impl trace_event::ITracingProvider for Probes {
+        fn begin(&self, _: &'static str, name: &'static str) -> Option<trace_event::Recording> {
+            if name == "StyleResolver.ResolveStyle" { self.0.set(self.0.get() + 1); }
+            None
+        }
+    }
+    let probes = Rc::new(Probes::default());
+    let mut engine = DocumentStyleEngine::new(weak, inputs.clone(), components, None, None, Some(probes.clone()));
     let engine: &mut dyn IStyleEngine = &mut engine;
     engine.RecalcStyle().unwrap();
     let width = || {
@@ -939,6 +948,7 @@ fn standalone_host_recalculates_without_a_browser_document() {
             .Pixels()
     };
     assert_eq!(width(), 19.);
+    assert!(probes.0.get() > 0);
     assert_eq!(collections.0.get(), 1);
     let read = source.borrow();
     let sheets = read.StyleSheets();

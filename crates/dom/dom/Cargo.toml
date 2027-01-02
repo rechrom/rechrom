@@ -7,6 +7,7 @@ edition = "2021"
 # LayoutTreeBuilder (`layout_mapping`) and the image completions that write
 # the Document's PaintImage catalog that Layout receives (ImagesChanged).
 [dependencies]
+getrandom = "0.4"
 style_values = { path = "../../base/style_values" }
 dom_node = { path = "../dom_node" }
 browser_tracing = { path = "../../base/tracing" }

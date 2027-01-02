@@ -5,5 +5,6 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+text_codec = { path = "../../../../../base/icu/text_codec" }
 foundation = { path = "../../../../../base/foundation" }
 memory_allocator = { path = "../../../../../base/memory_allocator" }

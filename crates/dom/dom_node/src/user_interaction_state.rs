@@ -1,38 +1,7 @@
 use crate::{node_handle::Element, DOM};
 use foundation::LifecycleInvalidation;
 
-// cpp: dom/user_interaction_state.h:13-22
-// Each slot names the live Element, as Blink's Document holds
-// `Member<Element>` (document.h focused_element_, hover_element_,
-// active_element_).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct UserInteractionState {
-    /// Document::focused_element_.
-    pub focused_element: Option<Element>,
-    /// The focused element while it matches `:focus-visible`.
-    pub focus_visible_element: Option<Element>,
-    /// Document::hover_element_.
-    pub hover_element: Option<Element>,
-    /// Document::active_element_.
-    pub active_element: Option<Element>,
-    /// cpp: ListBoxSelectType::active_selection_end_ together with
-    /// is_in_non_contiguous_selection_. This is present only while a multiple
-    /// listbox is moving its active end without changing selectedness.
-    pub multi_select_focused_option: Option<Element>,
-}
-
-impl UserInteractionState {
-    fn Elements(self) -> [Option<Element>; 5] {
-        [
-            self.focused_element,
-            self.focus_visible_element,
-            self.hover_element,
-            self.active_element,
-            self.multi_select_focused_option,
-        ]
-    }
-}
-
+pub use style_contracts::values::UserInteractionState;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InteractionStateMutation {
     pub state: UserInteractionState,

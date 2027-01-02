@@ -6,11 +6,11 @@
 /// of those locals (resolver inputs, per-element scratch), which no other
 /// span attributes.
 #[derive(Default)]
-pub(super) struct DeferredSpan(Option<browser_tracing::Span>);
+pub(super) struct DeferredSpan(Option<trace_event::Span>);
 
 impl DeferredSpan {
     pub(super) fn Begin(&mut self, category: &'static str, name: &'static str) {
-        self.0 = Some(browser_tracing::span(category, name));
+        self.0 = Some(trace_event::span(category, name));
     }
 }
 
@@ -43,12 +43,12 @@ pub(super) struct RecalcStats {
 }
 
 impl RecalcStats {
-    pub fn Record(&self, update_trace: &mut browser_tracing::Span) {
+    pub fn Record(&self, update_trace: &mut trace_event::Span) {
         update_trace.set(
             "custom_pass_through_nodes",
             self.custom_pass_through_nodes as f64,
         );
-        browser_tracing::instant(
+        trace_event::instant(
             "style",
             "StyleEngine.ResolveReasons",
             &[
@@ -61,7 +61,7 @@ impl RecalcStats {
                 ("ensured", self.resolve_ensured as f64),
             ],
         );
-        browser_tracing::instant(
+        trace_event::instant(
             "style",
             "StyleEngine.CustomPassBase",
             &[
@@ -75,7 +75,7 @@ impl RecalcStats {
                 ("parent", self.custom_pass_rejected_parent as f64),
             ],
         );
-        browser_tracing::instant(
+        trace_event::instant(
             "style",
             "StyleEngine.CustomPassDependencies",
             &[

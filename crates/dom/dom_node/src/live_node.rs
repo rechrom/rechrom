@@ -67,13 +67,6 @@ impl PersistentDocument {
     }
 }
 
-impl crate::Node {
-    /// Dereference the handle against its live Document (Blink's `*node`).
-    pub fn Get(self, document: &PersistentDocument) -> Option<LiveNode<'_>> {
-        document.GetLiveNode(self)
-    }
-}
-
 impl<'a> LiveNode<'a> {
     // Identity.
 

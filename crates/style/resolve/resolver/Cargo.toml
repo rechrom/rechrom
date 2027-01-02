@@ -14,16 +14,14 @@ adjuster = { path = "../adjustment/adjuster" }
 style_computed = { path = "../style_computed" }
 memory_allocator = { path = "../../../base/memory_allocator" }
 style_values = { path = "../../../base/style_values" }
-browser_tracing = { path = "../../../base/tracing" }
+trace_event = { path = "../../../base/trace_event" }
 # ElementRuleCollector and StyleResolver read the live
 # DOM directly, as Blink's read Element. dom/cssom depend on no style_* crate
 # but style_parser.
 cssom = { path = "../../../dom/cssom" }
-# The node tree below Layout (`dom_node`), named `dom` in source; Style no
-# longer sits above Layout through the LayoutTreeBuilder host.
-dom = { package = "dom_node", path = "../../../dom/dom_node" }
+style_contracts = { path = "../../../dom/style_contracts" }
 font_contracts = { path = "../../../text/font_contracts" }
-text_break = { path = "../../../text/text_break" }
+text_properties = { path = "../../../text/text_properties" }
 foundation = { path = "../../../base/foundation" }
 layout_style = { path = "../../../layout/layout_style" }
 layout_style_paint = { path = "../../../layout/layout_style_paint" }
@@ -33,4 +31,6 @@ style_parser = { path = "../../style_parser" }
 style_sheets = { path = "../../style_sheets" }
 
 [dev-dependencies]
+dom = { package = "dom_node", path = "../../../dom/dom_node" }
+icu_break = { path = "../../../base/icu/icu_break" }
 html_parser = { path = "../../../loader/loading/document/parser/html_parser" }

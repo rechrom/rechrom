@@ -5,7 +5,7 @@ use crate::{
     content_frames::LazyLoadFrameObserverSource,
     frame_owner_loading::{FrameOwnerLoadError, FrameOwnerResourceRequest},
     };
-use navigation_history::FrameLoadType;
+use navigation_values::FrameLoadType;
 /// LazyLoadFrameObserver.cc:30-52; Settings.json5:1067-1095. The embedding
 /// supplies NetworkStateNotifier's measured effective type (initially Unknown).
 pub fn IntersectionParams(

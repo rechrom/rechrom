@@ -15,16 +15,16 @@
 // cpp: third_party/blink/renderer/core/css/invalidation/pending_invalidations.h
 // cpp: third_party/blink/renderer/core/css/invalidation/pending_invalidations.cc
 // Node style bits live on dom (Document::SetNeedsStyleInvalidation, ...); Element/Node reads go to the live
-// dom::style_document::StyleDocument (node = arena index). Box retains NodeInvalidationSets
+// style_contracts::style_document::StyleDocument (node = arena index). Box retains NodeInvalidationSets
 // allocation identity across HashMap growth.
 
-use dom::style_document::DirtyType;
-use dom::style_document::StyleRelation;
+use style_contracts::style_document::DirtyType;
+use style_contracts::style_document::StyleRelation;
 use super::element::{HasComputedStyle, IsDocumentNode, IsElementNode};
 use super::invalidation_set::InvalidationLists;
 use super::node_invalidation_sets::{Contains, NodeInvalidationSets};
-use dom::persistent_document::StyleChangeType;
-use dom::style_document::StyleDocument;
+use style_contracts::values::StyleChangeType;
+use style_contracts::style_document::StyleDocument;
 use std::collections::HashMap;
 
 pub type PendingInvalidationMap = HashMap<usize, Box<NodeInvalidationSets>>;

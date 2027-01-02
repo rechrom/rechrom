@@ -6,6 +6,7 @@
 // task runner) through `AnchorFrame`; every navigation, download, ping and
 // Navigation API call goes to the frame's LocalFrameClient.
 
+use ::dom::IDocumentToken as _;
 use super::{
     navigation::{AnchorFrame, AnchorNavigationLookup, AnchorNavigationTarget},
     utils::{self, ParseRelAttribute, ReferrerPolicyForAttribute},

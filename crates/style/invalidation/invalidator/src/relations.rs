@@ -1,7 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Schedule attribute, sibling and :has() invalidations into the selected
 //! traversal. Blink StyleEngine::ClassChangedForElement and related changes.
-use dom::style_document::{StyleNodeState, StyleRelation};
+use style_contracts::style_document::{StyleNodeState, StyleRelation};
 use super::*;
 
 impl StyleInvalidationEngine {
@@ -21,7 +21,7 @@ impl StyleInvalidationEngine {
     ) -> bool {
         let view = document.Query(index);
         let fallback = view.Has(StyleNodeState::ImageFallback);
-        if !fallback && !view.node.IsElement("mpadded", dom::persistent_document::DOMNamespace::kMathML)
+        if !fallback && !view.node.IsElement("mpadded", style_contracts::values::DOMNamespace::kMathML)
         {
             return false;
         }
@@ -252,8 +252,8 @@ impl StyleInvalidationEngine {
                 AddSubtree(document, parent, candidates);
             }
         }
-        if browser_tracing::enabled() && candidates.len().saturating_sub(before) > 32 {
-            browser_tracing::instant_with_text(
+        if trace_event::enabled() && candidates.len().saturating_sub(before) > 32 {
+            trace_event::instant_with_text(
                 "style_invalidation",
                 "StyleRelationInvalidation",
                 document.Query(index).node.Name(),
@@ -667,7 +667,7 @@ impl StyleInvalidationEngine {
         let mut siblings = Vec::new();
         for (sheet_index, (sheet, _)) in context.sheets.previous_sheets.iter().enumerate() {
             let Some(rules) = context.sheets.rules.RuleSetForSheet(sheet) else {
-                browser_tracing::instant(
+                trace_event::instant(
                     "style_invalidation",
                     "StyleHasInvalidationFallback",
                     &[
@@ -685,7 +685,7 @@ impl StyleInvalidationEngine {
                     .scope_pseudo_states
                     .contains(&PseudoType::kPseudoHas)
             {
-                browser_tracing::instant(
+                trace_event::instant(
                     "style_invalidation",
                     "StyleHasInvalidationFallback",
                     &[
@@ -755,7 +755,7 @@ fn DirtyDistributedHost(document: &StyleDocument, host: usize, dirty: &mut HashS
     // element (never removed by script), so one without a slot stays so;
     // e.g. a text control's inner editor value change re-styles nothing.
     if document.Query(shadow_root).ShadowRootMode()
-        == Some(dom::persistent_document::DOMShadowRootMode::kUserAgent)
+        == Some(style_contracts::values::DOMShadowRootMode::kUserAgent)
         && !ShadowTreeHasSlot(document, shadow_root)
     {
         return;

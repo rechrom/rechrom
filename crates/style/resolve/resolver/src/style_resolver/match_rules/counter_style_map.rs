@@ -1,7 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // cpp: core/css/counter_style_map.cc:70-195,254-282.
 use super::*;
-use dom::style_document::IStyleDocument;
 use foundation::MakeGarbageCollected;
 use layout_style::style::counter_style::CounterStyle;
 use std::collections::{HashMap, HashSet};
@@ -169,19 +168,18 @@ impl ScopedRuleCollectionCache {
 // need an entry. Each computed map already links its nearest ancestor.
 struct CounterStyleMaps(HashMap<usize, Rc<CounterStyleMap>>);
 
-impl dom::style_state::ICounterStyleResolver for CounterStyleMaps {
+impl style_contracts::style_state::ICounterStyleResolver for CounterStyleMaps {
     fn FindCounterStyle(
         &self,
-        root: dom::LiveNode<'_>,
+        document: &style_contracts::style_document::StyleDocument,
+        mut scope: usize,
         name: &AtomicString,
     ) -> Option<Persistent<CounterStyle>> {
-        let document = root.GetDocument();
-        let mut scope = root.Index();
         loop {
             if let Some(map) = self.0.get(&scope) {
                 return map.Find(name).cloned();
             }
-            scope = document.TreeScopeRoot(document.Traverse(scope, dom::style_document::StyleRelation::ShadowHost).First()?);
+            scope = document.TreeScopeRoot(document.Traverse(scope, style_contracts::style_document::StyleRelation::ShadowHost).First()?);
         }
     }
 }
@@ -191,7 +189,7 @@ impl ScopedRuleCollectionCache {
         self: &Rc<Self>,
         document: &StyleDocument,
         author: &Rc<Vec<ActiveStyleSheetRuleSet>>,
-    ) -> Option<Rc<dyn dom::style_state::ICounterStyleResolver>> {
+    ) -> Option<Rc<dyn style_contracts::style_state::ICounterStyleResolver>> {
         let root = document.Root();
         let mut maps = HashMap::new();
         for sheet in author.iter().filter(|s| !s.rule_set.CounterStyleRules().is_empty()) {
@@ -222,7 +220,7 @@ fn CounterStylesForScope(
                 collections.push(collection);
             }
         }
-        current = document.Traverse(root, dom::style_document::StyleRelation::ShadowHost).First().map(|host| document.TreeScopeRoot(host));
+        current = document.Traverse(root, style_contracts::style_document::StyleRelation::ShadowHost).First().map(|host| document.TreeScopeRoot(host));
     }
     collections.into_iter().rev()
         .fold(None, |parent, scope| Some(scope.CounterStyles(parent)))

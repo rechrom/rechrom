@@ -3,7 +3,7 @@
 //! StyleRecalcContext and container-query re-entry).
 #![allow(non_snake_case)]
 use super::controls::TextControlInnerElement;
-use dom::style_document::StyleNodeState;
+use style_contracts::style_document::StyleNodeState;
 use super::*;
 use ::recalc::{
     engine::StyleRecalcContext,
@@ -75,8 +75,8 @@ impl DocumentStyleEngine {
         ensure_target: Option<usize>,
         active: &ActiveStyleUpdate,
         invalidation: &StyleInvalidation,
-        invalidation_trace: browser_tracing::Span,
-        update_trace: &mut browser_tracing::Span,
+        invalidation_trace: trace_event::Span,
+        update_trace: &mut trace_event::Span,
     ) -> Result<StyleUpdateImpact, DocumentStyleError> {
         let StyleInvalidation {
             root,
@@ -101,9 +101,9 @@ impl DocumentStyleEngine {
                 "production-resolver-rule-set-bundle",
             ))?;
         drop(invalidation_trace);
-        let mut recalc_trace = browser_tracing::span("style", "StyleEngine.RecalcStyle");
+        let mut recalc_trace = trace_event::span("style", "StyleEngine.RecalcStyle");
         recalc_trace.set("visit_marks", root.marked as f64);
-        let recalc_setup_trace = browser_tracing::span("style", "StyleEngine.RecalcSetup");
+        let recalc_setup_trace = trace_event::span("style", "StyleEngine.RecalcSetup");
         let mut recalc_visited_nodes = 0usize;
         // The cache owns a bounded set of immutable preparation records, each
         // validated against the exact RuleSet inputs of a request. Like
@@ -499,7 +499,7 @@ impl DocumentStyleEngine {
                         counters.resolve_ensured += reason_ensured as usize;
                         stats.resolved_nodes += 1;
                         let prepare_trace =
-                            browser_tracing::span("style", "StyleEngine.PrepareResolverInputs");
+                            trace_event::span("style", "StyleEngine.PrepareResolverInputs");
                         let incremental_style = incremental_style_candidates.contains(&index)
                             && ensure_target.is_none()
                             && !inherited
@@ -825,13 +825,13 @@ impl DocumentStyleEngine {
                         // cpp: MatchResult::SetHasPseudoElementStyle and
                         // StyleResolver::ApplyBaseStyleNoCache (1928). Public pseudo bits
                         // describe matched rules, independently of generated boxes.
-                        let mut generated_pseudo_trace = browser_tracing::span(
+                        let mut generated_pseudo_trace = trace_event::span(
                             "style_resolve",
                             "StyleEngine.ResolveGeneratedPseudos",
                         );
                         generated_pseudo_trace.set("node_id", node.Id() as f64);
                         let mut pseudo_match_trace =
-                            browser_tracing::span("style", "StyleEngine.MatchGeneratedPseudoRules");
+                            trace_event::span("style", "StyleEngine.MatchGeneratedPseudoRules");
                         let element_scope = document.TreeScopeRoot(
                             document.Traverse(index, StyleRelation::CorrespondingSVGElement).First().unwrap_or(index),
                         );
@@ -883,7 +883,7 @@ impl DocumentStyleEngine {
                         pseudo_match_trace.set("collect_rules_calls", pseudo_rules.len() as f64);
                         drop(pseudo_match_trace);
                         let adjust_trace =
-                            browser_tracing::span("style", "StyleEngine.AdjustResolvedStyle");
+                            trace_event::span("style", "StyleEngine.AdjustResolvedStyle");
                         // MatchResult carries generated and highlight pseudo bits.
                         // Merge those typed flags with the pseudo styles resolved
                         // below without replacing either source of metadata.
@@ -917,7 +917,7 @@ impl DocumentStyleEngine {
                         // HTMLInputElement::AdjustStyle -> RangeInputType::AdjustStyle,
                         // html_input_element.cc:2571-2573; range_input_type.cc:296-299.
                         if node.InputType()
-                            == Some(dom::persistent_document::DOMInputType::kRange)
+                            == Some(style_contracts::values::DOMInputType::kRange)
                         {
                             layout_style::style::range_input_style::AdjustRangeInputStyle(
                                 &mut builder,
@@ -966,10 +966,10 @@ impl DocumentStyleEngine {
                             let metrics = self.font_selector.TextMeasurement();
                             super::controls::AdjustControlStyle(
                                 document, index, element_view, style,
-                                metrics.as_ref().map(|m| m as &dyn dom::persistent_document::DateTimeCustomStyleTextMetrics),
+                                metrics.as_ref().map(|m| m as &dyn style_contracts::values::DateTimeCustomStyleTextMetrics),
                                 media.device_pixel_ratio,
                             ).map_err(|error| match error {
-                                dom::persistent_document::DateTimeCustomStyleError::FontPending => DocumentStyleError::FontPending,
+                                style_contracts::values::DateTimeCustomStyleError::FontPending => DocumentStyleError::FontPending,
                                 _ => DocumentStyleError::Unsupported("date-time-native-custom-style"),
                             })?
                         };
@@ -978,7 +978,7 @@ impl DocumentStyleEngine {
                         // cc:22-127. Native UA class identity supplies the host;
                         // this runs before equality/diff and attachment, using
                         // the same parent and SelectType option-style owners.
-                        if element_view.SelectPartKind() == Some(dom::persistent_document::DOMSelectUAPartKind::MenuListInner) {
+                        if element_view.SelectPartKind() == Some(style_contracts::values::DOMSelectUAPartKind::MenuListInner) {
                             let owner = document.Traverse(index, StyleRelation::SelectPartOwner)
                                 .First().expect("menu list inner has a select owner");
                             let select = document.Query(owner);
@@ -1068,7 +1068,7 @@ impl DocumentStyleEngine {
                             resolved.has_explicit_inheritance =
                                 Some(final_style.HasExplicitInheritance());
                             resolved.SetComputedStyleOwner(style.clone());
-                            let compare_trace = browser_tracing::span(
+                            let compare_trace = trace_event::span(
                                 "style_diff",
                                 "StyleEngine.CompareResolvedStyle",
                             );
@@ -1110,8 +1110,8 @@ impl DocumentStyleEngine {
                                     (old.Display() == EDisplay::kNone) != own_none
                                 });
                             drop(compare_trace);
-                            if browser_tracing::enabled() {
-                                browser_tracing::instant(
+                            if trace_event::enabled() {
+                                trace_event::instant(
                                     "style_diff",
                                     "StylePropagation",
                                     &[
@@ -1191,7 +1191,7 @@ impl DocumentStyleEngine {
                             // (or on) a scroll container, or the document
                             // element, with a scroll-marker-group
                             // (element.cc:10918-10923,10976-10980).
-                            let mut pseudo_elements_trace = browser_tracing::span(
+                            let mut pseudo_elements_trace = trace_event::span(
                                 "style_resolve",
                                 "StyleEngine.ResolvePseudoElementStyles",
                             );
@@ -1363,7 +1363,7 @@ impl DocumentStyleEngine {
                             signature.style_complete = true;
                             signature.variable_dependencies = variable_dependencies.map(Rc::new);
                             pending_matches.insert(index, signature);
-                            let mut finalize_trace = browser_tracing::span(
+                            let mut finalize_trace = trace_event::span(
                                 "style_resolve",
                                 "StyleEngine.FinalizeResolvedStyle",
                             );
@@ -1371,7 +1371,7 @@ impl DocumentStyleEngine {
                             // again after cache population so pseudo content changes
                             // participate in the computed style public-pseudo difference.
                             let final_difference = {
-                                let _diff_trace = browser_tracing::span(
+                                let _diff_trace = trace_event::span(
                                     "style_diff",
                                     "ComputedStyle.ComputeFinalDifference",
                                 );
@@ -1387,7 +1387,7 @@ impl DocumentStyleEngine {
                                     )
                                 }
                             };
-                            let equality_trace = browser_tracing::span(
+                            let equality_trace = trace_event::span(
                                 "style_diff",
                                 "StyleEngine.FinalizeEquality",
                             );
@@ -1433,7 +1433,7 @@ impl DocumentStyleEngine {
                             finalize_trace
                                 .set("difference", final_difference as u8 as f64);
                             child_explicit = !equal;
-                            let mut custom_trace = browser_tracing::span(
+                            let mut custom_trace = trace_event::span(
                                 "style_resolve",
                                 "StyleEngine.FinalizeCustomProperties",
                             );
@@ -1541,7 +1541,7 @@ impl DocumentStyleEngine {
             } else if let Some((resolved, visual_impact)) = resolved_to_commit {
                 // `style_commit` / `style_diff` trace categories outlive their former crates.
                 let _commit_trace =
-                    browser_tracing::span("style_commit", "StyleEngine.CommitResolvedStyle");
+                    trace_event::span("style_commit", "StyleEngine.CommitResolvedStyle");
                 if let Some(animations) = self
                     .css_animations
                     .first_mut()
@@ -1606,7 +1606,7 @@ impl DocumentStyleEngine {
         recalc_trace.set("visited_nodes", recalc_visited_nodes as f64);
         recalc_trace.set("children_probed", walk.children_probed as f64);
         recalc_trace.set("resolved_nodes", stats.resolved_nodes as f64);
-        let _recalc_finish_trace = browser_tracing::span("style", "StyleEngine.RecalcFinish");
+        let _recalc_finish_trace = trace_event::span("style", "StyleEngine.RecalcFinish");
         if foundation::WEB_MODULES.svg.is_some() && ensure_target.is_none() {
             self.PublishSVGResourceStyles(
                 document_owner,

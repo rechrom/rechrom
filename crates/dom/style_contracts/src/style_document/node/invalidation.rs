@@ -2,27 +2,8 @@
 //! Blink node.h:640-646,744-765 and node.cc:1460-1487,1687-1720.
 //! Every style host uses the node's own bits. The dirty traverser owns
 //! scheduling because only it can relate a node to its ancestor chain.
-use super::{NodeSource, StyleNode};
-use crate::persistent_document::{ResolvedNodeStyle, StyleChangeType};
 use crate::style_document::{StyleDirtyTraverser, StyleRelation};
-
-impl<'a> StyleNode<'a> {
-    #[inline]
-    pub fn SelectorFilterRevisions(self) -> (u64, u64) {
-        match self.0 {
-            NodeSource::Live(n) => n.SelectorFilterRevisions(),
-            NodeSource::Stored(_) => (u64::MAX, u64::MAX),
-        }
-    }
-
-    #[inline]
-    pub fn ResourceInvalidatedStyle(self) -> Option<&'a ResolvedNodeStyle> {
-        match self.0 {
-            NodeSource::Live(n) => n.ResourceInvalidatedStyle(),
-            NodeSource::Stored(_) => None,
-        }
-    }
-}
+use crate::values::StyleChangeType;
 
 impl<'a> StyleDirtyTraverser<'a> {
     // Node::SetNeedsStyleRecalc. Subsequent requests can only widen the change.

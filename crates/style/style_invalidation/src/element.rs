@@ -1,13 +1,13 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Blink Node/Element reads used by PendingInvalidations, StyleInvalidator and
 // InvalidationSet::InvalidatesElement, read in place from the live
-// dom::style_document::StyleDocument (node = arena index). dom has no Blink-named method for
+// style_contracts::style_document::StyleDocument (node = arena index). dom has no Blink-named method for
 // these yet; each helper names the Blink method it stands for. Nothing is
 // copied or retained between calls.
 
-use dom::style_document::StyleRelation;
-use dom::persistent_document::{CompatibilityMode, DOMAttribute, DOMNodeType};
-use dom::style_document::StyleDocument;
+use style_contracts::style_document::StyleRelation;
+use style_contracts::values::{CompatibilityMode, DOMAttribute, DOMNodeType};
+use style_contracts::style_document::StyleDocument;
 use foundation::AtomicString;
 
 // cpp: third_party/blink/renderer/core/dom/node.h:405-407 IsElementNode

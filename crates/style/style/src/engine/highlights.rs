@@ -134,7 +134,7 @@ impl DocumentStyleEngine {
             return Ok(ordinary_style.clone());
         }
         let mut highlight_trace =
-            browser_tracing::span("style_resolve", "StyleEngine.ResolveHighlightStyles");
+            trace_event::span("style_resolve", "StyleEngine.ResolveHighlightStyles");
         highlight_trace.set("requests", requests.len() as f64);
         let mut highlight_builder = ComputedStyleBuilder::from_style(originating_style);
         // Keep every produced style rooted until the

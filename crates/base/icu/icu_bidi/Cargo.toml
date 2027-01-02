@@ -1,0 +1,9 @@
+[package]
+name = "icu_bidi"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+icu_text = { path = "../icu_text" }
+icu_properties = "2"
+unicode-bidi = "0.3.18"

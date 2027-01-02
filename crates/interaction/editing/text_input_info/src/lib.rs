@@ -7,6 +7,7 @@
 //! Widget-facing text control queries. A hit precedes focus. Only a full
 //! snapshot needs to retain the field's UTF-16 value beyond this call.
 #![allow(non_snake_case)]
+use ::dom::IDocumentToken as _;
 use interaction_editing_core::core::editing::editing_owners::{
     InteractionDocument, ReadNode, SelectionState,
 };

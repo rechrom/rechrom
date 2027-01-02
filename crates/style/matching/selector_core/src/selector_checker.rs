@@ -32,7 +32,7 @@
 // through the SelectorDocument (Element::GetDocument()) as Blink reads Element.
 #![allow(non_snake_case, non_camel_case_types)]
 
-use dom::style_document::{StyleNodeState, StyleRelation};
+use style_contracts::style_document::{StyleNodeState, StyleRelation};
 use crate::check_pseudo_has::{
     CheckPseudoHasArgumentContext, CheckPseudoHasArgumentTraversalIterator,
     CheckPseudoHasCacheScope, CheckPseudoHasCacheScopeContext,
@@ -484,7 +484,7 @@ impl<'d> SelectorChecker<'d> {
             std::env::var_os("BROWSER_PROFILE_STYLE_RULES").is_some_and(|value| value == "1")
         }))
         .then(|| {
-            let mut trace = browser_tracing::span("style_match", "SelectorChecker.NthIndex");
+            let mut trace = trace_event::span("style_match", "SelectorChecker.NthIndex");
             trace.set("siblings", siblings.len() as f64);
             trace.set("filtered", list.is_some() as u8 as f64);
             trace.set("kind", kind as u32 as f64);

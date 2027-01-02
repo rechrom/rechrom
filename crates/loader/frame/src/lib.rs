@@ -1,6 +1,7 @@
 //! One navigation loop and client per LocalFrame.
 #![allow(non_snake_case)]
 
+mod javascript_url;
 mod loader;
 mod navigation;
 
@@ -9,7 +10,8 @@ pub use frame_contracts::{
     LocalFrameClient, ProvisionalFrameOwner, ProvisionalNavigation,
 };
 pub use load_loop::loader_engine_with_document;
-pub use loader::{AboutDocumentSource, DecodeJavaScriptURL, FrameLoader};
+pub use javascript_url::{DecodeJavaScriptURL, DecodedJavaScriptURL};
+pub use loader::{AboutDocumentSource, FrameLoader};
 pub use loader_contracts::{FrameLoaderQueries, ILoaderEngine};
 pub use navigation::{
     ChildFrameNavigation, HistoryItemRequest, RestoreChildFrameNavigation, RestoreHistoryRequest,

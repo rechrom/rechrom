@@ -3,7 +3,6 @@
 use crate::error::{invalid_argument, logic_error};
 use crate::{ImageResourceMetadata, VideoFrameMetadata};
 use cssom::{CSSDeclaration, CSSOMAdoptionError, CSSOMEvent, CSSOMMutation, CSSStyleSheet, CSSOM};
-use text_break::bidi_paragraph::BidiParagraph;
 use foundation::{Persistent, TrustedIdMap, TrustedIdentityBuildHasher, TrustedIdentityHashMap, TrustedIdentityHashSet};
 use foundation::{StringView, TextDirection};
 use layout_style::style::computed_style::ComputedStyle as StyleComputedStyle;
@@ -14,9 +13,17 @@ use memory_allocator::{AllocatedString, MemoryAllocator};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
+use style_contracts::values::AllocateArenaId;
+pub(crate) use style_contracts::values::{ElementQualifiedName, ShareUTF16};
+pub use style_contracts::values::{
+    CompatibilityMode, DOMAttribute, DOMAttributeUTF16, DOMAutofillState, DOMDocumentType,
+    DOMInputType, DOMNamespace, DOMNodeType, DOMPartNamesMap, DOMQualifiedNameUTF16,
+    DOMRangeShadowPart, DOMShadowRootMode, DOMSlotAssignmentMode, PseudoContent, PseudoElement,
+    ResolvedNodeStyle, ResolvedStyleResources, SharedUTF16,
+};
+
 /// Shared by the node, clones and pending editing records. The allocation
 /// stays with its original document until the last reference goes away.
-pub type SharedUTF16 = Rc<[u16], MemoryAllocator>;
 pub type CharacterData = SharedUTF16;
 
 // cpp: CharacterData::UpdateSource (core/dom/character_data.h:110-114).
@@ -24,13 +31,6 @@ pub type CharacterData = SharedUTF16;
 enum CharacterDataUpdateSource {
     kUpdateFromParser,
     kUpdateFromNonParser,
-}
-
-pub(crate) fn ShareUTF16(units: &[u16], owner: &MemoryAllocator) -> SharedUTF16 {
-    let mut owned = Rc::<[u16], _>::new_uninit_slice_in(units.len(), owner.clone());
-    Rc::get_mut(&mut owned).unwrap().write_copy_of_slice(units);
-    // SAFETY: the copy above initializes the entire unique slice.
-    unsafe { owned.assume_init() }
 }
 
 mod element_tracking;
@@ -177,16 +177,10 @@ pub use node_child_removal_tracker::NodeChildRemovalTracker;
 use user_action_elements::UserActionElements;
 pub use user_action_elements::UserActionStateUpdate;
 
-pub(crate) static NEXT_ARENA_ID: AtomicU64 = AtomicU64::new(1);
+
 // Process-wide, so a replacement Document never repeats a style-image
 // reference revision its Page already consumed for the previous Document.
 static NEXT_STYLE_IMAGE_REFERENCE_REVISION: AtomicU64 = AtomicU64::new(1);
-
-// A C++ DOMNode* can name a document node in a different Document arena.
-// Arena indices alone cannot carry that identity across Rust documents.
-// `crate::Node` is the old name of the one node handle `crate::Node`;
-// engines move to `dom::Node` one by one (crates/dom/README.md), then this
-// alias goes.
 
 /// One event of Document::EnqueueAnimationFrameEvent (core/dom/document.cc
 /// -> ScriptedAnimationController::EnqueueEvent): its target, type and the
@@ -223,274 +217,6 @@ pub enum AnimationFrameEventDetail {
     },
 }
 
-// cpp: dom/document.h:19-27
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum DOMNodeType {
-    kDocument,
-    kDocumentType,
-    kElement,
-    kText,
-    kComment,
-    kProcessingInstruction,
-    kDocumentFragment,
-}
-
-// cpp: document.h IsHTMLDocument. Document kind is independent of element
-// namespace: an XHTML element in an XML document is still not in an HTML
-// document for selector matching.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DOMDocumentType {
-    kHTML,
-    kXML,
-    kSVG,
-}
-
-// cpp: dom/document.h:29-29
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum DOMNamespace {
-    kNone,
-    kHTML,
-    kSVG,
-    kMathML,
-}
-
-// cpp: third_party/blink/renderer/core/html/forms/input_type.h:57-92.
-// HTMLInputElement owns the normalized type, while callers consume this typed
-// state instead of interpreting the content attribute independently.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DOMRangeShadowPart {
-    Thumb,
-    Container,
-    Track,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DOMInputType {
-    kButton,
-    kColor,
-    kFile,
-    kHidden,
-    kImage,
-    kNumber,
-    kRange,
-    kReset,
-    kSubmit,
-    kRadio,
-    kCheckbox,
-    kDate,
-    kDateTimeLocal,
-    kMonth,
-    kTime,
-    kWeek,
-    kEmail,
-    kPassword,
-    kSearch,
-    kTelephone,
-    kURL,
-    kText,
-}
-
-// cpp: third_party/blink/public/web/web_autofill_state.h:10.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum DOMAutofillState {
-    #[default]
-    kNotFilled,
-    kPreviewed,
-    kAutofilled,
-}
-
-impl DOMInputType {
-    pub(crate) fn FromTypeAttribute(value: Option<&str>) -> Self {
-        match value.unwrap_or("").to_ascii_lowercase().as_str() {
-            "button" => Self::kButton,
-            "color" => Self::kColor,
-            "file" => Self::kFile,
-            "hidden" => Self::kHidden,
-            "image" => Self::kImage,
-            "number" => Self::kNumber,
-            "range" => Self::kRange,
-            "reset" => Self::kReset,
-            "submit" => Self::kSubmit,
-            "radio" => Self::kRadio,
-            "checkbox" => Self::kCheckbox,
-            "date" => Self::kDate,
-            "datetime-local" => Self::kDateTimeLocal,
-            "month" => Self::kMonth,
-            "time" => Self::kTime,
-            "week" => Self::kWeek,
-            "email" => Self::kEmail,
-            "password" => Self::kPassword,
-            "search" => Self::kSearch,
-            "tel" => Self::kTelephone,
-            "url" => Self::kURL,
-            // The missing-value and invalid-value defaults are both Text.
-            _ => Self::kText,
-        }
-    }
-
-    // cpp: input_type.h:167-169.
-    pub fn IsTextFieldInputType(self) -> bool {
-        matches!(
-            self,
-            Self::kEmail
-                | Self::kPassword
-                | Self::kSearch
-                | Self::kTelephone
-                | Self::kURL
-                | Self::kText
-                | Self::kNumber
-        )
-    }
-
-    // cpp: input_type.cc:937-966 (InputType::IsSteppable's typed switch).
-    pub fn IsSteppable(self) -> bool {
-        matches!(
-            self,
-            Self::kDate
-                | Self::kDateTimeLocal
-                | Self::kMonth
-                | Self::kTime
-                | Self::kWeek
-                | Self::kNumber
-                | Self::kRange
-        )
-    }
-
-    // cpp: input_type.cc:368-371; color_input_type.cc:105-107;
-    //      range_input_type.cc:145-147; submit_input_type.cc:61-63.
-    pub fn SupportsRequired(self) -> bool {
-        !matches!(
-            self,
-            Self::kButton
-                | Self::kColor
-                | Self::kHidden
-                | Self::kImage
-                | Self::kRange
-                | Self::kReset
-                | Self::kSubmit
-        )
-    }
-
-    // cpp: base_temporal_input_type.cc:197-199;
-    //      text_field_input_type.cc:612-614.
-    pub fn SupportsReadOnly(self) -> bool {
-        self.IsTextFieldInputType()
-            || matches!(
-                self,
-                Self::kDate | Self::kDateTimeLocal | Self::kMonth | Self::kTime | Self::kWeek
-            )
-    }
-
-    // cpp: base_text_input_type.cc:142-144; number_input_type.cc:408-410.
-    pub fn SupportsPlaceholder(self) -> bool {
-        self.IsTextFieldInputType()
-    }
-
-    // cpp: input_type.cc:920-922; base_temporal_input_type.cc:201-203;
-    //      color_input_type.cc:305-307; range_input_type.cc:396-398;
-    //      text_field_input_type.cc:714-716. PasswordInputType overrides the
-    //      TextFieldInputType default because exposing saved suggestions would
-    //      disclose password values.
-    pub fn ShouldRespectListAttribute(self) -> bool {
-        (self.IsTextFieldInputType() && self != Self::kPassword)
-            || matches!(
-                self,
-                Self::kColor
-                    | Self::kRange
-                    | Self::kDate
-                    | Self::kDateTimeLocal
-                    | Self::kMonth
-                    | Self::kTime
-                    | Self::kWeek
-            )
-    }
-}
-
-// cpp: third_party/blink/renderer/core/dom/shadow_root.h:45-51.
-// The mode is retained by the DOM owner; style only asks whether a root is a
-// user-agent root and never reconstructs that fact from attributes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DOMShadowRootMode {
-    kOpen,
-    kClosed,
-    kUserAgent,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DOMSlotAssignmentMode {
-    kNamed,
-    kManual,
-}
-
-// cpp: dom/document.h:31-36
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DOMAttribute {
-    pub prefix: String,
-    pub local_name: String,
-    pub namespace_uri: String,
-    pub value: String,
-}
-
-/// Borrow the canonical WTF-16 units already owned by the atom table.
-/// A null atom and an empty atom both project to an empty DOM name part.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DOMQualifiedNameUTF16<'a> {
-    pub prefix: &'a [u16],
-    pub local_name: &'a [u16],
-    pub namespace_uri: &'a [u16],
-}
-impl<'a> From<&'a foundation::QualifiedName> for DOMQualifiedNameUTF16<'a> {
-    fn from(name: &'a foundation::QualifiedName) -> Self {
-        Self {
-            prefix: name.Prefix().utf16_units().unwrap_or_default(),
-            local_name: name.LocalName().utf16_units().unwrap_or_default(),
-            namespace_uri: name.NamespaceURI().utf16_units().unwrap_or_default(),
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct DOMAttributeUTF16 {
-    pub name: foundation::QualifiedName,
-    pub value: SharedUTF16,
-}
-impl Default for DOMAttributeUTF16 {
-    fn default() -> Self {
-        Self::new(&DOMAttribute::default(), None, None, &MemoryAllocator::default())
-    }
-}
-impl PartialEq for DOMAttributeUTF16 {
-    fn eq(&self, other: &Self) -> bool {
-        self.QualifiedNameUTF16() == other.QualifiedNameUTF16() && self.value == other.value
-    }
-}
-impl Eq for DOMAttributeUTF16 {}
-impl DOMAttributeUTF16 {
-    pub fn QualifiedNameUTF16(&self) -> DOMQualifiedNameUTF16<'_> {
-        (&self.name).into()
-    }
-
-    pub(crate) fn new(
-        attribute: &DOMAttribute,
-        name: Option<&foundation::QualifiedName>,
-        value: Option<&[u16]>,
-        owner: &MemoryAllocator,
-    ) -> Self {
-        Self {
-            name: name.cloned().unwrap_or_else(|| foundation::QualifiedName::new(
-                foundation::AtomicString::from_str(&attribute.prefix),
-                foundation::AtomicString::from_str(&attribute.local_name),
-                foundation::AtomicString::from_str(&attribute.namespace_uri),
-            )),
-            value: match value {
-                Some(units) => ShareUTF16(units, owner),
-                None => ShareUTF16(&attribute.value.encode_utf16().collect::<Vec<_>>(), owner),
-            },
-        }
-    }
-}
-
 // cpp: svg/svg_view_spec.h; svg/graphics/svg_image.h SVGImageViewInfo.
 //
 // SVG images share one inert Document across all of their container variants.
@@ -513,151 +239,6 @@ pub struct SVGImageViewSpec {
     pub preserve_aspect_ratio: Option<SVGImagePreserveAspectRatio>,
     /// SVG's 2D affine order: a, b, c, d, e, f.
     pub transform: Option<[f64; 6]>,
-}
-
-// cpp: third_party/blink/renderer/core/dom/names_map.h:24-55;
-//      third_party/blink/renderer/core/dom/names_map.cc:17-242.
-//
-// Retained parsed form of an Element's `exportparts` attribute. The map is
-// owned by PersistentDocument for the lifetime of the element, mirroring the
-// NamesMap field in Blink's NodeRareData. Values preserve SpaceSplitString's
-// insertion order and uniqueness.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DOMPartNamesMap {
-    data: BTreeMap<String, Vec<String>>,
-}
-
-impl DOMPartNamesMap {
-    fn Add(&mut self, key: String, value: String) {
-        let values = self.data.entry(key).or_default();
-        if !values.contains(&value) {
-            values.push(value);
-        }
-    }
-
-    fn Parse(source: &str) -> Self {
-        #[derive(Clone, Copy)]
-        enum State {
-            PreKey,
-            Key,
-            PostKey,
-            PreValue,
-            Value,
-            PostValue,
-            Error,
-        }
-
-        fn is_html_space(character: char) -> bool {
-            matches!(character, '\t' | '\n' | '\u{000c}' | '\r' | ' ')
-        }
-
-        let characters = source.char_indices().collect::<Vec<_>>();
-        let mut result = Self::default();
-        let mut state = State::PreKey;
-        let mut start = 0usize;
-        let mut key = String::new();
-        let mut value = String::new();
-
-        for (byte, current) in characters.iter().copied() {
-            match state {
-                State::PreKey => {
-                    if is_html_space(current) || current == ',' {
-                        continue;
-                    }
-                    if current == ':' {
-                        state = State::Error;
-                        continue;
-                    }
-                    start = byte;
-                    state = State::Key;
-                }
-                State::Key => {
-                    if current == ',' {
-                        key = source[start..byte].to_owned();
-                        result.Add(key.clone(), key.clone());
-                        state = State::PreKey;
-                    } else if current == ':' {
-                        key = source[start..byte].to_owned();
-                        state = State::PreValue;
-                    } else if is_html_space(current) {
-                        key = source[start..byte].to_owned();
-                        state = State::PostKey;
-                    }
-                }
-                State::PostKey => {
-                    if current == ',' {
-                        result.Add(key.clone(), key.clone());
-                        state = State::PreKey;
-                    } else if current == ':' {
-                        state = State::PreValue;
-                    } else if !is_html_space(current) {
-                        key.clear();
-                        state = State::Error;
-                    }
-                }
-                State::PreValue => {
-                    if current == ':' {
-                        state = State::Error;
-                    } else if current == ',' {
-                        state = State::PreKey;
-                    } else if !is_html_space(current) {
-                        start = byte;
-                        state = State::Value;
-                    }
-                }
-                State::Value => {
-                    if current == ',' {
-                        value = source[start..byte].to_owned();
-                        result.Add(key.clone(), value.clone());
-                        state = State::PreKey;
-                    } else if is_html_space(current) || current == ':' {
-                        value = source[start..byte].to_owned();
-                        state = State::PostValue;
-                    }
-                }
-                State::PostValue => {
-                    if current == ',' {
-                        result.Add(key.clone(), value.clone());
-                        state = State::PreKey;
-                    } else if !is_html_space(current) {
-                        state = State::Error;
-                    }
-                }
-                State::Error => {
-                    if current == ',' {
-                        state = State::PreKey;
-                    }
-                }
-            }
-        }
-
-        match state {
-            State::Key => {
-                key = source[start..].to_owned();
-                result.Add(key.clone(), key);
-            }
-            State::PostKey => result.Add(key.clone(), key),
-            State::Value => {
-                value = source[start..].to_owned();
-                result.Add(key, value);
-            }
-            State::PostValue => result.Add(key, value),
-            State::PreKey | State::PreValue | State::Error => {}
-        }
-        result
-    }
-
-    pub fn Get(&self, name: &str) -> Option<&[String]> {
-        self.data.get(name).map(Vec::as_slice)
-    }
-
-    pub fn Len(&self) -> usize {
-        self.data.len()
-    }
-
-    pub fn IsEmpty(&self) -> bool {
-        self.data.is_empty()
-    }
 }
 
 // cpp: dom/document.h:43-77
@@ -826,24 +407,6 @@ impl std::fmt::Debug for DOMNode {
             .field("has_edit_context", &self.edit_context.is_some())
             .finish_non_exhaustive()
     }
-}
-
-pub(crate) fn ElementQualifiedName(namespace: DOMNamespace, name: &str) -> foundation::QualifiedName {
-    let namespace_uri = match namespace {
-        DOMNamespace::kHTML => "http://www.w3.org/1999/xhtml",
-        DOMNamespace::kSVG => "http://www.w3.org/2000/svg",
-        DOMNamespace::kMathML => "http://www.w3.org/1998/Math/MathML",
-        DOMNamespace::kNone => "",
-    };
-    foundation::QualifiedName::new(
-        foundation::AtomicString::default(),
-        foundation::AtomicString::from_str(name),
-        if namespace_uri.is_empty() {
-            foundation::AtomicString::default()
-        } else {
-            foundation::AtomicString::from_str(namespace_uri)
-        },
-    )
 }
 
 impl DOMNode {
@@ -1210,28 +773,6 @@ impl DOMNode {
     }
 }
 
-// cpp: dom/document.h:169-196
-#[derive(Clone)]
-pub enum PseudoContent {
-    Text(String),
-    /// Ordered content retained until the selected inline factory creates
-    /// the LayoutCounter. Values depend on the whole attached document.
-    Counter(Persistent<layout_style::style::content_data::CounterContentData>),
-    Image {
-        resource_id: u64,
-        shader: Option<std::sync::Arc<paint_input_types::paint_input::PaintShader>>,
-        natural_width: Option<f64>,
-        natural_height: Option<f64>,
-        resolution_scale: f64,
-        known_to_be_opaque: bool,
-        /// ImageContentData's StyleImage, owned by the pseudo element's
-        /// `computed_style_owner` ContentData. ImageContentData::
-        /// CreateLayoutObject hands it to the generated LayoutImage as its
-        /// LayoutImageResourceStyleImage (core/style/content_data.cc).
-        style_image: *mut layout_style::style::style_image::StyleImage,
-    },
-}
-
 /// The currently selected request for an HTML responsive image. The DOM image
 /// loader owns this per-element state: decoded resources remain keyed by URL,
 /// while candidate density belongs to the particular `img` use.
@@ -1245,336 +786,6 @@ pub struct ResponsiveImageSelection {
     /// Plain `src` keeps `None` so resource-owned resolution metadata remains
     /// authoritative for non-responsive images.
     pub density: Option<f64>,
-}
-
-impl PartialEq for PseudoContent {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Text(a), Self::Text(b)) => a == b,
-            (Self::Counter(a), Self::Counter(b)) => {
-                a.Get() == b.Get() || unsafe { a.Get().as_ref().zip(b.Get().as_ref()) }
-                    .is_some_and(|(a, b)| a.EqualsCounter(b))
-            }
-            (
-                Self::Image {
-                    resource_id: a_id,
-                    shader: a_shader,
-                    natural_width: a_width,
-                    natural_height: a_height,
-                    resolution_scale: a_scale,
-                    known_to_be_opaque: a_opaque,
-                    style_image: a_image,
-                },
-                Self::Image {
-                    resource_id: b_id,
-                    shader: b_shader,
-                    natural_width: b_width,
-                    natural_height: b_height,
-                    resolution_scale: b_scale,
-                    known_to_be_opaque: b_opaque,
-                    style_image: b_image,
-                },
-            ) => {
-                a_id == b_id
-                    && a_shader == b_shader
-                    && a_width == b_width
-                    && a_height == b_height
-                    && a_scale == b_scale
-                    && a_opaque == b_opaque
-                    && std::ptr::eq(*a_image, *b_image)
-            }
-            _ => false,
-        }
-    }
-}
-
-#[derive(Clone)]
-pub struct PseudoElement {
-    /// Owns the immutable Chromium style used by DOM, Layout and Paint.
-    pub computed_style_owner: Persistent<StyleComputedStyle>,
-    pub text: String,
-    /// Ordered non-alt generated content. Chromium creates one anonymous
-    /// layout child per ContentData node; `text` remains the concatenated view
-    /// used by the current first-letter adapter.
-    pub content: Vec<PseudoContent>,
-    pub display_contents: bool,
-    /// A generated ::before/::after whose computed display is list-item owns
-    /// its own ::marker pseudo. The box and the cached pseudo style share the
-    /// same canonical Chromium style owner.
-    pub marker: Option<Box<PseudoElement>>,
-}
-
-impl PartialEq for PseudoElement {
-    fn eq(&self, other: &Self) -> bool {
-        self.computed_style_owner.Get() == other.computed_style_owner.Get()
-            && self.text == other.text
-            && self.content == other.content
-            && self.display_contents == other.display_contents
-            && self.marker == other.marker
-    }
-}
-
-impl Default for PseudoElement {
-    fn default() -> Self {
-        Self {
-            computed_style_owner: Persistent::default(),
-            text: String::new(),
-            content: Vec::new(),
-            display_contents: false,
-            marker: None,
-        }
-    }
-}
-
-impl PseudoElement {
-    fn SamePaintInput(&self, other: &Self) -> bool {
-        let equal = match (
-            unsafe { self.computed_style_owner.Get().as_ref() },
-            unsafe { other.computed_style_owner.Get().as_ref() },
-        ) {
-            (Some(a), Some(b)) => {
-                layout_style::style::computed_style_base::ComputedStyleBase::FieldInvalidationDiff(
-                    a, b,
-                ) == 0
-            }
-            (None, None) => true,
-            _ => false,
-        };
-        equal
-            && self.text == other.text
-            && self.content == other.content
-            && self.display_contents == other.display_contents
-            && match (&self.marker, &other.marker) {
-                (Some(a), Some(b)) => a.SamePaintInput(b),
-                (None, None) => true,
-                _ => false,
-            }
-    }
-    pub fn SetComputedStyleOwner(&mut self, owner: Persistent<StyleComputedStyle>) {
-        self.computed_style_owner = owner;
-    }
-}
-
-#[derive(Clone)]
-pub struct ResolvedNodeStyle {
-    /// Roots the immutable Chromium style used by the live LayoutObject tree.
-    pub computed_style_owner: Persistent<StyleComputedStyle>,
-    pub generates_box: bool,
-    pub own_generates_box: bool,
-    pub own_display_contents: bool,
-    pub display_contents: bool,
-    pub custom_properties: std::sync::Arc<HashMap<String, Option<String>>>,
-    /// StyleBuilder's explicit-inheritance dependency after variable resolution.
-    /// None denotes an external/old style without a dependency proof.
-    pub has_explicit_inheritance: Option<bool>,
-    // Blink resolves pending StyleImages while producing ComputedStyle. Keep
-    // the corresponding immutable dependency list with that resolved result;
-    // resource discovery must not re-walk every canonical style field on each
-    // rendering opportunity.
-    referenced_style_image_sources: std::sync::Arc<[String]>,
-    pub before: Option<PseudoElement>,
-    pub after: Option<PseudoElement>,
-    pub first_letter: Option<PseudoElement>,
-    pub placeholder: Option<PseudoElement>,
-    /// Generated list marker style owned by the originating list item. The
-    /// same canonical object is cached on the originating style under
-    /// kPseudoIdMarker and is borrowed by Layout during attachment.
-    pub marker: Option<PseudoElement>,
-    /// ::backdrop of an element rendered in the top layer
-    /// (Element::UpdateBackdropPseudoElement, element.cc:10641-10678). Its
-    /// box is a LayoutView child placed right before the originating
-    /// element's top-layer box.
-    pub backdrop: Option<PseudoElement>,
-    /// ::scroll-marker-group of a scroll container (or the document
-    /// element) whose `scroll-marker-group` is `before` / `after`
-    /// (Element::UpdatePseudoElement(kPseudoIdScrollMarkerGroupBefore /
-    /// After), element.cc:5394-5436). Its box is a layout sibling of the
-    /// originating element's box (a child for the document element).
-    pub scroll_marker_group_before: Option<PseudoElement>,
-    pub scroll_marker_group_after: Option<PseudoElement>,
-    /// ::scroll-marker of an element below a scroller with a
-    /// scroll-marker-group (element.cc:5406-5407). Its box is a child of
-    /// that group's box (BlockNode::PopulateScrollMarkerGroup).
-    pub scroll_marker: Option<PseudoElement>,
-}
-
-#[derive(Clone, Default, PartialEq)]
-pub struct ResolvedStyleResources {
-    // Source ContainerQueryEvaluator dimensions for SVG animated length units.
-    // None means the embedding has not supplied a container-query environment;
-    // Some(empty dimensions) means source selection found no eligible size.
-    pub svg_length_container_sizes:
-        Option<layout_style::css::css_to_length_conversion_data::ContainerSizes>,
-    /// The same SVG animated-length numeric AST after StyleCascade token
-    /// substitution. Layout borrows it without parser or custom-property data.
-    pub svg_marker_resolved_lengths:
-        Option<std::sync::Arc<layout_style::css::svg_length_value::SVGMarkerLengthValues>>,
-    /// A <filter> element's or filter primitive's x, y, width and height
-    /// after the same substitution.
-    pub svg_region_resolved_lengths:
-        Option<std::sync::Arc<layout_style::css::svg_length_value::SVGRegionLengthValues>>,
-}
-
-impl PartialEq for ResolvedNodeStyle {
-    fn eq(&self, other: &Self) -> bool {
-        self.computed_style_owner.Get() == other.computed_style_owner.Get()
-            && self.generates_box == other.generates_box
-            && self.own_generates_box == other.own_generates_box
-            && self.own_display_contents == other.own_display_contents
-            && self.display_contents == other.display_contents
-            && (std::sync::Arc::ptr_eq(&self.custom_properties, &other.custom_properties)
-                || self.custom_properties == other.custom_properties)
-            && self.has_explicit_inheritance == other.has_explicit_inheritance
-            && self.before == other.before
-            && self.after == other.after
-            && self.first_letter == other.first_letter
-            && self.placeholder == other.placeholder
-            && self.marker == other.marker
-            && self.backdrop == other.backdrop
-            && self.scroll_marker_group_before == other.scroll_marker_group_before
-            && self.scroll_marker_group_after == other.scroll_marker_group_after
-            && self.scroll_marker == other.scroll_marker
-    }
-}
-
-impl Default for ResolvedNodeStyle {
-    fn default() -> Self {
-        Self {
-            computed_style_owner: Persistent::default(),
-            generates_box: true,
-            own_generates_box: true,
-            own_display_contents: false,
-            display_contents: false,
-            custom_properties: Default::default(),
-            has_explicit_inheritance: None,
-            referenced_style_image_sources: Default::default(),
-            before: None,
-            after: None,
-            first_letter: None,
-            placeholder: None,
-            marker: None,
-            backdrop: None,
-            scroll_marker_group_before: None,
-            scroll_marker_group_after: None,
-            scroll_marker: None,
-        }
-    }
-}
-
-impl ResolvedNodeStyle {
-    /// Borrow the canonical Chromium style rooted by this element.
-    pub fn ComputedStyle(&self) -> Option<&StyleComputedStyle> {
-        unsafe { self.computed_style_owner.Get().as_ref() }
-    }
-
-    pub fn SetComputedStyleOwner(&mut self, owner: Persistent<StyleComputedStyle>) {
-        self.computed_style_owner = owner;
-        self.referenced_style_image_sources = Default::default();
-    }
-
-    /// URLs referenced by the canonical computed style, including
-    /// generated-content pseudos. Resource loading consumes this dependency
-    /// view without re-parsing CSS or flattening StyleImage into DOM state.
-    pub fn ReferencedStyleImageSources(&self) -> &[String] {
-        self.referenced_style_image_sources.as_ref()
-    }
-
-    fn RefreshReferencedStyleImageSources(&mut self) {
-        if self.computed_style_owner.Get().is_null() {
-            return;
-        }
-        self.referenced_style_image_sources = StyleImageSources(self).into();
-    }
-}
-
-fn CollectStyleImageSources(style: &StyleComputedStyle, output: &mut Vec<String>) {
-    use layout_style::style::{
-        content_data::ImageContentData, fill_layer::FillLayer, style_fetched_image::FetchedImage,
-        style_image::StyleImage,
-    };
-    fn append(image: *mut StyleImage, output: &mut Vec<String>) {
-        let Some(image) = (unsafe { image.as_ref() }) else {
-            return;
-        };
-        let image = layout_style::style::style_mask_source_image::MaskSourceImage(image)
-            .and_then(|mask| mask.FetchedImage())
-            .unwrap_or(image);
-        if let Some(image) = FetchedImage(image) {
-            output.push(image.SourceURL().to_owned());
-        }
-    }
-    fn layers(mut layer: *const FillLayer, output: &mut Vec<String>) {
-        while let Some(current) = unsafe { layer.as_ref() } {
-            append(current.GetImage(), output);
-            layer = current.Next();
-        }
-    }
-    layers(style.BackgroundLayers(), output);
-    layers(style.MaskLayers(), output);
-    append(style.BorderImageSource(), output);
-    append(style.MaskBoxImageSource(), output);
-    if let Some(reflection) = unsafe { style.BoxReflect().as_ref() } {
-        append(reflection.Mask().GetImage(), output);
-    }
-    append(style.ListStyleImage().Get(), output);
-    if let Some(shape) = unsafe { style.ShapeOutside().as_ref() } {
-        append(shape.GetImage(), output);
-    }
-    if let Some(cursors) = unsafe { style.Cursors().as_ref() } {
-        for cursor in cursors.iter() {
-            append(cursor.GetImage(), output);
-        }
-    }
-    let mut content = style.GetContentData();
-    while let Some(pointer) = content {
-        let data = unsafe { &*pointer };
-        if data.IsImage() {
-            append(
-                unsafe { &*(pointer as *const ImageContentData) }.GetImage(),
-                output,
-            );
-        }
-        content = data.Next();
-    }
-}
-
-fn StyleImageSources(style: &ResolvedNodeStyle) -> Vec<String> {
-    let mut output = Vec::new();
-    fn append_pseudo(pseudo: &PseudoElement, output: &mut Vec<String>) {
-        if let Some(source) = unsafe { pseudo.computed_style_owner.Get().as_ref() } {
-            CollectStyleImageSources(source, output);
-        }
-        if let Some(marker) = pseudo.marker.as_deref() {
-            append_pseudo(marker, output);
-        }
-    }
-    if let Some(source) = unsafe { style.computed_style_owner.Get().as_ref() } {
-        CollectStyleImageSources(source, &mut output);
-    }
-    for pseudo in style
-        .before
-        .iter()
-        .chain(style.after.iter())
-        .chain(style.first_letter.iter())
-        .chain(style.placeholder.iter())
-        .chain(style.marker.iter())
-        .chain(style.backdrop.iter())
-        .chain(style.scroll_marker_group_before.iter())
-        .chain(style.scroll_marker_group_after.iter())
-        .chain(style.scroll_marker.iter())
-    {
-        append_pseudo(pseudo, &mut output);
-    }
-    output
-}
-
-// cpp: dom/document.h:79-85
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum CompatibilityMode {
-    kNoQuirks,
-    kLimitedQuirks,
-    kQuirks,
 }
 
 // ImageResourceContent's terminal state is published by the resource owner.
@@ -2103,7 +1314,7 @@ impl PersistentDocument {
                 crate::attribute_lifecycle::AttributeLifecycleQueue::default(),
             ),
             form_observer_elements: Some(Vec::new()),
-            arena_id: NEXT_ARENA_ID.fetch_add(1, Ordering::Relaxed),
+            arena_id: AllocateArenaId(),
             document_url: String::new(),
             is_for_markup_sanitization: false,
             base_url: Default::default(),
@@ -2315,7 +1526,7 @@ impl PersistentDocument {
             .contains(&self.arena[self.root].id)
     }
     pub fn DocumentInDesignMode(&self, document: crate::Node) -> bool {
-        document.arena_id == self.arena_id && self.document_design_mode.contains(&document.node_id)
+        document.ArenaId() == self.arena_id && self.document_design_mode.contains(&document.Id())
     }
     /// HTMLElement::draggable, html_element.cc:3670-3673.
     pub fn IsHTMLElementDraggable(&self, node: usize) -> bool {
@@ -2400,11 +1611,8 @@ impl PersistentDocument {
             }
         }
     }
-    pub fn Token(&self) -> [u64; 2] {
-        self.navigation_document_token.Token()
-    }
-    pub fn NavigationDocumentTokenOwner(&self) -> Rc<crate::navigation_tokens::DocumentTokenOwner> {
-        self.navigation_document_token.clone()
+    pub fn NavigationDocumentTokenOwner(&self) -> &Rc<crate::navigation_tokens::DocumentTokenOwner> {
+        &self.navigation_document_token
     }
     /// Actual new-document response commit, distinct from SetDocumentURL.
     pub fn CommitNavigationDocumentToken(&self) {
@@ -2473,10 +1681,7 @@ impl PersistentDocument {
     // Identity adapter for C++ &Document::Root(), which is distinct from
     // Root().OwnerDocumentNode(): a document node has no owner document.
     pub fn NodeHandle(&self, node: usize) -> crate::Node {
-        crate::Node {
-            arena_id: self.arena_id,
-            node_id: self.arena[node].id,
-        }
+        crate::Node::new(self.arena_id, self.arena[node].id)
     }
     /// Source Document::documentElement/body reads immediate canonical children.
     pub fn DocumentElement(&self) -> Option<usize> {
@@ -2613,10 +1818,7 @@ impl PersistentDocument {
 
     #[inline]
     pub fn RootHandle(&self) -> crate::Node {
-        crate::Node {
-            arena_id: self.arena_id,
-            node_id: self.arena[self.root].id,
-        }
+        crate::Node::new(self.arena_id, self.arena[self.root].id)
     }
 
     /// Identity of the node's document, including an adopted external owner.
@@ -2624,10 +1826,7 @@ impl PersistentDocument {
     pub fn NodeDocumentHandle(&self, node: usize) -> crate::Node {
         let node = &self.arena[node];
         if node.Type() == DOMNodeType::kDocument {
-            crate::Node {
-                arena_id: self.arena_id,
-                node_id: node.Id(),
-            }
+            crate::Node::new(self.arena_id, node.Id())
         } else {
             node.OwnerDocumentNode()
                 .expect("a non-document node has an owner document")
@@ -3010,10 +2209,10 @@ impl PersistentDocument {
             let Some(owner) = self.arena[node].OwnerDocumentNode() else {
                 return false;
             };
-            if owner.arena_id != self.arena_id {
+            if owner.ArenaId() != self.arena_id {
                 return false;
             }
-            owner.node_id
+            owner.Id()
         };
         self.document_types.get(&document_id) == Some(&DOMDocumentType::kHTML)
     }
@@ -3611,10 +2810,7 @@ impl PersistentDocument {
         };
         let id = self.next_id;
         self.next_id += 1;
-        let owner_document_handle = (node_type != DOMNodeType::kDocument).then(|| crate::Node {
-            arena_id: self.arena_id,
-            node_id: self.arena[self.root].id,
-        });
+        let owner_document_handle = (node_type != DOMNodeType::kDocument).then(|| crate::Node::new(self.arena_id, self.arena[self.root].id));
         self.character_data_utf16.insert(id, units);
         let node = DOMNode::NewIn(
             NodeKind { node_type, namespace, class, svg_element_kind },
@@ -3641,7 +2837,7 @@ impl PersistentDocument {
         if let Some(owner) = owner_document_handle {
             self.NotifyNodeReference(crate::node_references::NodeReferenceChange::OwnerDocument {
                 node: id,
-                document: owner.node_id,
+                document: owner.Id(),
             });
         }
         index
@@ -3652,10 +2848,7 @@ impl PersistentDocument {
         self.SetTreeScopeForSubtree(node, document_node);
         self.AdoptNodeByHandle(
             node,
-            crate::Node {
-                arena_id: self.arena_id,
-                node_id: self.arena[document_node].id,
-            },
+            crate::Node::new(self.arena_id, self.arena[document_node].id),
         );
     }
 
@@ -3664,9 +2857,9 @@ impl PersistentDocument {
         if self.arena[node].node_type == DOMNodeType::kDocument {
             return;
         }
-        if owner.arena_id == self.arena_id {
+        if owner.ArenaId() == self.arena_id {
             let index = self
-                .FindNodeById(owner.node_id)
+                .FindNodeById(owner.Id())
                 .expect("owner document must exist in the local arena");
             assert_eq!(self.arena[index].node_type, DOMNodeType::kDocument);
         }
@@ -3682,10 +2875,10 @@ impl PersistentDocument {
             }
             self.InitializeHTMLSourceElement(node);
         }
-        if owner_changed && owner.arena_id == self.arena_id {
+        if owner_changed && owner.ArenaId() == self.arena_id {
             self.NotifyNodeReference(crate::node_references::NodeReferenceChange::OwnerDocument {
                 node: self.arena[node].id,
-                document: owner.node_id,
+                document: owner.Id(),
             });
         }
         let children = self.arena[node].children.clone();
@@ -3767,10 +2960,10 @@ impl PersistentDocument {
     /// another arena keeps its own template document there; its handle is
     /// returned unchanged.
     pub fn EnsureTemplateDocumentHandle(&mut self, owner: crate::Node) -> crate::Node {
-        if owner.arena_id != self.arena_id {
+        if owner.ArenaId() != self.arena_id {
             return owner;
         }
-        let Some(document) = self.FindNodeById(owner.node_id) else {
+        let Some(document) = self.FindNodeById(owner.Id()) else {
             return owner;
         };
         let template_document = self.EnsureTemplateDocument(document);
@@ -4058,10 +3251,7 @@ impl PersistentDocument {
         {
             invalid_argument("invalid node import");
         }
-        let owner = crate::Node {
-            arena_id: self.arena_id,
-            node_id: self.arena[document].id,
-        };
+        let owner = crate::Node::new(self.arena_id, self.arena[document].id);
         self.CloneNodeWithOwner(source, deep, Some(owner))
     }
 
@@ -4083,10 +3273,7 @@ impl PersistentDocument {
         {
             invalid_argument("invalid node import");
         }
-        let owner = crate::Node {
-            arena_id: self.arena_id,
-            node_id: self.arena[document].id,
-        };
+        let owner = crate::Node::new(self.arena_id, self.arena[document].id);
         let original = source_document.NodeCloneOriginal(source);
         self.CloneFromOriginal(Some(source_document), original, deep, Some(owner))
     }
@@ -5962,7 +5149,7 @@ impl PersistentDocument {
 
     pub fn StyleTreeScopeRoot(&self, scope: Option<&style_values::TreeScope>) -> Option<usize> {
         let Some(scope) = scope else { return Some(self.Root()) };
-        crate::Node { arena_id: scope.arena_id, node_id: scope.node_id }.Index(self)
+        crate::Node::new(scope.arena_id, scope.node_id ).Index(self)
     }
 
     /// The current ordinary-tree root is distinct from retained TreeScope.
@@ -6525,10 +5712,7 @@ impl PersistentDocument {
     }
 
     fn TreeScopeHandle(&self, scope: usize) -> Option<crate::Node> {
-        (scope == self.root || self.shadow_hosts.contains_key(&scope)).then(|| crate::Node {
-            arena_id: self.arena_id,
-            node_id: self.arena[scope].id,
-        })
+        (scope == self.root || self.shadow_hosts.contains_key(&scope)).then(|| crate::Node::new(self.arena_id, self.arena[scope].id))
     }
 
     pub fn StyleSheetTreeScope(&self, sheet: &CSSStyleSheet) -> Option<usize> {
@@ -6619,14 +5803,8 @@ impl PersistentDocument {
 
     /// StyleSheetsForNode for an in-place CSSOM rule edit.
     pub fn StyleSheetsForNodeMut(&mut self, node: usize) -> &mut [CSSStyleSheet] {
-        let owner = crate::Node {
-            arena_id: self.arena_id,
-            node_id: self.arena[node].id,
-        };
-        let root_handle = crate::Node {
-            arena_id: self.arena_id,
-            node_id: self.arena[self.root].id,
-        };
+        let owner = crate::Node::new(self.arena_id, self.arena[node].id);
+        let root_handle = crate::Node::new(self.arena_id, self.arena[self.root].id);
         if owner == root_handle {
             self.cssom.GetStyleSheetsMut(None)
         } else {
@@ -6941,7 +6119,7 @@ impl PersistentDocument {
     }
 
     fn TextDirection(text: &str) -> Option<TextDirection> {
-        BidiParagraph::BaseDirectionForString(&StringView::from(text), None)
+        text_properties::BaseDirectionForString(&StringView::from(text), None)
     }
 
     fn IncludeInAutoDirectionalityTraversal(&self, element: usize) -> bool {
@@ -7040,7 +6218,7 @@ impl PersistentDocument {
     }
 
     fn UpdateDirectionalitySubtree(&mut self, root: usize) {
-        let mut trace = browser_tracing::span("dom", "DOM.UpdateDirectionality");
+        let mut trace = trace_event::span("dom", "DOM.UpdateDirectionality");
         let mut visited = 0;
         let mut changed = 0;
         let mut pending = vec![root];
@@ -7545,10 +6723,7 @@ impl PersistentDocument {
         self.StyleSheetConnectivityChanged(child);
         self.RecordAppendChildrenChange(parent, child, previous_last);
         let owner = if self.arena[parent].node_type == DOMNodeType::kDocument {
-            Some(crate::Node {
-                arena_id: self.arena_id,
-                node_id: self.arena[parent].id,
-            })
+            Some(crate::Node::new(self.arena_id, self.arena[parent].id))
         } else {
             self.arena[parent].owner_document_handle
         };
@@ -7638,10 +6813,7 @@ impl PersistentDocument {
             self.style_inputs.inserted_style_subtrees.insert(child);
         }
         let owner = if self.arena[parent].node_type == DOMNodeType::kDocument {
-            Some(crate::Node {
-                arena_id: self.arena_id,
-                node_id: self.arena[parent].id,
-            })
+            Some(crate::Node::new(self.arena_id, self.arena[parent].id))
         } else {
             self.arena[parent].owner_document_handle
         };
@@ -11324,10 +10496,7 @@ impl PersistentDocument {
                 self.cssom.ClearWrappedOwnerNode(sheet.owner_node_id);
             }
         }
-        let root_handle = crate::Node {
-            arena_id: self.arena_id,
-            node_id: self.arena[self.root].id,
-        };
+        let root_handle = crate::Node::new(self.arena_id, self.arena[self.root].id);
         let detached_owner = self.FindNodeById(sheet.owner_node_id).and_then(|owner| {
             let document = self.arena[owner]
                 .owner_document_handle
@@ -11358,10 +10527,7 @@ impl PersistentDocument {
     // Stable arena adapter for source StyleSheets(DOMNode*). This names the
     // receiver itself, including a detached Document; ownerDocument is distinct.
     pub fn StyleSheetsForNode(&self, node: usize) -> &[CSSStyleSheet] {
-        self.StyleSheets(Some(crate::Node {
-            arena_id: self.arena_id,
-            node_id: self.arena[node].id,
-        }))
+        self.StyleSheets(Some(crate::Node::new(self.arena_id, self.arena[node].id)))
     }
 
     fn StyleSheetConnectivityChanged(&mut self, subtree: usize) {
@@ -11525,10 +10691,7 @@ impl PersistentDocument {
         let Some(owner_document) = owner_document else {
             return self.cssom.GetStyleSheets(None);
         };
-        let root_handle = crate::Node {
-            arena_id: self.arena_id,
-            node_id: self.arena[self.root].id,
-        };
+        let root_handle = crate::Node::new(self.arena_id, self.arena[self.root].id);
         if owner_document == root_handle {
             return self.cssom.GetStyleSheets(None);
         }
@@ -11592,7 +10755,7 @@ impl PersistentDocument {
             })
             .collect::<TrustedIdentityHashMap<_, _>>();
         for (&node_id, &(transform, opacity)) in &next {
-            browser_tracing::instant(
+            trace_event::instant(
                 "style",
                 "Style.RetainedAnimationPropertyFlags",
                 &[
@@ -11856,7 +11019,7 @@ impl PersistentDocument {
     }
     fn InvalidateImageLoaderObservers(&mut self, content: &Rc<DOMImageResourceContent>) {
         for loader in content.Observers() {
-            if let Some(node) = self.FindNodeById(loader.Element().node_id) {
+            if let Some(node) = self.FindNodeById(loader.Element().Id()) {
                 if self.RecordLayoutGeometryChange(node) {
                     self.layout_updates
                         .geometry_input_nodes
@@ -12023,21 +11186,21 @@ impl PersistentDocument {
     pub(crate) fn CSSParserEnvironment(&self) -> crate::style_document::CSSParserEnvironment<'_> {
         use crate::style_document::{CSSParserEnvironment, StylePolicy, StyleURLs};
         let security = self.SecurityContext();
-        CSSParserEnvironment {
-            policy: StylePolicy {
+        CSSParserEnvironment::new(
+            StylePolicy {
                 has_window: self.HasDOMWindow(),
                 secure: security.IsSecureContext(),
                 opaque_origin: security.Origin().IsOpaque(),
                 sanitize: self.IsForMarkupSanitization(),
             },
-            urls: StyleURLs {
+            StyleURLs {
                 document: self.DocumentURL(),
                 base: self.base_url.base.as_deref(),
                 revision: self.BaseURLRevision(),
             },
-            lifetime: self.native_execution_context_lifetime.BorrowHandle(),
-            counter: self.use_counter.BorrowCSS(),
-        }
+            self.native_execution_context_lifetime.BorrowHandle(),
+            self.use_counter.BorrowCSS(),
+        )
     }
     pub fn CSSUseCounter(&self) -> Rc<style_values::css_use_counter::CSSUseCounter> {
         self.use_counter.CSS()
@@ -12436,7 +11599,7 @@ impl PersistentDocument {
             self.SynchronizeRadioGroups();
         }
         if self.IsConnectedToDocument(parent) {
-            let _trace = browser_tracing::span("dom", "DOM.InvalidateFormObservers");
+            let _trace = trace_event::span("dom", "DOM.InvalidateFormObservers");
             self.InvalidateDatalistInputs();
             self.InvalidateRadioInputs();
             self.InvalidateDefaultPseudoCandidates();
@@ -12821,7 +11984,7 @@ impl PersistentDocument {
     /// per-root subtree attachment. The `DOM.RequireLayoutTree` trace names
     /// the requesting site so full rebuilds remain attributable.
     pub(crate) fn RequireLayoutTree(&mut self, site: &'static str) {
-        browser_tracing::instant_with_text("layout", "DOM.RequireLayoutTree", site, &[]);
+        trace_event::instant_with_text("layout", "DOM.RequireLayoutTree", site, &[]);
         self.layout_updates.layout_inputs_require_tree = true;
     }
     pub fn SetResolvedStyle(&mut self, node: usize, style: ResolvedNodeStyle) {
@@ -13127,11 +12290,11 @@ impl PersistentDocument {
             }
             if let Some(owner) = node
                 .owner_document_handle
-                .filter(|owner| owner.arena_id == self.arena_id)
+                .filter(|owner| owner.ArenaId() == self.arena_id)
             {
                 queue.push(C::OwnerDocument {
                     node: node.id,
-                    document: owner.node_id,
+                    document: owner.Id(),
                 });
             }
             for &child in &node.children {

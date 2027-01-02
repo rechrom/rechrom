@@ -5,6 +5,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+sha2 = "0.10"
 frame_contracts = { path = "../frame_contracts" }
 load_loop = { path = "../loading/load_loop" }
 loader_contracts = { path = "../loading/loader_contracts" }
