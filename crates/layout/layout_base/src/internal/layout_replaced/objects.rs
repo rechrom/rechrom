@@ -496,44 +496,21 @@ impl LayoutInputReplaced {
         let Some(metadata) = resource.Metadata() else {
             return;
         };
-        let scale = self.ImageDevicePixelRatio() as f64;
-        let zoom = self.StyleRef().EffectiveZoom();
-        // layout_image_resource.cc:145-170 LayoutImageResource::
-        // GetNaturalDimensions: an SVGImage reports SVGImageForContainer::
-        // GetNaturalDimensions (only the dimensions its root <svg> specifies
-        // and its aspect ratio); the zoom multiplier and the image device
-        // pixel ratio scale the natural size, never the ratio.
-        if let Some(svg) = resource.DocumentNaturalSizing() {
-            let factor = zoom as f64 * scale;
-            let sizing_info = layout_style::style::natural_sizing_info::NaturalSizingInfo {
-                size: gfx::SizeF::new(
-                    (svg.width.unwrap_or(0.0) * factor) as f32,
-                    (svg.height.unwrap_or(0.0) * factor) as f32,
-                ),
-                aspect_ratio: svg.aspect_ratio.map_or_else(Default::default, |(width, height)| {
-                    gfx::SizeF::new(width as f32, height as f32)
-                }),
-                has_width: svg.width.is_some(),
-                has_height: svg.height.is_some(),
-            };
-            *self.natural_dimensions_.borrow_mut() =
-                PhysicalNaturalSizingInfo::FromSizingInfo(&sizing_info);
-            return;
-        }
-        let respect_orientation = self.StyleRef().ImageOrientation()
-            == foundation::RespectImageOrientationEnum::kRespectImageOrientation;
-        let (width, height) = metadata.NaturalSize(respect_orientation);
-        let mut sizing_info = PhysicalNaturalSizingInfo::None();
-        sizing_info.has_width = true;
-        sizing_info.has_height = true;
-        sizing_info.size = PhysicalSize::new(
-            LayoutUnit::from_f64(width * scale * zoom as f64),
-            LayoutUnit::from_f64(height * scale * zoom as f64),
-        );
-        if !sizing_info.size.IsEmpty() {
-            sizing_info.aspect_ratio = sizing_info.size;
-        }
-        *self.natural_dimensions_.borrow_mut() = sizing_info;
+        // LayoutImageResource::GetNaturalDimensions (layout_image_resource.cc:
+        // 145-170). Keep the intrinsic ratio, zoom the dimensions, then apply
+        // the element density before converting to physical layout units.
+        use layout_style::style::{natural_sizing_info::NaturalSizingInfo, style_image::StyleImage};
+        let mut info = if let Some(svg) = resource.DocumentNaturalSizing() {
+            NaturalSizingInfo::FromImageNaturalSizing(svg)
+        } else {
+            let respect_orientation = self.StyleRef().ImageOrientation()
+                == foundation::RespectImageOrientationEnum::kRespectImageOrientation;
+            let (width, height) = metadata.NaturalSize(respect_orientation);
+            NaturalSizingInfo::MakeFixed(&gfx::SizeF::new(width as f32, height as f32))
+        };
+        info.size = StyleImage::ApplyZoom(&info.size, self.StyleRef().EffectiveZoom());
+        info.size.ScaleUniform(self.ImageDevicePixelRatio());
+        *self.natural_dimensions_.borrow_mut() = PhysicalNaturalSizingInfo::FromSizingInfo(&info);
     }
     // cpp: core/style/content_data.cc ImageContentData::CreateLayoutObject
     // (`SetImageResource(MakeGarbageCollected<LayoutImageResourceStyleImage>

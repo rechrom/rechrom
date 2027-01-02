@@ -71,7 +71,9 @@ fn valid_float(text: &str) -> Option<f64> {
     if i != bytes.len() {
         return None;
     }
-    text.parse::<f64>().ok().filter(|value| value.is_finite())
+    // Descriptor::ToFloat (html_srcset_parser.cc:94-106). Normalize
+    // before sorting and deduplicating candidates, not just at layout.
+    text.parse::<f64>().ok().filter(|value| value.is_finite()).map(|v| f64::from(v as f32))
 }
 
 fn parse_descriptors(
@@ -298,7 +300,8 @@ pub fn BestFitSourceForImageAttributesWithCache(
     let mut ignore_src = false;
     for candidate in &mut candidates {
         if let Some(width) = candidate.resource_width {
-            candidate.density = width as f64 / source_size;
+            // html_srcset_parser.cc:452 divides two floats.
+            candidate.density = f64::from(width as f32 / source_size as f32);
             ignore_src = true;
         } else if candidate.density < 0.0 {
             candidate.density = 1.0;
@@ -315,7 +318,7 @@ pub fn BestFitSourceForImageAttributesWithCache(
         previous_density = density;
     }
     let target = if device_scale_factor.is_finite() && device_scale_factor > 0.0 {
-        device_scale_factor
+        f64::from(device_scale_factor as f32)
     } else {
         1.0
     };

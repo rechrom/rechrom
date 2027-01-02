@@ -18,14 +18,8 @@ pub fn ImageComplete(document: &Document, index: usize) -> bool {
 /// `index`: the image's natural size for the selected candidate's density,
 /// (0, 0) without image metadata.
 pub fn ImageNaturalSize(document: &Document, index: usize) -> (f64, f64) {
-    let loader = document.EnsureHTMLImageLoader(index);
-    let selection = document.ResponsiveImageSelectionFor(index);
-    let image = loader.GetContent().and_then(|content| content.Metadata());
-    image.map_or((0.0, 0.0), |image| {
-        let size = image
-            .NaturalSizeForCandidate(true, selection.and_then(|selection| selection.density));
-        (size.0, size.1)
-    })
+    let size = document.DensityCorrectedIntrinsicDimensions(index);
+    (f64::from(size.width()), f64::from(size.height()))
 }
 
 /// HTMLImageElement::width() / height() without a LayoutObject
@@ -40,15 +34,11 @@ pub fn ImageDimensionWithoutLayoutBox(document: &Document, index: usize, name: &
     {
         return value;
     }
-    let loader = document.EnsureHTMLImageLoader(index);
-    let size = loader
-        .GetContent()
-        .and_then(|content| content.Metadata())
-        .map_or((0.0, 0.0), |image| image.NaturalSizeForCandidate(true, Some(1.0)));
+    let size = document.EnsureHTMLImageLoader(index).DensityCorrectedNaturalSize(1.0);
     if name == "width" {
-        size.0 as u32
+        size.width() as u32
     } else {
-        size.1 as u32
+        size.height() as u32
     }
 }
 

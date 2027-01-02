@@ -64,6 +64,23 @@ fn NaturalSizingInfo(node: &LayoutInputNode) -> PhysicalNaturalSizingInfo {
     unsafe { &*replaced }.ComputeNaturalSizingInfo()
 }
 
+// HTMLImageElement::CreateLayoutObject sets the candidate's inverse density
+// before a resource arrives. LayoutImage::ImageChanged gives a Content-DPR
+// response priority over it (html_image_element.cc:565, layout_image.cc:179).
+fn UpdateImageDevicePixelRatio(image: &LayoutInputReplaced) {
+    let header = image.ImageResource().CachedImage()
+        .and_then(|content| content.ImageSnapshot())
+        .and_then(|snapshot| snapshot.content_dpr)
+        .filter(|dpr| dpr.is_finite() && *dpr > 0.0);
+    if let Some(dpr) = header {
+        image.SetImageDevicePixelRatio(1.0 / dpr as f32);
+    } else if !image.IsGeneratedContent() {
+        if let Some(node) = image.GetNode().filter(|node| node.IsHTMLImageElement()) {
+            image.SetImageDevicePixelRatio(node.ImageDevicePixelRatio());
+        }
+    }
+}
+
 impl IReplacedLayoutObjectFactory for ReplacedLayoutEngine {
     fn RespectsCSSOverflow(&self, replaced: &LayoutReplaced) -> bool {
         LayoutReplacedRespectsCSSOverflow(replaced)
@@ -71,15 +88,11 @@ impl IReplacedLayoutObjectFactory for ReplacedLayoutEngine {
 
     // LayoutImage::UpdateFromElement and ImageChanged share the resident resource.
     fn UpdateImageState(&self, replaced: &mut LayoutReplaced) -> ReplacedImageResourceFacts {
-        let facts = self.ImageResourceFacts(replaced);
+        assert!(replaced.IsLayoutImage());
         let image =
             unsafe { &mut *(replaced as *mut LayoutReplaced).cast::<LayoutInputReplaced>() };
-        let ratio = if facts.metadata.is_some() && facts.device_pixel_ratio > 0.0 {
-            facts.device_pixel_ratio
-        } else {
-            1.0
-        };
-        image.SetImageDevicePixelRatio(ratio);
+        UpdateImageDevicePixelRatio(image);
+        let facts = self.ImageResourceFacts(image);
         if !facts.error {
             image.UpdateNaturalDimensionsFromElementInput();
         }
@@ -98,19 +111,7 @@ impl IReplacedLayoutObjectFactory for ReplacedLayoutEngine {
             unsafe { &mut *(replaced as *mut LayoutReplaced).cast::<LayoutInputReplaced>() };
         let notified = image.UpdateImageResource(update);
         if notified && !image.ImageResource().ErrorOccurred() {
-            // cpp: core/layout/layout_image.cc LayoutImage::ImageChanged: "Per the
-            // spec, we let the server-sent header override srcset/other sources
-            // of dpr": a cached image with a Content-DPR header value sets
-            // image_device_pixel_ratio_ = 1 / DevicePixelRatioHeaderValue().
-            let content_dpr = image
-                .ImageResource()
-                .CachedImage()
-                .and_then(|content| content.ImageSnapshot())
-                .and_then(|snapshot| snapshot.content_dpr)
-                .filter(|dpr| dpr.is_finite() && *dpr > 0.0);
-            if let Some(dpr) = content_dpr {
-                image.SetImageDevicePixelRatio((1.0 / dpr) as f32);
-            }
+            UpdateImageDevicePixelRatio(image);
             image.UpdateNaturalDimensionsFromImageResource();
         }
         notified
@@ -157,14 +158,9 @@ impl IReplacedLayoutObjectFactory for ReplacedLayoutEngine {
         assert!(replaced.IsLayoutImage());
         let image = unsafe { &*(replaced as *const LayoutReplaced).cast::<LayoutInputReplaced>() };
         let resource = image.ImageResource();
-        // LayoutImage::ImageChanged: a Content-DPR header value overrides the
-        // element's candidate density (layout_image.cc).
-        let device_pixel_ratio = resource
-            .CachedImage()
-            .and_then(|content| content.ImageSnapshot())
-            .and_then(|snapshot| snapshot.content_dpr)
-            .filter(|dpr| dpr.is_finite() && *dpr > 0.0)
-            .map_or(image.ImageDevicePixelRatio(), |dpr| (1.0 / dpr) as f32);
+        // Before/after comparisons need the resident value, not the new
+        // selection from a document whose mutation is still being applied.
+        let device_pixel_ratio = image.ImageDevicePixelRatio();
         ReplacedImageResourceFacts {
             metadata: resource.Metadata(),
             error: resource.ErrorOccurred(),

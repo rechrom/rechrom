@@ -1,4 +1,4 @@
-"""Compare lazy sizes=auto requests and decoded widths against Chromium."""
+"""Compare responsive image selection and density-corrected dimensions with Chromium."""
 
 import json
 import os
@@ -33,19 +33,50 @@ images.forEach((image,i) => image.addEventListener('load', () => {
 </script>"""
 
 
-def sample(browser, host, native):
+DENSITY = """<!doctype html><style>img { display:block }</style>
+<img src="shared.svg">
+<img srcset="shared.svg 2x">
+<img id="resized" srcset="shared.svg 101w" sizes="101px">
+<img srcset="header.svg 1.5x">
+<img srcset="width-only.svg 2x">
+<script>
+const resized = document.getElementById('resized');
+const measure = () => Array.from(document.images, img => {
+  const box = img.getBoundingClientRect();
+  return [img.naturalWidth, img.naturalHeight, box.width, box.height];
+});
+window.onload = () => {
+  const samples = [measure()];
+  resized.sizes = '50.5px';
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    samples.push(measure());
+    resized.sizes = '101px';
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      samples.push(measure());
+      fetch('/samples?' + encodeURIComponent(JSON.stringify(samples)));
+    }));
+  }));
+};
+</script>"""
+
+
+def sample(browser, host, native, html=PAGE):
     page = browser.new_page(viewport={"width": 800, "height": 514 if native else 600})
     requests = []
 
     def image(route):
         name = urlsplit(route.request.url).path.rsplit("/", 1)[-1]
-        width = {"small.svg": 50, "medium.svg": 100, "large.svg": 150}[name]
+        if html == DENSITY:
+            size = 'width="90"' if name == "width-only.svg" else 'width="101" height="41"'
+        else:
+            width = {"small.svg": 50, "medium.svg": 100, "large.svg": 150}[name]
+            size = f'width="{width}" height="{width}"'
         requests.append(name)
-        route.fulfill(content_type="image/svg+xml", body=(
-            f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{width}"/>'
-        ))
+        route.fulfill(content_type="image/svg+xml",
+                      headers={"Content-DPR": "2"} if name == "header.svg" else {},
+                      body=f'<svg xmlns="http://www.w3.org/2000/svg" {size}/>')
 
-    page.route("**/welcome.html", lambda r: r.fulfill(content_type="text/html", body=PAGE))
+    page.route("**/welcome.html", lambda r: r.fulfill(content_type="text/html", body=html))
     page.route("**/*.svg", image)
     page.route("**/samples?*", lambda r: r.fulfill(status=204))
     try:
@@ -67,4 +98,10 @@ if __name__ == "__main__":
         actual = sample(browser, host, False)
         assert actual == expected, (actual, expected)
         print("Lazy image requests and natural widths match Chromium", browser.version)
+        # One resource, three owners. A sizes-only change keeps the URL
+        # and changes the intrinsic dimensions of just the third image.
+        expected = sample(browser, host, True, DENSITY)
+        actual = sample(browser, host, False, DENSITY)
+        assert actual == expected, (actual, expected)
+        print("Shared images, sizes mutations and Content-DPR match Chromium", browser.version)
         browser.close()

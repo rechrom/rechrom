@@ -168,6 +168,34 @@ impl HTMLImageLoader {
     pub fn GetContent(&self) -> Option<Rc<DOMImageResourceContent>> {
         self.state.borrow().image_content.clone()
     }
+    /// ImageLoader::DensityCorrectedNaturalSize (image_loader.cc:911-933).
+    /// SVG applies density before resolving missing dimensions. Bitmap
+    /// dimensions go through PhysicalSize and truncate to integer CSS pixels.
+    pub fn DensityCorrectedNaturalSize(&self, inverse_density: f32) -> gfx::Size {
+        use foundation::{PhysicalSize, ToRoundedSize};
+        use layout_style::style::natural_sizing_info::{ConcreteObjectSizeF, NaturalSizingInfo};
+
+        let Some(content) = self.GetContent().filter(|c| c.HasImage() && !c.ErrorOccurred()) else {
+            return gfx::Size::default();
+        };
+        if content.IsSVGImage() {
+            let Some(svg) = content.ImageSnapshot().and_then(|image| image.DocumentNaturalSizing()) else {
+                return gfx::Size::default();
+            };
+            let mut sizing = NaturalSizingInfo::FromImageNaturalSizing(svg);
+            sizing.size.ScaleUniform(inverse_density);
+            let size = ConcreteObjectSizeF(&sizing, &gfx::SizeF::new(300.0, 150.0));
+            return ToRoundedSize(PhysicalSize::FromSizeFFloor(&size));
+        }
+        let Some(metadata) = content.Metadata() else {
+            return gfx::Size::default();
+        };
+        let (width, height) = metadata.NaturalSizeForCandidate(true, Some(1.0));
+        let mut size = PhysicalSize::FromSize(&gfx::Size::new(width as i32, height as i32));
+        size.ScaleFloat(inverse_density);
+        gfx::Size::new(size.width.ToInt(), size.height.ToInt())
+    }
+
     pub fn InitializeSource(&self, source: Option<String>) {
         let mut state = self.state.borrow_mut();
         assert_eq!(state.generation, 0);
@@ -652,6 +680,21 @@ impl HTMLImageLoader {
 impl crate::supplementable::Supplement<DOMNode> for HTMLImageLoader {}
 
 impl PersistentDocument {
+    /// HTMLImageElement::DensityCorrectedIntrinsicDimensions
+    /// (html_image_element.cc:710-729). A response density overrides srcset.
+    pub fn DensityCorrectedIntrinsicDimensions(&self, node: usize) -> gfx::Size {
+        let loader = self.EnsureHTMLImageLoader(node);
+        let density = loader.GetContent()
+            .and_then(|content| content.Image())
+            .and_then(|image| self.ImageResourceContentDPR(image.ResourceId()))
+            .filter(|dpr| *dpr > 0.0);
+        let inverse = density.map_or_else(
+            || self.LiveNodeAt(node).ImageDevicePixelRatio(),
+            |dpr| 1.0 / dpr as f32,
+        );
+        loader.DensityCorrectedNaturalSize(inverse)
+    }
+
     /// HTMLImageLoader's ShouldSkipEventDispatch helper, cc:37-43. The
     /// original virtual class decides; Page only routes the resulting fact.
     pub fn HTMLImageLoaderShouldSkipEventDispatch(&self, node: usize) -> bool {

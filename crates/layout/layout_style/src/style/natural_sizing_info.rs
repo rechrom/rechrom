@@ -11,6 +11,22 @@ pub struct NaturalSizingInfo {
 
 #[allow(non_snake_case)]
 impl NaturalSizingInfo {
+    /// SVGImageForContainer::GetNaturalDimensions. Keep missing axes
+    /// distinct from zero until the caller supplies a default object size.
+    pub fn FromImageNaturalSizing(svg: image_resource::ImageNaturalSizing) -> Self {
+        Self {
+            size: gfx::SizeF::new(
+                svg.width.unwrap_or(0.0) as f32,
+                svg.height.unwrap_or(0.0) as f32,
+            ),
+            aspect_ratio: svg.aspect_ratio.map_or_else(Default::default, |(width, height)| {
+                gfx::SizeF::new(width as f32, height as f32)
+            }),
+            has_width: svg.width.is_some(),
+            has_height: svg.height.is_some(),
+        }
+    }
+
     // cpp: layoutng_style/style/natural_sizing_info.h:18-20
     pub fn None() -> Self {
         Self {

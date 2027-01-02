@@ -359,6 +359,17 @@ impl<'a> LiveNode<'a> {
         }
         ((value - minimum) / (maximum - minimum)).clamp(0.0, 1.0)
     }
+    /// HTMLImageElement::SetBestFitURLAndDPRFromImageCandidate
+    /// (html_image_element.cc:285-307). This inverse density belongs to
+    /// the element, even when several candidates share the same resource.
+    pub fn ImageDevicePixelRatio(self) -> f32 {
+        self.GetDocument()
+            .ResponsiveImageSelectionFor(self.Index())
+            .and_then(|selection| selection.density)
+            .filter(|density| *density >= 0.0)
+            .map_or(1.0, |density| 1.0 / density as f32)
+    }
+
     pub fn IsHTMLImageElement(self) -> bool {
         self.IsHTMLElement("img")
     }
