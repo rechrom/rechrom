@@ -250,7 +250,7 @@ impl FontMetrics {
     }
 
     // cpp: font_engine/fonts/font_metrics.h:234-251
-    pub(crate) fn Reset(&mut self) {
+    pub fn Reset(&mut self) {
         self.cap_height_ = 0.0;
         self.float_ascent_ = 0.0;
         self.float_descent_ = 0.0;

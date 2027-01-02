@@ -71,12 +71,6 @@ impl DocumentStyleEngine {
             .clone()
     }
 
-    // The document attaches its FontCache once, independently of the
-    // measurement and metrics services shared across document replacements.
-    pub(super) fn AttachFontEngine(&mut self, font_engine: font_engine::FontEngineHandle) {
-        self.font_selector.Attach(font_engine);
-    }
-
     /// Whether the last Update consumed a provisional font metric (a
     /// font-relative unit or a measured text width whose face was not yet
     /// admitted), cleared. After the caller completed the recorded queries
@@ -464,22 +458,7 @@ impl DocumentStyleEngine {
             media,
             self.color_scheme_settings,
         );
-        // Blink style_resolver.cc:3698-3701, computed_style.cc:3128-3136.
-        // Propagating the document's writing mode can change the viewport
-        // font's orientation before Layout has installed its own selector.
-        let resolve = || self.resolver.ResolveViewportStyle(request);
-        let propagated = if let Some(fonts) = self.font_selector.FontEngine() {
-            fonts.with_mut(|engine| {
-                // The exclusive engine borrow outlives the nested selector
-                // scope, including an unwind through the supplied resolver.
-                let _selector = unsafe {
-                    font_engine::description::FontSelectorScope::new(std::ptr::NonNull::from(engine))
-                };
-                resolve()
-            })
-        } else {
-            resolve()
-        };
+        let propagated = self.resolver.ResolveViewportStyle(request);
         document_owner.SetComputedStyle(document_owner.Root(), ComputedStyleChange::Viewport(propagated));
     }
 

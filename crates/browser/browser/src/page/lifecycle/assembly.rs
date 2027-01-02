@@ -20,10 +20,7 @@ impl PageState {
         if engines.style.is_none() {
             return;
         }
-        let inputs = engines.StyleInputs();
-        if style::embedder::IStyleEnvironment::FontEngine(inputs).is_none() {
-            inputs.SetFontEngine(CreateFontEngine(self));
-        }
+        engines.AttachFonts(|| CreateFontEngine(self));
         if !main {
             let facts = crate::page::lifecycle::FrameMediaFactsFor(
                 view,
@@ -32,7 +29,7 @@ impl PageState {
                 self.settings.forced_colors.get(),
                 self.settings.pointer_device.get(),
             );
-            inputs.SetFrameMedia(&facts);
+            engines.StyleInputs().SetFrameMedia(&facts);
         }
     }
 }

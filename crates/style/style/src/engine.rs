@@ -3,6 +3,7 @@
 //! state and lends it to its selected services for each update.
 #![allow(non_snake_case)]
 use container_query::{ContainerQueryEngine, ContainerQueryEvaluator, IContainerQueryEngine, NodeComputedStyleMap, NodeCustomPropertiesMap};
+use font_contracts::{IFontMetricsEngine, ITextMeasurementEngine};
 mod environment;
 pub use environment::{IStyleEnvironment, StyleEnvironment, StyleEnvironmentDirty};
 use crate::{
@@ -391,27 +392,34 @@ use matching::selector_bucket::{SelectorBucket, SelectorBucketForComplexSubject}
 
 impl DocumentStyleEngine {
     /// Bind the selected algorithms to fresh document-local state.
-    /// Use StyleComponents::default() for the complete built-in assembly.
+    /// Supply document-bound font providers independently of the shared algorithms.
     /// Leave measurement absent to omit the UA date/time editor's intrinsic size.
     pub fn new(
         document: std::rc::Weak<RefCell<StyleDocument>>,
         inputs: Rc<dyn IStyleEnvironment>,
         components: StyleComponents,
+        font_metrics: Option<Rc<dyn IFontMetricsEngine>>,
+        text_measurement: Option<Rc<dyn ITextMeasurementEngine>>,
     ) -> Self {
         let owner = document.upgrade().expect("construct style for a live document");
-        let mut engine = Self::build(&*owner.borrow(), inputs, components);
+        let mut engine = Self::build(&*owner.borrow(), inputs, components, font_metrics, text_measurement);
         engine.source = Some(document);
         engine
     }
 
     /// Fixtures with stack-owned documents use the testing extension.
     pub(crate) fn for_document(owner: &StyleDocument, inputs: Rc<StyleEnvironment>, components: StyleComponents) -> Self {
-        Self::build(owner, inputs, components)
+        Self::build(owner, inputs, components, None, None)
     }
 
-    fn build(owner: &StyleDocument, inputs: Rc<dyn IStyleEnvironment>, components: StyleComponents) -> Self {
+    pub(crate) fn build(
+        owner: &StyleDocument,
+        inputs: Rc<dyn IStyleEnvironment>,
+        components: StyleComponents,
+        font_metrics: Option<Rc<dyn IFontMetricsEngine>>,
+        text_measurement: Option<Rc<dyn ITextMeasurementEngine>>,
+    ) -> Self {
         let StyleComponents {
-            fonts,
             style_sheets,
             invalidation,
             recalc,
@@ -476,7 +484,7 @@ impl DocumentStyleEngine {
             container_dependencies: Default::default(),
             property_registry: Default::default(),
             color_scheme_settings: Default::default(),
-            font_selector: crate::css_font_selector::CSSFontSelector::new(fonts),
+            font_selector: crate::css_font_selector::CSSFontSelector::new(font_metrics, text_measurement),
             css_animations: Default::default(),
             menu_list_native_theme_metrics: None,
             system_colors: Default::default(),

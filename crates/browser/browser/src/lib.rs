@@ -191,7 +191,7 @@ pub use loader::fetch::decode::{DecodeServices, IDecodeEngine, IWebFontEngine, W
 pub use font_engine::embedder::{
     FontComponents, FontMatchingEngine, FontMetricsEngine, FontRun, FontShapingEngine,
     IFontMatchingEngine, IFontMetricsEngine, IFontRasterEngine, IFontShapingEngine,
-    ITextMeasurementEngine, StyleFontComponents,
+    ITextMeasurementEngine, StyleFontResult,
     ITypeface, ITypefaceEngine, TypefaceEngine, TypefaceMetricsEngine,
     ClipTextRequest, FontOutlineEngine, IFontOutlineEngine, OutlineCommand, OutlineVerb, OutlinedGlyph,
     TextMeasurementEngine, Utf16Glyph, Utf16Run,
@@ -363,7 +363,10 @@ mod table_layout_tests;
 mod test_thread;
 
 
-pub use document_engines::{layout_instances, style_instances, CreateLayoutRegistry, LayoutInstances, StyleInstances};
+pub use document_engines::{
+    assemble_style, layout_instances, style_instances, CreateLayoutRegistry, CreateStyle,
+    LayoutInstances, StyleBindings, StyleInstances,
+};
 
 #[cfg(test)]
 #[test]

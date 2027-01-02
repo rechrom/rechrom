@@ -60,7 +60,7 @@ pub(super) fn Apply(
     // orientation on the same builder.
     b.SetWritingMode(mode);
     // cpp: font_builder.cc:597-604; computed style.cc:3115-3130.
-    use font_engine::description::FontOrientation;
+    use font_contracts::description::FontOrientation;
     let orientation = if foundation::IsHorizontalTypographicMode(mode) {
         FontOrientation::kHorizontal
     } else {
@@ -73,6 +73,6 @@ pub(super) fn Apply(
     };
     let mut font = b.GetFontDescription().clone();
     font.SetOrientation(orientation);
-    StageFontDescription(b, &font);
+    b.StageFontDescription(&font);
     Ok(())
 }

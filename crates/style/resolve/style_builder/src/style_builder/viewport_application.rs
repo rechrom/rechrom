@@ -104,7 +104,7 @@ pub(super) fn Apply(
                 ))
             };
             description.SetLocale(locale);
-            StageFontDescription(b, &description);
+            b.StageFontDescription(&description);
         }
         // generated:11738-11751; converter.cc:3501-3509.
         kObjectViewBox => {
@@ -145,7 +145,7 @@ pub(super) fn Apply(
                         layout_style::style::computed_style_constants::kMaximumAllowedFontSize,
                     ),
                 );
-                StageFontDescription(b, &description);
+                b.StageFontDescription(&description);
             }
         }
         _ => return Err(LonghandApplicationError::Unsupported(id)),

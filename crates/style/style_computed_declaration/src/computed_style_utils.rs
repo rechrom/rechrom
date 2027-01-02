@@ -6,7 +6,7 @@
 //! Typed computed-value construction over the canonical style owner.
 use style_parser::css_value::ValueRef;
 use crate::css_values::{self as values, Value};
-use font_engine::description::{
+use font_contracts::description::{
     FontVariantCaps, LigaturesState, StyleSyntax, kItalicSlopeValue, kNormalSlopeValue,
 };
 use style_values::{TextDecorationLine};

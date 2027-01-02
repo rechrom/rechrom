@@ -231,7 +231,7 @@ impl DocumentStyleEngine {
             family = unsafe { current.Next().as_ref() };
         }
         description.SetResolvedFontFeaturesForFamilies(resolved.into());
-        style_builder::StageFontDescription(builder, &description);
+        builder.StageFontDescription(&description);
     }
 
 }

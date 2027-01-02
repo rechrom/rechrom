@@ -9,7 +9,7 @@ use crate::custom_properties::{
     AttributeResolutionState, AttributeResolver, EnvironmentVariableResolver,
 };
 use crate::style_cascade::{ApplyMatchResult, ParseAnimationInterpolations};
-use font_engine::description::FontSelectionValue;
+use font_contracts::description::FontSelectionValue;
 use style_values::{EForcedColorAdjust, EInlineBlockBaselineEdge, EPosition};
 use layout_style::css::style_color::StyleColor;
 use matching::selector_checker::StyleRuleMatchingEngine;

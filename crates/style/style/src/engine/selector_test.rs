@@ -924,7 +924,7 @@ fn standalone_host_recalculates_without_a_browser_document() {
         )),
         ..Default::default()
     };
-    let mut engine = DocumentStyleEngine::new(weak, inputs.clone(), components);
+    let mut engine = DocumentStyleEngine::new(weak, inputs.clone(), components, None, None);
     let engine: &mut dyn IStyleEngine = &mut engine;
     engine.RecalcStyle().unwrap();
     let width = || {

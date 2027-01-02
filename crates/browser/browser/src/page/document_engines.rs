@@ -21,8 +21,9 @@ pub struct DocumentEngines {
 /// owns no engines and cannot start a layout or switch documents.
 pub struct DocumentBindings {
     /// Shared assembly code for new documents. This never borrows a live tree.
-    new_style: Option<Rc<dyn Fn(&Rc<RefCell<DOM>>, Rc<StyleEnvironment>) -> Rc<RefCell<dyn IStyleEngine>>>>,
+    new_style: Option<crate::CreateStyle>,
     style_inputs: Option<Rc<StyleEnvironment>>,
+    font_cache: RefCell<Option<Rc<std::cell::OnceCell<font_engine::FontEngineHandle>>>>,
     new_layout: Option<Rc<dyn Fn(MemoryAllocator) -> Rc<RefCell<dyn ILayoutEngine>>>>,
     /// FrameSelection / FrameCaret state Layout paints.
     pub(crate) editing: Rc<layout::values::LayoutEditingState>,
@@ -141,6 +142,19 @@ impl DocumentEngines {
         })
     }
 
+    pub(super) fn AttachFonts(&self, create: impl FnOnce() -> font_engine::FontEngineHandle) {
+        let slot = self.font_cache.borrow();
+        let slot = slot.as_ref().expect("attach fonts to live document");
+        if slot.get().is_none() {
+            slot.get_or_init(create);
+            self.StyleInputs().FontsChanged();
+        }
+    }
+
+    pub(crate) fn FontEngine(&self) -> Option<font_engine::FontEngineHandle> {
+        self.font_cache.borrow().as_ref()?.get().cloned()
+    }
+
     pub(super) fn StyleInputs(&self) -> &StyleEnvironment {
         self.style_inputs.as_deref().expect("this lifecycle requires style")
     }
@@ -151,9 +165,11 @@ impl DocumentEngines {
         layout: Option<LayoutInstances>,
         animation: Box<dyn animation::IAnimationEngine>,
     ) -> Self {
-        let (style, new_style, style_inputs) = match style {
-            Some((engine, create, inputs)) => (Some(engine), Some(create), Some(inputs)),
-            None => (None, None, None),
+        let (style, new_style, style_inputs, font_cache) = match style {
+            Some((engine, create, bindings)) => (
+                Some(engine), Some(create), Some(bindings.environment), Some(bindings.fonts),
+            ),
+            None => (None, None, None, None),
         };
         let (layout, new_layout) = layout.unzip();
         Self {
@@ -164,6 +180,7 @@ impl DocumentEngines {
             clients: Rc::new(DocumentBindings {
                 new_style,
                 style_inputs,
+                font_cache: RefCell::new(font_cache),
                 new_layout,
                 connected_resources: Default::default(),
                 resource_references_dirty: Cell::new(super::ResourceReferenceDirty::ALL),
@@ -203,9 +220,11 @@ impl DocumentEngines {
 
     #[cfg(test)]
     pub(super) fn SetTestStyle(&mut self, style: StyleInstances) {
-        let (engine, create, inputs) = style;
-        Rc::get_mut(&mut self.clients).unwrap().style_inputs = Some(inputs);
-        Rc::get_mut(&mut self.clients).unwrap().new_style = Some(create);
+        let (engine, create, bindings) = style;
+        let clients = Rc::get_mut(&mut self.clients).unwrap();
+        clients.style_inputs = Some(bindings.environment);
+        *clients.font_cache.get_mut() = Some(bindings.fonts);
+        clients.new_style = Some(create);
         self.style = Some(engine);
     }
 
@@ -269,8 +288,7 @@ impl DocumentEngines {
             let create = self.new_style.as_ref().ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidInput, "missing style assembly")
             })?;
-            let inputs = Rc::new(StyleEnvironment::default());
-            Some((create(&arena, inputs.clone()), create.clone(), inputs))
+            Some(crate::assemble_style(&arena, create.clone()))
         } else {
             None
         };
@@ -315,6 +333,7 @@ impl DocumentEngines {
             }
             if let Some(style) = &self.style {
                 style.borrow_mut().DidDetach();
+                self.font_cache.borrow_mut().take();
             }
         }
         // Post the owner's low-priority collection after leaving the detach scope.

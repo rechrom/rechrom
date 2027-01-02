@@ -21,6 +21,7 @@ members = [
     "crates/base/display_values",
     "crates/base/dom_values",
     "crates/base/gfx",
+    "crates/text/font_contracts",
     "crates/text/font_engine",
     "crates/text/text_break",
     "crates/layout/layout_geometry",

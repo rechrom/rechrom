@@ -924,7 +924,7 @@ performance remain unmeasured.
 | `interaction` | An optional `InteractionModule` owns one boxed engine and the widget and frame entry points. Page binds its output sinks to that engine before installing the initial document. |
 | `initial.document` | `Rc<dyn IDocumentEngine>` owns the initial DOM. The result of `for_document` must adopt the exact arena committed by the loader. |
 | `initial.animation` | A `Box<dyn IAnimationEngine>` owns one document's effects and clock. See [animation assembly](../animation/README.md) for the constructor and nested selections. |
-| `initial.style` | `Rc<RefCell<T>>` holds the style engine. The Page supplies its FontCache at attachment if the engine has no font selector. |
+| `initial.style` | `Rc<RefCell<T>>` holds the style engine. The Page supplies the document cache to the injected font adapters at attachment. |
 | `initial.layout` | `Rc<RefCell<T>>` holds the layout engine and its resident tree. Each document gets an independent tree. |
 | `paint` | The supplied engine records the local root and its descendants into a PaintArtifact. Its document state resets on navigation. |
 | `compositor` | The widget owns a `Box<dyn ICompositorEngine>`. MainCompositor, SnapshotCompositor and custom outputs implement this interface. |
@@ -1042,7 +1042,7 @@ Implementations still have to supply compatible fragments, cursors and
 other result types. Queries that compute lists can allocate, and mutating
 an artifact shared with an older frame can trigger copy-on-write.
 
-Construct each document with `StyleEngine::new(source, inputs, components)`.
+Construct each document with `StyleEngine::new(source, inputs, components, metrics, measurement)`.
 The [named fields](../style/style/src/engine/assembly.rs) of
 `StyleComponents` hold the selected instances. Supply all fields to build
 without constructing defaults. To replace only the stylesheet engine,
@@ -1062,7 +1062,7 @@ fn with_sheets(
         ..StyleComponents::default()
     };
     let source = Rc::downgrade(document.arena());
-    StyleEngine::new(source, inputs, components)
+    StyleEngine::new(source, inputs, components, None, None)
 }
 ```
 
@@ -1830,16 +1830,17 @@ let fonts = browser::FontServices::new(
 let context = browser::BrowserContext::new(None, browser::ContextOptions::new(fonts.into()));
 let document = Rc::new(browser::DocumentEngine::default());
 use browser::IDocumentEngine as _;
-let style = browser::style_instances(
-    document.arena(),
-    browser::StyleComponents {
-        fonts: browser::StyleFontComponents {
-            metrics: Some(Rc::new(browser::FontMetricsEngine)),
-            measurement: None,
-        },
-        ..Default::default()
-    },
-);
+let style = browser::assemble_style(document.arena(), Rc::new(|owner, bindings| {
+    let metrics = Rc::new(browser::FontMetricsEngine::new(bindings.fonts.clone()));
+    let source = Rc::downgrade(owner);
+    Rc::new(RefCell::new(browser::StyleEngine::new(
+        source,
+        bindings.environment.clone(),
+        browser::StyleComponents::default(),
+        Some(metrics),
+        None,
+    )))
+}));
 let rendering = browser::PageRendering::new(
     browser::DocumentEngines::new(
         document,
@@ -1871,17 +1872,16 @@ assert_eq!(document.GetDocument().Title(), "Example");
 This example keeps primary font metrics for CSS units such as `ch` and
 `ex`. It omits text measurement, so the native date/time editor keeps its
 cascaded size without measuring its fields. The context also omits web font
-decoding and shaping. Setting both Style fields to `None` keeps CSS font
+decoding and shaping. Setting both font arguments to `None` keeps CSS font
 descriptions and uses fallback lengths for units that require face metrics.
 For rendered pages use the default font services and
 `browser::style_instances(document.arena(), Default::default())` to enable both computations.
 Layout and Canvas have their own shaping callers.
 
-`IFontMetricsEngine` and `ITextMeasurementEngine` implementations borrow
-the same live `FontEngine`. They return outstanding font queries to
-`CSSFontSelector` for completion by the Page. Child frames and replacement
-documents share the supplied components. Each selector tracks its own
-pending work.
+The default `IFontMetricsEngine` and `ITextMeasurementEngine` adapters share
+one document cache. They queue outstanding queries for completion by the Page.
+Child frames and replacement documents run the supplied constructor with
+fresh bindings. Each selector tracks its own pending work.
 
 Use the host event loop for asynchronous transports. Loader turns advance
 stylesheets and style resolution across local frames without a frame clock.

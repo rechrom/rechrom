@@ -8,7 +8,7 @@ Each document owns its DOM, pending mutations, retained rules and styles.
 ## Construction
 
 [StyleEngine::new](style/src/engine.rs) takes a weak document reference, an injected
-`IStyleEnvironment` and one `StyleComponents` value. Pass `StyleComponents::default()` for the
+`IStyleEnvironment`, a `StyleComponents` value and two optional font services. Pass `StyleComponents::default()` for the
 normal assembly. Pass named fields for selected implementations. For
 example, use `StyleComponents { resolver, matching, ..Default::default() }`
 to supply a resolver and the matcher shared across the document. If every
@@ -16,9 +16,12 @@ field is supplied, no default assembly runs.
 
 [Document replacement](../browser/document_engines/src/lib.rs)
 calls the same constructor with the chosen services. Each new document
-owns its selector, pending mutations and caches. Attach the document's
-font cache through `StyleEnvironment::SetFontEngine` when one is available.
-The optional metrics and text measurement services stay in `components.fonts`.
+owns its selector, pending mutations and caches. Pass metrics and measurement
+directly to the constructor. Both implement the [font contracts](../text/font_contracts/src/lib.rs).
+Metrics resolve font-relative units, math scaling and system settings.
+Measurement supplies UTF-16 text widths for date and time controls.
+A service queues its own misses and returns `StyleFontResult`. Call
+`StyleEnvironment::FontsChanged()` when the available fonts change.
 
 ## Standalone style calculation
 
@@ -40,7 +43,7 @@ let owner = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
 )));
 let source = Rc::downgrade(&owner);
 let inputs = Rc::new(StyleEnvironment::default());
-let mut engine = StyleEngine::new(source, inputs, Default::default());
+let mut engine = StyleEngine::new(source, inputs, Default::default(), None, None);
 let changes = engine.RecalcStyle().unwrap();
 assert!(!changes.font_pending);
 
@@ -199,7 +202,7 @@ use style::{StyleEngine, embedder::{StyleEnvironment, IStyleEnvironment}, querie
 
 let source = Rc::downgrade(document.arena());
 let inputs = Rc::new(StyleEnvironment::default());
-let mut style = StyleEngine::new(source, inputs.clone(), components);
+let mut style = StyleEngine::new(source, inputs.clone(), components, None, None);
 inputs.SetFrameMedia(&facts);
 let changes = style.RecalcStyle()?;
 assert!(changes.font_pending || inputs.GetDirty().IsEmpty());

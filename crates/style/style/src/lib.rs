@@ -89,6 +89,7 @@ pub mod embedder {
         IContainerQueryEngine, IContainerSelectionEngine,
     };
     pub use crate::document_style_engine::assembly::StyleComponents;
+    pub use font_contracts::{IFontMetricsEngine, ITextMeasurementEngine, StyleFontResult};
     pub use dom::style_document::*;
     pub use ::recalc::{
         IStyleRecalcEngine, RecalcChildrenContext, RecalcTraversal, StyleRecalcContext,

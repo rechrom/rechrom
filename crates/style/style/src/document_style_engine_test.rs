@@ -486,7 +486,6 @@ impl ResolverCalls {
             owner,
             inputs,
             StyleComponents {
-                fonts: Default::default(),
                 style_sheets: Rc::new(StyleSheetEngine::default()),
                 invalidation: Rc::new(StyleInvalidationEngine::default()),
                 recalc: Rc::new(StyleRecalcEngine),
@@ -766,13 +765,7 @@ fn form_state_pseudos_consume_typed_capabilities_and_live_value_state() {
     let mut engine = StyleEngine::for_document(
         &owner,
         Default::default(),
-        crate::embedder::StyleComponents {
-            fonts: font_engine::embedder::StyleFontComponents {
-                measurement: None,
-                ..Default::default()
-            },
-            ..Default::default()
-        },
+        Default::default(),
     );
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 

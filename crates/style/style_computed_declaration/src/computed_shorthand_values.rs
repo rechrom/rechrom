@@ -875,7 +875,7 @@ fn ValueForFont(
             return no_value;
         }
     }
-    use font_engine::description::{FontVariantEmoji, FontVariantPosition, Kerning, OpticalSizing};
+    use font_contracts::description::{FontVariantEmoji, FontVariantPosition, Kerning, OpticalSizing};
     let font = style.GetFontDescription();
     if font.GetKerning() != Kerning::kAutoKerning
         || font.FontOpticalSizing() != OpticalSizing::kAutoOpticalSizing

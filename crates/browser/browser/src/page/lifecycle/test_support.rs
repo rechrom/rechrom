@@ -293,7 +293,7 @@ pub(crate) fn FixtureStyleStats(owner: &DOM) -> style::mutation::StyleUpdateStat
 /// style update.
 pub(crate) fn FixtureStyleEngine(
     owner: &mut DOM,
-    initialize: impl FnOnce(&style::embedder::StyleEnvironment),
+    fonts: impl FnOnce() -> Option<font_engine::FontEngineHandle>,
 ) -> FixtureStyle {
     let document = owner.GetDocument().RootHandle();
     FIXTURE_STYLE_ENGINES.with(|engines| {
@@ -302,8 +302,16 @@ pub(crate) fn FixtureStyleEngine(
             .entry(document)
             .or_insert_with(|| {
                 let inputs = Rc::new(style::embedder::StyleEnvironment::default());
-                initialize(&inputs);
-                let engine = style::StyleEngine::for_document(owner, inputs.clone(), Default::default());
+                let engine = if let Some(fonts) = fonts() {
+                    let cache = Rc::new(std::cell::OnceCell::from(fonts));
+                    style::StyleEngine::for_document_with_fonts(
+                        owner, inputs.clone(),
+                        Rc::new(crate::FontMetricsEngine::new(cache.clone())),
+                        Rc::new(crate::TextMeasurementEngine::new(cache)),
+                    )
+                } else {
+                    style::StyleEngine::for_document(owner, inputs.clone(), Default::default())
+                };
                 (Rc::new(RefCell::new(engine)), inputs)
             })
             .clone()
@@ -320,9 +328,7 @@ pub(crate) fn ResolveLayoutStyles(
     constraints: &PageHostEnvironment,
 ) -> Rc<RefCell<style::StyleEngine>> {
     let mut heap_scope = foundation::LayoutHeapScope::new();
-    let (engine, inputs) = FixtureStyleEngine(owner, |inputs| {
-        inputs.SetFontEngine(FixtureFontEngine(constraints));
-    });
+    let (engine, inputs) = FixtureStyleEngine(owner, || Some(FixtureFontEngine(constraints)));
     {
         let mut engine = engine.borrow_mut();
         let facts = FixtureMediaFacts(

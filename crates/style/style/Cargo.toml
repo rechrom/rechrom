@@ -26,7 +26,7 @@ browser_tracing = { path = "../../base/tracing" }
 foundation = { path = "../../base/foundation" }
 layout_style = { path = "../../layout/layout_style" }
 paint_input_types = { path = "../../layout/paint_input_types" }
-font_engine = { path = "../../text/font_engine" }
+font_contracts = { path = "../../text/font_contracts" }
 # core/css -> core/animation: StyleResolver::ApplyAnimatedStyle calls
 # CSSAnimations::CalculateAnimationUpdate (core/animation/css/css_animations.cc),
 # whose CSSAnimationUpdate is the animation engine's input value.
@@ -40,6 +40,7 @@ layout_style_paint = { path = "../../layout/layout_style_paint" }
 url = "2"
 
 [dev-dependencies]
+font_engine = { path = "../../text/font_engine" }
 html_parser = { path = "../../loader/loading/document/parser/html_parser" }
 image_resource = { path = "../../base/image_resource" }
 # Layout internals for tests only, through the facade's hidden `testing` module.

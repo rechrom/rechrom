@@ -291,30 +291,17 @@ impl MediaValues for DocumentMediaValues<'_> {
             } else {
                 style
             };
-            let font = unsafe { &*font_style.GetFont() };
-            let em = font_style.GetFontDescription().SpecifiedSize() as f64;
-            let zoom = font_style.EffectiveZoom() as f64;
+            let font = font_style.GetFontSizeStyle();
+            let em = font.SpecifiedFontSize() as f64;
+            let zoom = font.EffectiveZoom() as f64;
+            let unzoom = |v: f32| v as f64 / zoom;
             let factor = match unit {
                 kEms | kRems | kQuirkyEms => Some(em),
-                kExs | kRexs => Some(
-                    unsafe { font.PrimaryFont().as_ref() }
-                        .filter(|d| d.GetFontMetrics().HasXHeight())
-                        .map_or(em / 2.0, |d| d.GetFontMetrics().XHeight() as f64 / zoom),
-                ),
-                kChs | kRchs => Some(
-                    unsafe { font.PrimaryFontWithDigitZero().as_ref() }
-                        .map_or(0.0, |d| d.GetFontMetrics().ZeroWidth() as f64 / zoom),
-                ),
-                kIcs | kRics => Some(
-                    unsafe { font.PrimaryFontWithCjkWater().as_ref() }
-                        .and_then(|d| *d.IdeographicInlineSize())
-                        .map_or(em, |v| v as f64 / zoom),
-                ),
-                kCaps | kRcaps => Some(
-                    unsafe { font.PrimaryFont().as_ref() }
-                        .map_or(0.0, |d| d.GetFontMetrics().CapHeight() as f64 / zoom),
-                ),
-                kLhs | kRlhs => Some(font_style.ComputedLineHeight() as f64 / zoom),
+                kExs | kRexs => Some(font.XHeight().map_or(em / 2.0, unzoom)),
+                kChs | kRchs => Some(font.ZeroWidth().map_or(0.0, unzoom)),
+                kIcs | kRics => Some(font.IdeographicInlineSize().map_or(em, unzoom)),
+                kCaps | kRcaps => Some(font.CapHeight().map_or(0.0, unzoom)),
+                kLhs | kRlhs => Some(unzoom(font.ComputedLineHeight())),
                 _ => None,
             };
             if let Some(factor) = factor {

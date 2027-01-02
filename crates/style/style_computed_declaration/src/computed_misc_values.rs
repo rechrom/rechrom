@@ -132,7 +132,7 @@ pub(crate) fn MiscValue(
         // longhands_custom.cc:10163-10169; css_value_id_mappings.h
         // (TextRenderingMode).
         P::kTextRendering => {
-            use font_engine::description::TextRenderingMode as M;
+            use font_contracts::description::TextRenderingMode as M;
             Ident(match style.GetFontDescription().TextRendering() {
                 M::kAutoTextRendering => V::kAuto,
                 M::kOptimizeSpeed => V::kOptimizespeed,
@@ -143,7 +143,7 @@ pub(crate) fn MiscValue(
         // longhands_custom.cc:11216-11222; css_value_id_mappings.h
         // (FontSmoothingMode).
         P::kWebkitFontSmoothing => {
-            use font_engine::description::FontSmoothingMode as M;
+            use font_contracts::description::FontSmoothingMode as M;
             Ident(match style.GetFontDescription().FontSmoothing() {
                 M::kAutoSmoothing => V::kAuto,
                 M::kNoSmoothing => V::kNone,

@@ -2,7 +2,7 @@
 //! Canonical FontDescription synthesis and math/legacy ordinal application.
 #![allow(non_snake_case)]
 use super::*;
-use font_engine::description::{FontSynthesisSmallCaps, FontSynthesisStyle, FontSynthesisWeight};
+use font_contracts::description::{FontSynthesisSmallCaps, FontSynthesisStyle, FontSynthesisWeight};
 pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
     use CSSPropertyID::*;
     matches!(
@@ -179,7 +179,7 @@ pub(super) fn Apply(
                 ),
                 _ => unreachable!(),
             }
-            StageFontDescription(b, &d);
+            b.StageFontDescription(&d);
         }
         _ => return Err(LonghandApplicationError::Unsupported(id)),
     }

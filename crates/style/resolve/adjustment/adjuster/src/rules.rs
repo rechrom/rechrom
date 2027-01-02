@@ -425,7 +425,7 @@ mod z_index_adjustment_tests {
 
 // cpp: style_adjuster.cc:1043-1102 AdjustForForcedColorsMode, with the
 // LayoutTheme system colors (layout_theme.rs) of the document.
-use font_engine::description::FontVariantEmoji;
+use font_contracts::description::FontVariantEmoji;
 use foundation::{AtomicString, Member, Vector};
 use layout_style::style::color_scheme::mojom::blink::ColorScheme;
 use layout_style::style::computed_style_initial_values::ComputedStyleInitialValues;
@@ -489,7 +489,7 @@ pub fn AdjustForForcedColorsMode(
     ) {
         let mut description = builder.GetFontDescription().clone();
         description.SetVariantEmoji(FontVariantEmoji::kTextVariantEmoji);
-        style_computed::font_builder::StageFontDescription(builder, &description);
+        builder.StageFontDescription(&description);
     }
     if builder.InternalForcedColor().IsSystemColor() {
         let color =

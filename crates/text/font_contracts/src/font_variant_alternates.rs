@@ -3,7 +3,7 @@
 use foundation::AtomicString;
 
 use super::resolved_font_features::ResolvedFontFeatures;
-use super::shaping::font_features::FontFeatureValue;
+use super::font_features::FontFeatureValue;
 
 // cpp: font_engine/fonts/font_variant_alternates.h:20-21,87-100
 #[derive(Clone, Debug, Default)]

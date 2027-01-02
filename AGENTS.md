@@ -74,7 +74,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `renderer/` | `renderer`, `render_contracts`, `occlusion`, `direct_renderer`, `render_pass_planning`, `quad_order`, `software_renderer`, `software_contracts`, `picture_playback`, `pass_filters`, `video_sampling` |
 | `interaction/` | Interaction packages |
 | `animation/` | `animation`, `document_timeline`, `web_animations`, `animation_data`, `css/{css_animations,transitions,compositor_planning,playback}` |
-| `text/` | `font_engine`, `text_break`, `web_font_base`, `web_font` |
+| `text/` | `font_contracts`, `font_engine`, `text_break`, `web_font_base`, `web_font` |
 | `script/` | `javascript`, `script_runner`, `quickjs`, `quickjs_tools`, `wasm_engine`, `webapi/*` |
 | `graphics/` | `raster/*` (`raster`, `raster_contracts`, `replay/*`, `drag/*`, `image_scaler`, `ui_surface`), `canvas/*`, `gpu/*` |
 | `media/` | `webaudio` (Blink modules/webaudio + platform/audio), `media` (Chromium media/ playback + Blink platform/media WebMediaPlayerImpl) |
@@ -780,20 +780,21 @@ tests), and depends on no internal Style package; `tools/crate_ladder`
 (`style_three_doors`) enforces it and lists the remaining allowances.
 Assembly through `style::embedder` selects the required
 `IStyleSheetEngine`, `IStyleInvalidationEngine`, `IStyleRecalcEngine`,
-`IStyleResolverEngine`, `IStyleRuleMatchingEngine`, `IContainerQueryEngine` and the font components.
+`IStyleResolverEngine`, `IStyleRuleMatchingEngine` and `IContainerQueryEngine`.
 Each new document shares these implementations and starts with fresh
 pending changes and caches. Pass the same StyleComponents to
 `DocumentEngines::default_in` for the initial document and
 `default_page_paint` for isolated SVG image documents.
-Use one `StyleEngine::new(source, environment, components)` for defaults, selected
+Use one `StyleEngine::new(source, environment, components, metrics, measurement)` for defaults, selected
 services and successor documents. Bind isolated SVG and staging documents
 through the same weak reference. End document borrows before calling
 `IStyleEngine::RecalcStyle()` and consume its `StyleChangeSet` directly.
 Reserve the stack-owned fixture helpers for tests.
-Only `StyleComponents::default()`
-chooses the normal algorithms. Set the named `fonts` field to replace
-font computations. Attach each document's own FontCache using
-`StyleEnvironment::SetFontEngine` before its first update. The `sheet_update` package assembles
+Only `StyleComponents::default()` chooses the normal algorithms.
+Inject optional `Rc<dyn IFontMetricsEngine>` and `Rc<dyn ITextMeasurementEngine>`
+instances directly at construction. The browser binds its document cache
+at frame attachment. `StyleEnvironment::FontsChanged` only signals invalidation.
+The `sheet_update` package assembles
 `IActiveStyleSheetsEngine` and `IRuleSetSynchronizationEngine`. The document
 synchronizes CSSOM owners first. The sheet engine reuses both committed
 lists when the document revision and UA sheets match. On a miss the
@@ -2520,10 +2521,12 @@ host. No GPU playback backend exists yet.
   Platform discovery, file I/O and OS facts are supplied by the embedding through
   `SystemFontProvider` and completed outside compute; `font_engine` makes no
   OS calls. Style may announce the final FontDescription as a pure cache miss;
-  Page completes it before Layout. Style's CSSFontSelector borrows that
-  same FontCache for the metrics and optional text measurement supplied
-  through `font_engine::embedder::StyleFontComponents`. Carry the components
-  across document replacement and keep pending state on each selector.
+  Page completes it before Layout. The `font_contracts` package owns the
+  descriptions, metrics, settings and two interfaces Style consumes. Production
+  Style crates depend on those contracts. The browser creates adapters over
+  the same per-document font cache used by Layout. Adapters queue misses.
+  Each CSSFontSelector tracks whether style consumed a provisional result.
+  Use fresh bindings for child frames and document replacements.
   Style resolves `font-size: math` from the parent's description and
   `IFontMetricsEngine::MathScriptScales`. Layout binds that resolved size
   once, preserving inherited and author-specified sizes at every math depth.

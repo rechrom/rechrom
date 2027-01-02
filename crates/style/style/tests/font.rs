@@ -65,8 +65,13 @@ fn font_metric_completion_invalidates_only_metric_dependent_styles() {
         Default::default(),
     );
     let inputs = std::rc::Rc::new(style::embedder::StyleEnvironment::default());
-    inputs.SetFontEngine(font_engine::FontEngineHandle::new(fonts));
-    let mut engine = StyleEngine::for_document(&owner, inputs, Default::default());
+    use std::{cell::OnceCell, rc::Rc};
+    let cache = Rc::new(OnceCell::from(font_engine::FontEngineHandle::new(fonts)));
+    let mut engine = StyleEngine::for_document_with_fonts(
+        &owner, inputs,
+        Rc::new(font_engine::embedder::FontMetricsEngine::new(cache.clone())),
+        Rc::new(font_engine::embedder::TextMeasurementEngine::new(cache)),
+    );
     let mut recalc = |owner: &mut dom::DOM| {
         engine.UpdateWith(owner, &MediaValuesCachedData::default(), &[]).unwrap();
         assert!(engine.Diagnostics().is_empty(), "{:?}", engine.Diagnostics());

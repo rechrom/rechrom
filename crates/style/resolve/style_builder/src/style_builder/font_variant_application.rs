@@ -2,8 +2,8 @@
 //! FontBuilder converters applied to the existing computed style FontDescription.
 #![allow(non_snake_case)]
 use super::*;
-use font_engine::description::{
-    EastAsianForm, EastAsianWidth, FontDescription, FontSizeAdjust,
+use font_contracts::description::{
+    EastAsianForm, EastAsianWidth, FontSizeAdjust,
     FontSizeAdjustValueType as ValueType, FontVariantAlternates, FontVariantCaps,
     FontVariantEastAsian, FontVariantNumeric, FontVariantPosition, LigaturesState, FontSizeAdjustMetric as Metric,
     NumericFigure, NumericFraction, NumericSpacing, Ordinal, SlashedZero, VariantLigatures,
@@ -223,7 +223,7 @@ pub(super) fn Apply(
             d.SetVariantPosition(value);
         }
         kFontVariantEmoji => {
-            use font_engine::description::FontVariantEmoji::*;
+            use font_contracts::description::FontVariantEmoji::*;
             let value = if inherited {
                 p.unwrap().VariantEmoji()
             } else if initial {
@@ -311,7 +311,7 @@ pub(super) fn Apply(
         }
         _ => return Err(LonghandApplicationError::Unsupported(id)),
     }
-    StageFontDescription(b, &d);
+    b.StageFontDescription(&d);
     Ok(())
 }
 
