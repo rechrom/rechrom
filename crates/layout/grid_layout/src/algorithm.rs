@@ -69,7 +69,6 @@ use std::ops::{Deref, DerefMut};
 use GridItemContributionType::*;
 
 // cpp: layoutng_grid/grid_layout_algorithm.h:23-252
-#[repr(C)]
 pub struct GridLayoutAlgorithm {
     base: LayoutAlgorithm<GridNode, BoxFragmentBuilder, BlockBreakToken>,
     grid_available_size_: LogicalSize,
@@ -111,16 +110,12 @@ impl LayoutAlgorithmImplementation for GridLayoutAlgorithm {
     }
 }
 impl RelayoutAlgorithm<GridNode> for GridLayoutAlgorithm {
-    fn base(&self) -> &LayoutAlgorithm<GridNode, BoxFragmentBuilder, BlockBreakToken> {
-        &self.base
+    fn new_for_relayout(&self, params: &LayoutAlgorithmParams) -> Self {
+        Self::new(params)
     }
-    fn base_mut(&mut self) -> &mut LayoutAlgorithm<GridNode, BoxFragmentBuilder, BlockBreakToken> {
-        &mut self.base
-    }
-    unsafe fn from_base<'a>(
-        base: &'a LayoutAlgorithm<GridNode, BoxFragmentBuilder, BlockBreakToken>,
-    ) -> &'a Self {
-        unsafe { &*(base as *const _ as *const Self) }
+
+    fn layout_for_relayout(&mut self) -> *const LayoutResult {
+        self.layout()
     }
 }
 impl GridLayoutAlgorithm {
@@ -199,7 +194,7 @@ impl GridLayoutAlgorithm {
         let result = self.LayoutInternal();
         if unsafe { &*result }.Status() == EStatus::kDisableFragmentation {
             debug_assert!(self.GetConstraintSpace().HasBlockFragmentation());
-            return self.base.RelayoutWithoutFragmentation::<Self>();
+            return self.RelayoutWithoutFragmentation();
         }
         result
     }

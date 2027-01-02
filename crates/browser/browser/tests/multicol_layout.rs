@@ -195,6 +195,52 @@ fn empty_multicol_retains_one_anonymous_fragmentainer() {
 }
 
 #[test]
+fn clipped_retry_keeps_the_cut_without_creating_a_continuation() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        for (tag, display) in [("div", "block"), ("div", "flex"), ("fieldset", "block")] {
+            let mut page = fixture(
+                "column-fill:auto;height:60px",
+                &format!(
+                    "<{tag} id=box style='display:{display};margin:0;border:none;padding:0;flex-direction:column;overflow:clip;height:47px'>\
+                     <div style='flex:none;height:25px'></div><div style='flex:none;height:15px'></div>\
+                     <div id=c style='flex:none;height:35px'></div><div id=d style='flex:none;height:12px'></div></{tag}>"
+                ),
+            );
+            for (rule, height) in [("avoid", 60), ("avoid", 81), ("auto", 60)] {
+                assert!(page
+                    .Evaluate(
+                        &format!(
+                            "var s=document.getElementById('c').style;s.breakBefore='{rule}';s.breakInside='{rule}';\
+                             document.getElementById('columns').style.height='{height}px'"
+                        ),
+                        "test:clipped-retry",
+                    )
+                    .unwrap()
+                    .Succeeded());
+                page.RunTask().unwrap();
+                let columns = children(column_fragments(&page));
+                assert_eq!(columns.len(), 1);
+                assert_eq!(item(&page, "box").1.height, 47.);
+                // Block flow stops before the pair that needs to stay
+                // together. Flex places its children in the clipped box.
+                if display == "block" && rule == "avoid" && height == 60 {
+                    let mut clipped = children(columns[0])[0];
+                    if tag == "fieldset" {
+                        clipped = children(clipped)[0];
+                    }
+                    assert_eq!(children(clipped).len(), 1);
+                    assert_eq!(children(clipped)[0].ViewSize().height, 25.);
+                } else {
+                    assert_eq!(item(&page, "c").1.height, 35.);
+                    assert_eq!(item(&page, "d").0, Offset { x: 0., y: 75. });
+                }
+            }
+        }
+    });
+}
+
+#[test]
 fn fixed_height_fragments_one_block_and_allows_overflow_columns() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();

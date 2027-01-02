@@ -606,11 +606,8 @@ impl BlockLineClampData {
     }
 }
 
-// A C++ derived LayoutAlgorithm has its base at offset zero. Rust retains
-// that layout and uses Deref to share the translated base's accessors.
 // cpp: layoutng_block/block_layout_algorithm.h:161-175
 // cpp: layoutng_block/block_layout_algorithm.h:510-587
-#[repr(C)]
 pub struct BlockLayoutAlgorithm {
     pub(crate) base: LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>,
     pub(crate) child_percentage_size_: LogicalSize,
@@ -721,8 +718,7 @@ impl BlockLayoutAlgorithm {
 
     // cpp: layoutng_block/block_layout_algorithm.h:170
     // cpp: layoutng_block/block_layout_algorithm.cc:338-401
-    pub fn SetupRelayoutData(&mut self, previous: &Self, relayout_type: RelayoutType) {
-        self.base.SetupRelayoutData(&previous.base, relayout_type);
+    fn SetupRelayoutData(&mut self, previous: &Self, relayout_type: RelayoutType) {
         self.column_spanner_path_ = previous.column_spanner_path_;
 
         if relayout_type == RelayoutType::kRelayoutIgnoringLineClamp {
@@ -943,8 +939,7 @@ impl BlockLayoutAlgorithm {
     // cpp: layoutng_block/block_layout_algorithm.cc:686-689
     pub fn RelayoutIgnoringLineClamp(&self) -> *const LayoutResult {
         debug_assert!(self.line_clamp_data_.data.IsClampByLines());
-        self.base
-            .RelayoutDefault::<Self>(RelayoutType::kRelayoutIgnoringLineClamp)
+        self.RelayoutDefault(RelayoutType::kRelayoutIgnoringLineClamp)
     }
 
     // cpp: layoutng_block/block_layout_algorithm.h:198
@@ -952,8 +947,7 @@ impl BlockLayoutAlgorithm {
     pub fn RelayoutClampingByLines(&mut self, lines_until_clamp: i32) -> *const LayoutResult {
         debug_assert!(self.line_clamp_data_.data.IsMeasureUntilBfcOffset());
         self.line_clamp_data_.data.lines_until_clamp = lines_until_clamp.max(0);
-        self.base
-            .RelayoutDefault::<Self>(RelayoutType::kRelayoutClampingByLines)
+        self.RelayoutDefault(RelayoutType::kRelayoutClampingByLines)
     }
 
     // cpp: layoutng_block/block_layout_algorithm.h:199-200
@@ -965,23 +959,20 @@ impl BlockLayoutAlgorithm {
         debug_assert!(self.line_clamp_data_.data.IsMeasureUntilBfcOffset());
         debug_assert!(!layout_object.is_null());
         self.line_clamp_data_.last_layout_object = layout_object;
-        self.base
-            .RelayoutDefault::<Self>(RelayoutType::kRelayoutClampingAfterLayoutObject)
+        self.RelayoutDefault(RelayoutType::kRelayoutClampingAfterLayoutObject)
     }
 
     // cpp: layoutng_block/block_layout_algorithm.h:201
     // cpp: layoutng_block/block_layout_algorithm.cc:707-710
     pub fn RelayoutForTextBoxTrimEnd(&self) -> *const LayoutResult {
         debug_assert!(self.last_non_empty_inflow_child_.is_non_null());
-        self.base
-            .RelayoutDefault::<Self>(RelayoutType::kRelayoutForTextBoxTrim)
+        self.RelayoutDefault(RelayoutType::kRelayoutForTextBoxTrim)
     }
 
     // cpp: layoutng_block/block_layout_algorithm.h:202
     // cpp: layoutng_block/block_layout_algorithm.cc:712-714
     pub fn RelayoutForMarginTrimEnd(&self) -> *const LayoutResult {
-        self.base
-            .RelayoutDefault::<Self>(RelayoutType::kRelayoutForMarginTrim)
+        self.RelayoutDefault(RelayoutType::kRelayoutForMarginTrim)
     }
 
     // cpp: layoutng_block/block_layout_algorithm.h:174
@@ -1234,12 +1225,7 @@ impl BlockLayoutAlgorithm {
                             .container_builder_
                             .Abort(EStatus::kBfcBlockOffsetResolved);
                     }
-                    self.base.container_builder_.AddBreakBeforeChild(
-                        child,
-                        Some(BreakAppeal::kBreakAppealPerfect),
-                        false,
-                        LogicalOffset::default(),
-                    );
+                    self.base.AddBreakBeforeEarlyTarget(child);
                     self.ConsumeRemainingFragmentainerSpace(&mut previous_inflow_position);
                     break;
                 }
@@ -3615,8 +3601,7 @@ impl BlockLayoutAlgorithm {
             EStatus::kNeedsEarlierBreak => {
                 let early_break = result_ref.GetEarlyBreak();
                 debug_assert!(!early_break.is_null());
-                self.base
-                    .RelayoutAndBreakEarlierDefault::<Self>(unsafe { &*early_break })
+                self.RelayoutAndBreakEarlier(unsafe { &*early_break }, None)
             }
             EStatus::kNeedsLineClampRelayout => {
                 if !self.line_clamp_data_.data.IsMeasureUntilBfcOffset() {
@@ -3641,7 +3626,7 @@ impl BlockLayoutAlgorithm {
             }
             EStatus::kDisableFragmentation => {
                 debug_assert!(self.GetConstraintSpace().HasBlockFragmentation());
-                self.base.RelayoutWithoutFragmentation::<Self>()
+                self.RelayoutWithoutFragmentation()
             }
             EStatus::kTextBoxTrimEndDidNotApply => self.RelayoutForTextBoxTrimEnd(),
             EStatus::kMarginTrimEndDidNotApply => self.RelayoutForMarginTrimEnd(),
@@ -4133,24 +4118,15 @@ impl LayoutAlgorithmImplementation for BlockLayoutAlgorithm {
 
 // cpp: layoutng_block/block_layout_algorithm.h:161-175
 impl RelayoutAlgorithm<BlockNode> for BlockLayoutAlgorithm {
-    // cpp: layoutng_block/block_layout_algorithm.cc:338-401
-    // Relayout invokes the concrete algorithm's setup, including line-clamp
-    // state. The base-only default leaves the original clamp active forever.
-    fn setup_relayout_data(&mut self, previous: &Self, relayout_type: RelayoutType) {
-        self.SetupRelayoutData(previous, relayout_type);
+    fn new_for_relayout(&self, params: &LayoutAlgorithmParams) -> Self {
+        Self::new(params)
     }
 
-    fn base(&self) -> &LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken> {
-        &self.base
+    fn layout_for_relayout(&mut self) -> *const LayoutResult {
+        self.layout()
     }
 
-    fn base_mut(&mut self) -> &mut LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken> {
-        &mut self.base
-    }
-
-    unsafe fn from_base<'a>(
-        base: &'a LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>,
-    ) -> &'a Self {
-        &*(base as *const _ as *const Self)
+    fn setup_relayout_data(&mut self, previous: &Self, mode: RelayoutType) {
+        self.SetupRelayoutData(previous, mode);
     }
 }

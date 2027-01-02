@@ -46,6 +46,7 @@ when that call returns.
 | Host selection | layout/src/lib.rs | LayoutOptions.paged supplies one IPagedLayoutEngine shared through the registry. The default host installs PagedLayoutEngine. A bare registry omits it. |
 | Shared contracts | layout_base/src/internal/layout_algorithm_set.rs | BlockLayoutParams and BlockMeasureParams are borrowed for one call. EmptyPageParams lends the positioning algorithm and receives page-count requests. |
 | Breaks and retries | layout_base/src/layout_engine/fragmentation.rs | FragmentainerPass borrows one child for a sequence and keeps each trial separate from its incoming break. Multicol uses the same mechanism. |
+| Algorithm retries | layout_base/src/internal/layout_algorithm.rs | RelayoutAlgorithm borrows the current algorithm and creates a fresh attempt at the same incoming token. |
 | Root dispatch | layout_base/src/internal/block_node/layout_algo_block_block_node.rs | Selects the registered root and attributes root tracing. An absent paged algorithm reports UnsupportedLayout on paginated layout. |
 | Parent package | paged/paged_layout/src/lib.rs and algorithm.rs | Owns one boxed page area algorithm. Coordinates the sequence, the two wrappers per page, continuation tokens and positioning. |
 | Child package | paged/page_area/src/lib.rs | Measures anonymous block content and uses block_flow to lay out one page area. |
@@ -71,6 +72,26 @@ recording the next break. A second call to `Layout` replaces that candidate.
 Only `Advance` moves to the next fragmentainer. A column can break before a
 spanner without consuming height. The page progress check applies only to
 accepted pages.
+
+Within one call to `Layout`, the selected algorithm can discover a better
+breakpoint. The shared
+[relayout code](../../../crates/layout/layout_base/src/internal/layout_algorithm.rs)
+starts a new builder with the same input token and initial geometry. The
+current algorithm supplies the constructor and transfers its local state.
+For example, a [multicol parent](layout-column-parts.md) borrows the same
+column content engine again and starts with an empty gap accumulator.
+Block preserves its line clamp state. The caller stays on the same
+fragmentainer throughout these attempts.
+
+A second retry can disable fragmentation when the box clips overflow.
+The chosen breakpoint still determines where block layout stops. The
+final attempt keeps the page name and skips creation of a child
+continuation. The outer container still needs the original space
+shortage to reconsider the break when its available height changes. This follows the two
+decisions in Blink's `layout_algorithm.h` lines 199–291 and
+`fragmentation_utils.cc` lines 748–760. The
+[multicol regression](../../../crates/browser/browser/tests/multicol_layout.rs)
+exercises both block and flex containers while toggling break avoidance.
 
 `PagedLayoutEngine` implements `Measure`, `Layout` and `EmptyPage`. The parent
 matches page styles and gives the child an anonymous page constraint space

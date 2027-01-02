@@ -142,7 +142,6 @@ impl PhysicalMarginSide {
 }
 
 // cpp: layoutng_flex/flex_layout_algorithm.h:20-273
-#[repr(C)]
 pub struct FlexLayoutAlgorithm {
     base: LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>,
     flex_items_: HeapVector<FlexItem, 4>,
@@ -261,8 +260,7 @@ impl FlexLayoutAlgorithm {
     }
 
     // cpp: layoutng_flex/flex_layout_algorithm.cc:203-212
-    pub fn SetupRelayoutData(&mut self, previous: &Self, relayout_type: RelayoutType) {
-        self.base.SetupRelayoutData(&previous.base, relayout_type);
+    fn SetupRelayoutData(&mut self, previous: &Self, relayout_type: RelayoutType) {
         if relayout_type == RelayoutType::kRelayoutIgnoringChildScrollbarChanges {
             self.ignore_child_scrollbar_changes_ = true;
         } else {
@@ -277,19 +275,18 @@ impl FlexLayoutAlgorithm {
             EStatus::kNeedsEarlierBreak => {
                 let breakpoint = unsafe { &*result }.GetEarlyBreak();
                 debug_assert!(!breakpoint.is_null());
-                let additional =
-                    &self.column_early_breaks_ as *const HeapVector<Member<EarlyBreak>>;
-                self.base
-                    .RelayoutAndBreakEarlier::<Self>(unsafe { &*breakpoint }, additional)
+                self.RelayoutAndBreakEarlier(
+                    unsafe { &*breakpoint },
+                    Some(&self.column_early_breaks_),
+                )
             }
             EStatus::kNeedsRelayoutWithNoChildScrollbarChanges => {
                 debug_assert!(!self.ignore_child_scrollbar_changes_);
-                self.base
-                    .RelayoutDefault::<Self>(RelayoutType::kRelayoutIgnoringChildScrollbarChanges)
+                self.RelayoutDefault(RelayoutType::kRelayoutIgnoringChildScrollbarChanges)
             }
             EStatus::kDisableFragmentation => {
                 debug_assert!(self.GetConstraintSpace().HasBlockFragmentation());
-                self.base.RelayoutWithoutFragmentation::<Self>()
+                self.RelayoutWithoutFragmentation()
             }
             EStatus::kNeedsRelayoutWithRowCrossSizeChanges => self.RelayoutWithNewRowSizes(),
             _ => result,
@@ -3040,22 +3037,16 @@ impl LayoutAlgorithmImplementation for FlexLayoutAlgorithm {
 }
 
 impl RelayoutAlgorithm<BlockNode> for FlexLayoutAlgorithm {
-    fn base(&self) -> &LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken> {
-        &self.base
+    fn new_for_relayout(&self, params: &LayoutAlgorithmParams) -> Self {
+        Self::new(params)
     }
 
-    fn base_mut(&mut self) -> &mut LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken> {
-        &mut self.base
+    fn layout_for_relayout(&mut self) -> *const LayoutResult {
+        self.layout()
     }
 
-    unsafe fn from_base<'a>(
-        base: &'a LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>,
-    ) -> &'a Self {
-        &*(base as *const _ as *const Self)
-    }
-
-    fn setup_relayout_data(&mut self, previous: &Self, relayout_type: RelayoutType) {
-        self.SetupRelayoutData(previous, relayout_type);
+    fn setup_relayout_data(&mut self, previous: &Self, mode: RelayoutType) {
+        self.SetupRelayoutData(previous, mode);
     }
 }
 

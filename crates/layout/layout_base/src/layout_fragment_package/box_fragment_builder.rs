@@ -112,6 +112,8 @@ pub struct BoxFragmentBuilder {
     pub(crate) sides_to_include_: LineLogicalBoxSides,
     pub(crate) mathml_paint_info_: *const MathMLPaintInfo,
     #[cfg(debug_assertions)]
+    inherited_space_shortage_: LayoutUnit,
+    #[cfg(debug_assertions)]
     pub(crate) block_size_is_for_all_fragments_: bool,
     #[cfg(debug_assertions)]
     pub(crate) needs_inflow_bounds_explicitly_set_: bool,
@@ -302,6 +304,8 @@ impl BoxFragmentBuilder {
             reading_flow_nodes_: HeapVector::default(),
             sides_to_include_: LineLogicalBoxSides::default(),
             mathml_paint_info_: std::ptr::null(),
+            #[cfg(debug_assertions)]
+            inherited_space_shortage_: kIndefiniteSize,
             #[cfg(debug_assertions)]
             block_size_is_for_all_fragments_: false,
             #[cfg(debug_assertions)]
@@ -1642,6 +1646,17 @@ impl BoxFragmentBuilder {
         ))
     }
 
+    // layout_algorithm.h:210-217. A retry without fragmentation can inherit
+    // the previous attempt's shortage, but cannot discover a new one.
+    pub(crate) fn InheritSpaceShortage(&mut self, shortage: Option<LayoutUnit>) {
+        #[cfg(debug_assertions)]
+        if self.GetConstraintSpace().IsBlockFragmentationForcedOff() {
+            debug_assert_eq!(self.minimal_space_shortage_, kIndefiniteSize);
+            self.inherited_space_shortage_ = shortage.unwrap_or(kIndefiniteSize);
+        }
+        self.PropagateSpaceShortage(shortage);
+    }
+
     // cpp: layoutng_fragment_tree/box_fragment_builder.cc:792-807
     #[cfg(debug_assertions)]
     pub fn CheckNoBlockFragmentation(&self) {
@@ -1650,7 +1665,7 @@ impl BoxFragmentBuilder {
         debug_assert!(!self.DidBreakSelf());
         debug_assert!(!self.has_forced_break_);
         debug_assert!(self.break_token_data_.is_null());
-        debug_assert_eq!(self.minimal_space_shortage_, kIndefiniteSize);
+        debug_assert_eq!(self.minimal_space_shortage_, self.inherited_space_shortage_);
         if !self.GetConstraintSpace().ShouldPropagateChildBreakValues() {
             debug_assert!(self.initial_break_before_.is_none());
             debug_assert_eq!(self.previous_break_after_, EBreakBetween::kAuto);

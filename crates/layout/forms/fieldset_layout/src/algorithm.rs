@@ -8,7 +8,6 @@ use layout_base::block_break_token::BlockBreakToken;
 use layout_base::box_fragment_builder::BoxFragmentBuilder;
 use layout_base::internal::algorithm_entry::LayoutAlgorithmImplementation;
 use layout_base::internal::block_node::BlockNode;
-use layout_base::internal::break_appeal::kBreakAppealPerfect;
 use layout_base::internal::constraint_space::{AutoSizeBehavior, ConstraintSpace};
 use layout_base::internal::constraint_space_builder::ConstraintSpaceBuilder;
 use layout_base::internal::constraint_space_builder_style::MinMaxConstraintSpaceBuilder;
@@ -87,7 +86,6 @@ fn ComputeLegendBlockAlignment(
 }
 
 // cpp: layoutng_forms/fieldset_layout_algorithm.h:18-63
-#[repr(C)]
 pub struct FieldsetLayoutAlgorithm {
     base: LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>,
     writing_direction_: WritingDirectionMode,
@@ -110,7 +108,6 @@ impl DerefMut for FieldsetLayoutAlgorithm {
     }
 }
 
-const _: () = assert!(std::mem::offset_of!(FieldsetLayoutAlgorithm, base) == 0);
 
 impl FieldsetLayoutAlgorithm {
     // cpp: layoutng_forms/fieldset_layout_algorithm.h:20-20
@@ -193,12 +190,9 @@ impl FieldsetLayoutAlgorithm {
         if InvolvedInBlockFragmentationForBuilder(&self.base.container_builder_) {
             let status = FinishFragmentation(&mut self.base.container_builder_);
             if status == BreakStatus::kNeedsEarlierBreak {
-                let early_break = self.base.container_builder_.GetEarlyBreak() as *const _;
-                return self
-                    .base
-                    .RelayoutAndBreakEarlierDefault::<Self>(unsafe { &*early_break });
+                return self.RelayoutAndBreakEarlier(self.container_builder_.GetEarlyBreak(), None);
             } else if status == BreakStatus::kDisableFragmentation {
-                return self.base.RelayoutWithoutFragmentation::<Self>();
+                return self.RelayoutWithoutFragmentation();
             }
             debug_assert_eq!(status, BreakStatus::kContinue);
         } else {
@@ -395,12 +389,7 @@ impl FieldsetLayoutAlgorithm {
                 &self.base.container_builder_,
                 &fieldset_content.base,
             ) {
-                self.base.container_builder_.AddBreakBeforeChild(
-                    fieldset_content.base.clone(),
-                    Some(kBreakAppealPerfect),
-                    false,
-                    LogicalOffset::default(),
-                );
+                self.base.AddBreakBeforeEarlyTarget(fieldset_content.base.clone());
                 self.ConsumeRemainingFragmentainerSpace();
                 return BreakStatus::kContinue;
             }
@@ -644,15 +633,11 @@ impl LayoutAlgorithmImplementation for FieldsetLayoutAlgorithm {
 
 // cpp: layoutng_forms/fieldset_layout_algorithm.h:18-63
 impl RelayoutAlgorithm<BlockNode> for FieldsetLayoutAlgorithm {
-    fn base(&self) -> &LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken> {
-        &self.base
+    fn new_for_relayout(&self, params: &LayoutAlgorithmParams) -> Self {
+        Self::new(params)
     }
-    fn base_mut(&mut self) -> &mut LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken> {
-        &mut self.base
-    }
-    unsafe fn from_base<'a>(
-        base: &'a LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>,
-    ) -> &'a Self {
-        &*(base as *const _ as *const Self)
+
+    fn layout_for_relayout(&mut self) -> *const LayoutResult {
+        self.layout()
     }
 }

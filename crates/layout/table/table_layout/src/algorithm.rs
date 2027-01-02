@@ -36,7 +36,6 @@ use layout_geometry::geometry::{
 };
 use std::ops::{Deref, DerefMut};
 // cpp: layoutng_table/table_layout_algorithm.h:36-89
-#[repr(C)]
 pub struct TableLayoutAlgorithm {
     pub(crate) base: LayoutAlgorithm<TableNode, BoxFragmentBuilder, BlockBreakToken>,
     pub(crate) total_table_min_block_size_: LayoutUnit,
@@ -53,7 +52,6 @@ impl DerefMut for TableLayoutAlgorithm {
         &mut self.base
     }
 }
-const _: () = assert!(std::mem::offset_of!(TableLayoutAlgorithm, base) == 0);
 impl TableLayoutAlgorithm {
     // cpp: layoutng_table/table_layout_algorithm.h:39-40,80-87
     pub fn new(params: &LayoutAlgorithmParams) -> Self {
@@ -64,8 +62,7 @@ impl TableLayoutAlgorithm {
         }
     }
     // cpp: layoutng_table/table_layout_algorithm.cc:567-577
-    pub fn SetupRelayoutData(&mut self, previous: &Self, mode: RelayoutType) {
-        self.base.SetupRelayoutData(&previous.base, mode);
+    fn SetupRelayoutData(&mut self, previous: &Self, mode: RelayoutType) {
         self.is_known_to_be_last_table_box_ = if mode == RelayoutType::kRelayoutAsLastTableBox {
             true
         } else {
@@ -204,15 +201,11 @@ impl TableLayoutAlgorithm {
         let result_ref = unsafe { &*result };
         if result_ref.Status() == EStatus::kNeedsRelayoutAsLastTableBox {
             debug_assert!(!self.is_known_to_be_last_table_box_);
-            return self
-                .base
-                .RelayoutDefault::<Self>(RelayoutType::kRelayoutAsLastTableBox);
+            return self.RelayoutDefault(RelayoutType::kRelayoutAsLastTableBox);
         }
         if result_ref.Status() == EStatus::kNeedsEarlierBreak {
             debug_assert!(!self.is_known_to_be_last_table_box_);
-            return self
-                .base
-                .RelayoutAndBreakEarlierDefault::<Self>(unsafe { &*result_ref.GetEarlyBreak() });
+            return self.RelayoutAndBreakEarlier(unsafe { &*result_ref.GetEarlyBreak() }, None);
         }
         result
     }
@@ -417,17 +410,14 @@ impl LayoutAlgorithmImplementation for TableLayoutAlgorithm {
     }
 }
 impl RelayoutAlgorithm<TableNode> for TableLayoutAlgorithm {
-    fn base(&self) -> &LayoutAlgorithm<TableNode, BoxFragmentBuilder, BlockBreakToken> {
-        &self.base
+    fn new_for_relayout(&self, params: &LayoutAlgorithmParams) -> Self {
+        Self::new(params)
     }
-    fn base_mut(&mut self) -> &mut LayoutAlgorithm<TableNode, BoxFragmentBuilder, BlockBreakToken> {
-        &mut self.base
+
+    fn layout_for_relayout(&mut self) -> *const LayoutResult {
+        self.layout()
     }
-    unsafe fn from_base<'a>(
-        base: &'a LayoutAlgorithm<TableNode, BoxFragmentBuilder, BlockBreakToken>,
-    ) -> &'a Self {
-        unsafe { &*(base as *const _ as *const Self) }
-    }
+
     fn setup_relayout_data(&mut self, previous: &Self, mode: RelayoutType) {
         self.SetupRelayoutData(previous, mode);
     }

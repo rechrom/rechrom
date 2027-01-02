@@ -15,7 +15,7 @@ use layout_base::internal::{
         BreakStatus, FinishFragmentation, InvolvedInBlockFragmentationForBuilder, IsBreakInside,
         JoinFragmentainerBreakValues, SetupSpaceBuilderForFragmentationFromBuilder,
     },
-    layout_algorithm::{LayoutAlgorithm, LayoutAlgorithmParams, RelayoutAlgorithm},
+    layout_algorithm::{LayoutAlgorithm, LayoutAlgorithmParams},
     layout_alignment_utils::ComputeContentAlignmentForTableCell,
     layout_input_node::MinMaxSizesFloatInput,
     min_max_sizes::MinMaxSizesResult,
@@ -52,7 +52,6 @@ struct RowPlacement {
 }
 
 // cpp: layoutng_table/table_row_layout_algorithm.h:18-33
-#[repr(C)]
 pub struct TableRowLayoutAlgorithm {
     base: LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>,
 }
@@ -67,7 +66,6 @@ impl DerefMut for TableRowLayoutAlgorithm {
         &mut self.base
     }
 }
-const _: () = assert!(std::mem::offset_of!(TableRowLayoutAlgorithm, base) == 0);
 impl TableRowLayoutAlgorithm {
     // cpp: layoutng_table/table_row_layout_algorithm.cc:35-37
     pub fn new(params: &LayoutAlgorithmParams) -> Self {
@@ -315,18 +313,5 @@ impl LayoutAlgorithmImplementation for TableRowLayoutAlgorithm {
     }
     fn compute_min_max_sizes(&mut self, input: &MinMaxSizesFloatInput) -> MinMaxSizesResult {
         self.ComputeMinMaxSizes(input)
-    }
-}
-impl RelayoutAlgorithm<BlockNode> for TableRowLayoutAlgorithm {
-    fn base(&self) -> &LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken> {
-        &self.base
-    }
-    fn base_mut(&mut self) -> &mut LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken> {
-        &mut self.base
-    }
-    unsafe fn from_base<'a>(
-        base: &'a LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>,
-    ) -> &'a Self {
-        &*(base as *const _ as *const Self)
     }
 }

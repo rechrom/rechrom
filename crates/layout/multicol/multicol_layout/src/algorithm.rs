@@ -31,7 +31,7 @@ use layout_base::{
             IsEarlyBreakTarget, SetupSpaceBuilderForFragmentationFromBuilder,
             UpdateMinimalSpaceShortage,
         },
-        layout_algorithm::{LayoutAlgorithm, LayoutAlgorithmParams, RelayoutType},
+        layout_algorithm::{LayoutAlgorithm, LayoutAlgorithmParams, RelayoutAlgorithm},
         layout_algorithm_set::{BlockAlgorithm, BlockLayoutParams, BlockMeasureParams},
         layout_alignment_utils::AlignBlockContent,
         layout_input_node::MinMaxSizesFloatInput,
@@ -142,6 +142,17 @@ impl DerefMut for ColumnLayoutAlgorithm<'_> {
         &mut self.base
     }
 }
+impl RelayoutAlgorithm<BlockNode> for ColumnLayoutAlgorithm<'_> {
+    fn new_for_relayout(&self, params: &LayoutAlgorithmParams) -> Self {
+        // The content engine belongs to the parent. Gap geometry belongs to one attempt.
+        Self::new(params, self.content)
+    }
+
+    fn layout_for_relayout(&mut self) -> *const LayoutResult {
+        self.Layout()
+    }
+}
+
 impl<'a> ColumnLayoutAlgorithm<'a> {
     pub fn new(params: &LayoutAlgorithmParams, content: &'a BlockAlgorithm) -> Self {
         let mut base = LayoutAlgorithm::from_params(params);
@@ -200,7 +211,8 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
             processed_child: false,
         };
         if self.LayoutChildren(&geometry, &mut flow) == BreakStatus::kNeedsEarlierBreak {
-            return self.RelayoutAtEarlierBreak();
+            // column_layout_algorithm.cc:335-342.
+            return self.RelayoutAndBreakEarlier(self.container_builder_.GetEarlyBreak(), None);
         }
         let end = geometry.EndOffset(flow.offset);
         let unconstrained = end + self.BorderScrollbarPadding().block_end;
@@ -259,25 +271,6 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
             }
         }
         self.container_builder_.ToBoxFragment()
-    }
-
-    // column_layout_algorithm.cc:335-342 and layout_algorithm.h:227-281.
-    // A fresh builder starts at the same incoming token. Retain the
-    // parent's injected content algorithm when discarding the first try.
-    fn RelayoutAtEarlierBreak(&self) -> *const LayoutResult {
-        assert!(self.early_break_.is_null());
-        let mut params = LayoutAlgorithmParams::new(
-            self.Node().clone(),
-            self.container_builder_.InitialFragmentGeometry(),
-            self.GetConstraintSpace(),
-        );
-        params.break_token = self.GetBreakToken();
-        params.early_break = self.container_builder_.GetEarlyBreak();
-        let mut retry = Self::new(&params, self.content);
-        let mode = RelayoutType::kRelayoutForEarlyBreak;
-        retry.base.relayout_mode_ = self.relayout_mode_ | mode as i32;
-        retry.base.SetupRelayoutData(&self.base, mode);
-        retry.Layout()
     }
 
     // column_layout_algorithm.cc:550-704. Always enter the column

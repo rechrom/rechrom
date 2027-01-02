@@ -23,7 +23,6 @@ use layout_geometry::geometry::{logical_offset::LogicalOffset, logical_size::Log
 use std::ops::{Deref, DerefMut};
 
 // cpp: layoutng_table/table_section_layout_algorithm.h:17-32
-#[repr(C)]
 pub struct TableSectionLayoutAlgorithm {
     base: LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>,
 }
@@ -38,7 +37,6 @@ impl DerefMut for TableSectionLayoutAlgorithm {
         &mut self.base
     }
 }
-const _: () = assert!(std::mem::offset_of!(TableSectionLayoutAlgorithm, base) == 0);
 impl TableSectionLayoutAlgorithm {
     // cpp: layoutng_table/table_section_layout_algorithm.cc:16-18
     pub fn new(params: &LayoutAlgorithmParams) -> Self {
@@ -127,10 +125,8 @@ impl TableSectionLayoutAlgorithm {
                     !first_noncollapsed,
                 );
                 if status == BreakStatus::kNeedsEarlierBreak {
-                    let early = self.base.container_builder_.GetEarlyBreak() as *const _;
                     return self
-                        .base
-                        .RelayoutAndBreakEarlierDefault::<Self>(unsafe { &*early });
+                        .RelayoutAndBreakEarlier(self.container_builder_.GetEarlyBreak(), None);
                 }
                 if status == BreakStatus::kBrokeBefore {
                     break;
@@ -214,15 +210,11 @@ impl LayoutAlgorithmImplementation for TableSectionLayoutAlgorithm {
     }
 }
 impl RelayoutAlgorithm<BlockNode> for TableSectionLayoutAlgorithm {
-    fn base(&self) -> &LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken> {
-        &self.base
+    fn new_for_relayout(&self, params: &LayoutAlgorithmParams) -> Self {
+        Self::new(params)
     }
-    fn base_mut(&mut self) -> &mut LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken> {
-        &mut self.base
-    }
-    unsafe fn from_base<'a>(
-        base: &'a LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>,
-    ) -> &'a Self {
-        &*(base as *const _ as *const Self)
+
+    fn layout_for_relayout(&mut self) -> *const LayoutResult {
+        self.layout()
     }
 }

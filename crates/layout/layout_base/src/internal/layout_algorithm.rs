@@ -10,10 +10,10 @@ use crate::layout_result::LayoutResult;
 use layout_geometry::geometry::bfc_offset::BfcOffset;
 use layout_geometry::geometry::box_strut::BoxStrut;
 use layout_geometry::geometry::fragment_geometry::FragmentGeometry;
+use layout_geometry::geometry::logical_offset::LogicalOffset;
 use layout_geometry::geometry::logical_size::LogicalSize;
 use layout_style::style::computed_style::ComputedStyle;
 
-use super::algorithm_entry::LayoutAlgorithmImplementation;
 use super::block_node::BlockNode;
 use super::break_appeal::BreakAppeal;
 use super::column_spanner_path::ColumnSpannerPath;
@@ -271,8 +271,6 @@ pub enum RelayoutType {
 
 pub type RelayoutMode = i32;
 
-// C++ subclasses embed this base first; the future block algorithm owner can
-// use the same field order for its inherited methods and relayout callback.
 // cpp: layoutng/internal/layout_algorithm.h:58-69
 // cpp: layoutng/internal/layout_algorithm.h:293-309
 #[repr(C)]
@@ -444,6 +442,22 @@ where
     pub fn FragmentainerSpaceLeftForChildren(&self) -> LayoutUnit {
         fragmentation_utils::FragmentainerSpaceLeft(&self.container_builder_, true)
     }
+
+    // block_layout_algorithm.cc:1093-1108, fieldset_layout_algorithm.cc:321-333.
+    // A clipped final attempt still stops at the chosen child. Only a
+    // fragmenting attempt can register that child for the next fragment.
+    pub fn AddBreakBeforeEarlyTarget(&mut self, child: LayoutInputNode) {
+        debug_assert!(!self.early_break_.is_null());
+        if self.GetConstraintSpace().HasBlockFragmentation() {
+            self.container_builder_.AddBreakBeforeChild(
+                child,
+                Some(BreakAppeal::kBreakAppealPerfect),
+                false,
+                LogicalOffset::default(),
+            );
+        }
+    }
+
     pub fn BreakBeforeChildIfNeeded(
         &mut self,
         child: LayoutInputNode,
@@ -499,122 +513,97 @@ where
     }
 
     // cpp: layoutng/internal/layout_algorithm.h:203-224
-    pub fn SetupRelayoutData(&mut self, previous: &Self, relayout_type: RelayoutType) {
+    fn SetupBaseRelayoutData(&mut self, previous: &Self, relayout_type: RelayoutType) {
+        self.container_builder_
+            .SetBoxType(previous.container_builder_.GetBoxType());
         if self.relayout_mode_ & RelayoutType::kRelayoutWithoutFragmentation as i32 != 0 {
             self.container_builder_
                 .SetPageNameIfNeeded(previous.container_builder_.PageName().clone());
         }
         if self.relayout_mode_ & RelayoutType::kRelayoutForEarlyBreak as i32 != 0 {
+            // The outer fragmentainer still needs the original shortage when
+            // deciding whether a different height can reuse the clipped child.
             self.container_builder_
-                .PropagateSpaceShortage(previous.container_builder_.MinimalSpaceShortage());
+                .InheritSpaceShortage(previous.container_builder_.MinimalSpaceShortage());
         }
         if relayout_type != RelayoutType::kRelayoutForEarlyBreak {
             self.early_break_ = previous.early_break_;
             self.additional_early_breaks_ = previous.additional_early_breaks_;
         }
-        self.container_builder_
-            .SetBoxType(previous.container_builder_.GetBoxType());
     }
+}
 
-    // cpp: layoutng/internal/layout_algorithm.h:227-265
-    pub fn Relayout<A: RelayoutAlgorithm<Node>>(
+// layout_algorithm.h:227-265. The caller owns the previous algorithm. Borrow
+// it directly so retries can retain injected children without a base downcast.
+pub trait RelayoutAlgorithm<Node>:
+    Sized + std::ops::DerefMut<Target = LayoutAlgorithm<Node, BoxFragmentBuilder, BlockBreakToken>>
+where
+    Node: LayoutAlgorithmInputNode + LayoutAlgorithmFromBlockNode,
+    BoxFragmentBuilder: LayoutAlgorithmBuilder<Node, BlockBreakToken>,
+{
+    fn new_for_relayout(&self, params: &LayoutAlgorithmParams) -> Self;
+    fn layout_for_relayout(&mut self) -> *const LayoutResult;
+    fn setup_relayout_data(&mut self, _previous: &Self, _relayout_type: RelayoutType) {}
+
+    fn Relayout(
         &self,
         relayout_type: RelayoutType,
-        breakpoint: *const EarlyBreak,
-        additional_early_breaks: *const HeapVector<Member<EarlyBreak>>,
+        breakpoint: Option<&EarlyBreak>,
+        additional_early_breaks: Option<&HeapVector<Member<EarlyBreak>>>,
     ) -> *const LayoutResult {
         debug_assert_eq!(self.relayout_mode_ & relayout_type as i32, 0);
-        debug_assert!(
-            breakpoint.is_null() || relayout_type == RelayoutType::kRelayoutForEarlyBreak
+        debug_assert_eq!(
+            breakpoint.is_some(),
+            relayout_type == RelayoutType::kRelayoutForEarlyBreak
         );
-        debug_assert!(
-            additional_early_breaks.is_null()
-                || relayout_type == RelayoutType::kRelayoutForEarlyBreak
-        );
-        let new_relayout_mode = self.relayout_mode_ | relayout_type as i32;
-        let new_space =
-            if new_relayout_mode & RelayoutType::kRelayoutWithoutFragmentation as i32 != 0 {
-                Some(self.GetConstraintSpace().CloneWithoutFragmentation())
-            } else {
-                None
-            };
-        let space = new_space.as_ref().unwrap_or(self.GetConstraintSpace());
+        debug_assert!(additional_early_breaks.is_none() || breakpoint.is_some());
+        let mode = self.relayout_mode_ | relayout_type as i32;
+        let unfragmented = (relayout_type == RelayoutType::kRelayoutWithoutFragmentation)
+            .then(|| self.GetConstraintSpace().CloneWithoutFragmentation());
         let mut params = LayoutAlgorithmParams::new(
             self.Node().ToBlockNode(),
             self.container_builder_.InitialFragmentGeometry(),
-            space,
+            unfragmented.as_ref().unwrap_or(self.GetConstraintSpace()),
         );
         params.break_token = self.GetBreakToken();
-        params.early_break = breakpoint;
-        params.additional_early_breaks = additional_early_breaks;
-        let mut relayout_algorithm = A::new(&params);
-        relayout_algorithm.base_mut().relayout_mode_ = new_relayout_mode;
-        let previous = unsafe { A::from_base(self) };
-        relayout_algorithm.setup_relayout_data(previous, relayout_type);
-        relayout_algorithm.layout()
+        if let Some(point) = breakpoint {
+            params.early_break = point;
+        }
+        if let Some(extra) = additional_early_breaks {
+            params.additional_early_breaks = extra;
+        }
+        let mut retry = self.new_for_relayout(&params);
+        retry.relayout_mode_ = mode;
+        retry.SetupBaseRelayoutData(self, relayout_type);
+        retry.setup_relayout_data(self, relayout_type);
+        retry.layout_for_relayout()
     }
 
-    pub fn RelayoutDefault<A: RelayoutAlgorithm<Node>>(
-        &self,
-        relayout_type: RelayoutType,
-    ) -> *const LayoutResult {
-        self.Relayout::<A>(relayout_type, std::ptr::null(), std::ptr::null())
+    fn RelayoutDefault(&self, relayout_type: RelayoutType) -> *const LayoutResult {
+        self.Relayout(relayout_type, None, None)
     }
 
     // cpp: layoutng/internal/layout_algorithm.h:271-281
-    pub fn RelayoutAndBreakEarlier<A: RelayoutAlgorithm<Node>>(
-        &mut self,
+    fn RelayoutAndBreakEarlier(
+        &self,
         breakpoint: &EarlyBreak,
-        additional_early_breaks: *const HeapVector<Member<EarlyBreak>>,
+        additional_early_breaks: Option<&HeapVector<Member<EarlyBreak>>>,
     ) -> *const LayoutResult {
         debug_assert!(self.early_break_.is_null());
         debug_assert!(
             self.additional_early_breaks_.is_null()
                 || unsafe { &*self.additional_early_breaks_ }.is_empty()
         );
-        self.Relayout::<A>(
+        self.Relayout(
             RelayoutType::kRelayoutForEarlyBreak,
-            breakpoint,
+            Some(breakpoint),
             additional_early_breaks,
         )
     }
 
-    pub fn RelayoutAndBreakEarlierDefault<A: RelayoutAlgorithm<Node>>(
-        &mut self,
-        breakpoint: &EarlyBreak,
-    ) -> *const LayoutResult {
-        self.RelayoutAndBreakEarlier::<A>(breakpoint, std::ptr::null())
-    }
-
     // cpp: layoutng/internal/layout_algorithm.h:287-291
-    pub fn RelayoutWithoutFragmentation<A: RelayoutAlgorithm<Node>>(
-        &mut self,
-    ) -> *const LayoutResult {
+    fn RelayoutWithoutFragmentation(&self) -> *const LayoutResult {
         debug_assert!(self.GetConstraintSpace().HasBlockFragmentation());
-        self.Relayout::<A>(
-            RelayoutType::kRelayoutWithoutFragmentation,
-            std::ptr::null(),
-            std::ptr::null(),
-        )
-    }
-}
-
-// The C++ static_cast from a base subobject to its concrete algorithm is an
-// explicit unsafe contract; a derived owner must prove its base-first layout.
-// Kept: C++ LayoutAlgorithm::RelayoutWithoutFragmentation template; impls in
-// the layout_algo_* crates.
-pub trait RelayoutAlgorithm<Node>: LayoutAlgorithmImplementation
-where
-    Node: LayoutAlgorithmInputNode + LayoutAlgorithmFromBlockNode,
-    BoxFragmentBuilder: LayoutAlgorithmBuilder<Node, BlockBreakToken>,
-{
-    fn base(&self) -> &LayoutAlgorithm<Node, BoxFragmentBuilder, BlockBreakToken>;
-    fn base_mut(&mut self) -> &mut LayoutAlgorithm<Node, BoxFragmentBuilder, BlockBreakToken>;
-    unsafe fn from_base<'a>(
-        base: &'a LayoutAlgorithm<Node, BoxFragmentBuilder, BlockBreakToken>,
-    ) -> &'a Self;
-    fn setup_relayout_data(&mut self, previous: &Self, relayout_type: RelayoutType) {
-        self.base_mut()
-            .SetupRelayoutData(previous.base(), relayout_type);
+        self.RelayoutDefault(RelayoutType::kRelayoutWithoutFragmentation)
     }
 }
