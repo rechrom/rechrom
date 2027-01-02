@@ -20,7 +20,7 @@ pub use crate::fonts::font_backend::{
 };
 /// Face bytes shared by `Arc` (or mapped). Browser's providers and Raster
 /// hold them.
-pub use crate::shared_font_bytes::{PlatformFont, SharedFontBytes};
+pub use font_contracts::resources::{PlatformFont, SharedFontBytes};
 /// Attach a platform typeface to validated, decoded font data. Return None
 /// to keep the original face. The loader retains its unmodified resource.
 pub type FontDataFactory = dyn Fn(&SharedFontBytes) -> Option<SharedFontBytes> + Send + Sync;
@@ -32,17 +32,16 @@ pub use crate::text::implementation::opentype_font::{
 };
 /// Clip-text outline API (background-clip: text glyph outlines). Prepaint
 /// and Raster call it.
-pub use crate::clip_text_outline::{
-    ClipTextRequest, FontOutlineEngine, IFontOutlineEngine, OutlineCommand, OutlineVerb, OutlinedGlyph,
+pub use crate::clip_text_outline::FontOutlineEngine;
+pub use font_contracts::paint::{
+    ClipTextRequest, IFontOutlineEngine, OutlineCommand, OutlineVerb, OutlinedGlyph,
 };
 /// Direction of a clip-text / plain shaping request. Prepaint and Raster pass it.
 pub use crate::text::implementation::harfrust_shaper::TextDirection;
 /// Plain text painting for browser UI (drag labels, tooltips), outside a
 /// document. Browser calls it.
-pub use crate::plain_text_painter::{
-    DragLabelSystemFontFamily, PlainTextGlyph, PlainTextGlyphRun, PlainTextPaint,
-    PlainTextPainter,
-};
+pub use crate::plain_text_painter::{DragLabelSystemFontFamily, PlainTextPainter};
+pub use font_contracts::paint::{PlainTextGlyph, PlainTextGlyphRun, PlainTextPaint};
 /// gfx::ElideText-style truncation. Browser chrome calls it.
 pub use crate::string_truncator::{TruncateString, Truncation};
 

@@ -2525,14 +2525,20 @@ host. No GPU playback backend exists yet.
   descriptions, metrics, settings and two interfaces Style consumes.
   DOM FontFaceSet and FontEngine share CSS family and weight matching
   through `font_contracts::matching`. Each retains its own candidate lists
-  and handles unicode ranges after selecting a style and weight group. Production
-  Style crates depend on those contracts. The browser creates adapters over
+  and handles unicode ranges after selecting a style and weight group.
+  Share immutable face catalogs and backing storage through
+  `font_contracts::resources`. Canvas retains shaped glyph records and
+  PrePaint borrows the injected outline service via `font_contracts::paint`.
+  Keep shaping, font validation and outline extraction in FontEngine.
+  Production Style crates depend on those contracts. The browser creates adapters over
   the same per-document font cache used by Layout. Adapters queue misses.
   Each CSSFontSelector tracks whether style consumed a provisional result.
   Use fresh bindings for child frames and document replacements.
   Keep the canonical ComputedStyle description-only during cascade and
   inheritance. Layout selects a Font on its resident copy. Read CSS values
-  via GetFontDescription() and check BoundFont() when selection is optional.
+  via GetFontDescription(). BoundFont() borrows IStyleFont for metrics and
+  adjusted descriptions. Keep the concrete Font and its checked recovery
+  inside native Layout. The layout_style crate uses only font_contracts.
   Style resolves `font-size: math` from the parent's description and
   `IFontMetricsEngine::MathScriptScales`. Layout binds that resolved size
   once, preserving inherited and author-specified sizes at every math depth.

@@ -177,7 +177,7 @@ struct FontQueryState {
     fallback_failures: Vec<(SystemFontQuery, usize)>,
     // FontDataCache (font_data_cache.h:41-53,75-78): hash by retained
     // platform identity and compare the full face within that bucket.
-    faces: HashMap<(usize, u32), Vec<RegisteredFace>>,
+    faces: HashMap<(font_contracts::resources::FontStorageId, u32), Vec<RegisteredFace>>,
 }
 
 struct RegisteredFace {

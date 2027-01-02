@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
 
+use crate::style_font::LayoutStyleFont as _;
 use font_engine::{description::Font, shaping::{RunSegmenterRange, ShapeResult}};
 use foundation::{
     DirectionFromLevel, HeapVector, Member, String, TextDirection, To,

@@ -6,17 +6,7 @@ use std::{cmp::Ordering, ops::Range, sync::Arc};
 
 pub use crate::fonts::shaping::font_features::FontFeatureRange;
 
-/// Direction of a plain `shape_run` (hb_direction_t). The translated Blink
-/// shaper stores the same four values.
-#[repr(i32)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum TextDirection {
-    #[default]
-    kLtr,
-    kRtl,
-    kTtb,
-    kBtt,
-}
+pub use font_contracts::paint::TextDirection;
 
 /// One shaped glyph in HarfBuzz's 16.16 `hb_glyph_position_t` units, with
 /// the UTF-16 code-unit cluster of `hb_buffer_add_utf16`.
@@ -51,7 +41,7 @@ pub struct FontComponents {
     pub shaping: Option<Arc<dyn IFontShapingEngine>>,
     pub raster: Option<Arc<dyn IFontRasterEngine>>,
     /// Vector text for SVG clips and patterns, independent of raster strikes.
-    pub outlines: Option<Arc<dyn crate::clip_text_outline::IFontOutlineEngine>>,
+    pub outlines: Option<Arc<dyn font_contracts::paint::IFontOutlineEngine>>,
 }
 
 impl FontComponents {

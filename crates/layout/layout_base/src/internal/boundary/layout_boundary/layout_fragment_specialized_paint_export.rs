@@ -6,6 +6,7 @@
 
 #![allow(non_snake_case)]
 
+use crate::style_font::LayoutStyleFont as _;
 use super::*;
 use crate::internal::fragmentation_utils::GetFirstFragmentBreakTokenData;
 use crate::internal::gap::gap_decoration_utils::CSSGapDecorationUtils;

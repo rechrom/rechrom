@@ -3,6 +3,7 @@
 // interface (`layout_text_interface.rs`) calls them directly.
 #![allow(non_snake_case)]
 
+use crate::style_font::LayoutStyleFont as _;
 use text_break::character_break_iterator::LengthOfGraphemeCluster;
 use foundation::{graphics_types::graphics::paint::display_item_client::DisplayItemClient, DynamicTo, String, StringView, TextOffsetMap, To, Visitor};
 use style_values::{ETextTransform};
@@ -95,9 +96,10 @@ pub fn LayoutTextStyleDidChange(
     // Blink LayoutText::StyleDidChange starts only faces needed by this
     // transformed text. The Font source emits pure resource requests.
     if let Some(text) = this.TransformedText().Span16() {
-        if text.iter().any(|&c| !matches!(c, 0x09..=0x0d | 0x20)) && !new_style.BoundFont().is_null()
-        {
-            unsafe { &*new_style.BoundFont() }.WillUseFontData(text);
+        if text.iter().any(|&c| !matches!(c, 0x09..=0x0d | 0x20)) {
+            if let Some(font) = unsafe { new_style.ResolvedFont().as_ref() } {
+                font.WillUseFontData(text);
+            }
         }
     }
     if diff.needs_reshape() {

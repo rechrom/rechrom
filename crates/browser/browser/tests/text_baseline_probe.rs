@@ -64,10 +64,7 @@ fn probe_text_baseline() {
                 continue;
             };
             let native = unsafe { &*resolved.computed_style_owner.Get() };
-            let font = unsafe { &*native.GetFont() };
-            let primary = font.PrimaryFont();
-            if !primary.is_null() {
-                let metrics = unsafe { &*primary }.GetFontMetrics();
+            if let Some(metrics) = native.BoundFont().and_then(|font| font.PrimaryMetrics()) {
                 eprintln!(
                     "FONT_METRICS node={} size={} float_ascent={} ascent={} float_descent={} descent={} line_spacing={}",
                     node.Id(),

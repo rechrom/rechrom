@@ -1,3 +1,4 @@
+use layout_base::style_font::LayoutStyleFont as _;
 use crate::inline_items_data::InlineItemsData;
 use font_engine::description::Font;
 use foundation::{Member, String};

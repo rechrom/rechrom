@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
 
+use layout_base::style_font::LayoutStyleFont as _;
 use std::collections::HashSet;
 use std::sync::OnceLock;
 

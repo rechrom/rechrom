@@ -2,6 +2,7 @@
 // the line break has selected the base and annotation items.
 #![allow(non_snake_case)]
 
+use layout_base::style_font::LayoutStyleFont as _;
 use font_engine::description::FontBaseline;
 use font_engine::description::FontHeight;
 use font_engine::shaping::ShapeResultView;

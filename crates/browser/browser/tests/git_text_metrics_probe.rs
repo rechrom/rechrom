@@ -166,11 +166,9 @@ fn git_text_metrics_probe() {
         if !matches!(size as i32, 14 | 16 | 36 | 56) {
             continue;
         }
-        let primary = unsafe { &*style.GetFont() }.PrimaryFont();
-        if primary.is_null() {
+        let Some(metrics) = style.BoundFont().and_then(|font| font.PrimaryMetrics()) else {
             continue;
-        }
-        let metrics = unsafe { &*primary }.GetFontMetrics();
+        };
         eprintln!(
             "NODE id={} name={} size={} weight={} ascent={} float_ascent={} descent={} float_descent={} height={} line_spacing={}",
             node.Id(),

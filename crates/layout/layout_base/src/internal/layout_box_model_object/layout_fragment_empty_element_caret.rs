@@ -13,8 +13,7 @@ pub(super) fn LayoutBoxModelObjectLocalCaretRectForEmptyElement(
     mut shape: CaretShape,
 ) -> LogicalRect {
     owner.CheckIsNotDestroyed();
-    let font = unsafe { owner.StyleRef().BoundFont().as_ref() };
-    let font_data = font.and_then(|font| unsafe { font.PrimaryFont().as_ref() });
+    let font_data = owner.StyleRef().BoundFont().and_then(|font| font.PrimaryMetrics());
     // `!IsEditable(*node)` on the real node under the Document lease.
     let node = owner.GetNode();
     if node.is_none_or(|node| !node.IsEditable())
@@ -42,12 +41,12 @@ pub(super) fn LayoutBoxModelObjectLocalCaretRectForEmptyElement(
     let line_height = style.ComputedLineHeightAsFixed();
     let bar_width = owner.BarCaretWidth();
     let bar_height = font_data.map_or(line_height, |data| {
-        LayoutUnit::from_f64(f64::from(data.GetFontMetrics().Height()))
+        LayoutUnit::from_f64(f64::from(data.Height()))
     });
     let size = match shape {
         CaretShape::kBar => LogicalSize::new(bar_width, bar_height),
         CaretShape::kBlock | CaretShape::kUnderscore => LogicalSize::new(
-            LayoutUnit::from_f64(f64::from(font_data.unwrap().GetFontMetrics().ZeroWidth())),
+            LayoutUnit::from_f64(f64::from(font_data.unwrap().ZeroWidth())),
             if shape == CaretShape::kBlock {
                 bar_height
             } else {

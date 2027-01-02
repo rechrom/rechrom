@@ -3975,10 +3975,25 @@ fn font_engine_three_doors() {
     let tiers = tiers();
     let mut violations = Vec::new();
 
-    // FontFaceSet owns DOM faces and consumes the same selection algorithm
-    // as FontEngine without depending directly on the platform catalog.
-    if production_path_deps(&root().join("crates/dom/dom_node")).1.contains(&font_dir) {
-        violations.push("dom_node -> font_engine: use font_contracts for CSS matching".to_owned());
+    // These consumers retain font values and injected services. None
+    // needs to construct a font resolver, shaper or outline backend.
+    for path in [
+        "crates/dom/dom_node",
+        "crates/layout/paint_input_types",
+        "crates/layout/layout_style",
+        "crates/graphics/canvas/canvas_2d",
+        "crates/paint/prepaint/paint_properties",
+    ] {
+        if production_path_deps(&root().join(path)).1.contains(&font_dir) {
+            violations.push(format!("{path} -> font_engine: use font_contracts"));
+        }
+    }
+
+    // SVG scope identity is a value, shared without pulling a concrete
+    // ComputedStyle (and its resident layout font) into paint records.
+    let layout_style = normalize(&root().join("crates/layout/layout_style"));
+    if production_path_deps(&root().join("crates/layout/paint_input_types")).1.contains(&layout_style) {
+        violations.push("paint_input_types -> layout_style: share CSS values via style_values".to_owned());
     }
 
     // (d) Contracts stay below the font implementation.

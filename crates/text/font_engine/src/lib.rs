@@ -1,4 +1,3 @@
-#![feature(allocator_api)]
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 //! FontEngine: Chromium platform/fonts (font selection, fallback, shaping
 //! caches) as one retained engine.
@@ -37,7 +36,6 @@ pub(crate) mod fonts;
 pub(crate) mod minimal_font;
 pub(crate) mod plain_text_painter;
 pub(crate) mod resolver;
-pub(crate) mod shared_font_bytes;
 pub(crate) mod string_truncator;
 pub(crate) mod system_fonts;
 pub(crate) mod text;
@@ -49,11 +47,10 @@ mod tests;
 // Crate-internal shorthands for the root paths the translated modules use.
 pub(crate) use engine::FontShapeRequest;
 pub(crate) use resolver::{FontFace, FontUnicodeRange};
-pub(crate) use shared_font_bytes::SharedFontBytes;
+pub(crate) use font_contracts::resources::SharedFontBytes;
 pub(crate) use system_fonts::{FontQueryCollector, SystemFontFace, SystemFontFaceId};
 pub(crate) use text::implementation::opentype_font::{OpenTypeFont, OpenTypeVariation};
 pub(crate) use text_break::layout_locale::LayoutLocale;
-pub(crate) use text::implementation::harfrust_shaper::TextDirection;
 pub(crate) use web_fonts::WebFontFace;
 
 pub(crate) use fonts::font::Font;

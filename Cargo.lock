@@ -713,7 +713,7 @@ dependencies = [
  "canvas_record",
  "canvas_resource",
  "css_parser",
- "font_engine",
+ "font_contracts",
  "foundation",
  "gfx",
  "image_resource",
@@ -2322,6 +2322,7 @@ name = "font_contracts"
 version = "0.0.1"
 dependencies = [
  "foundation",
+ "memory_allocator",
  "text_break",
 ]
 
@@ -4680,7 +4681,7 @@ dependencies = [
 name = "layout_style"
 version = "0.0.1"
 dependencies = [
- "font_engine",
+ "font_contracts",
  "foundation",
  "gfx",
  "image_resource",
@@ -5802,11 +5803,10 @@ name = "paint_input_types"
 version = "0.0.1"
 dependencies = [
  "canvas_resource",
- "font_engine",
+ "font_contracts",
  "foundation",
  "gfx",
  "image_resource",
- "layout_style",
  "style_values",
 ]
 
@@ -5958,7 +5958,7 @@ dependencies = [
 name = "paint_properties"
 version = "0.0.1"
 dependencies = [
- "font_engine",
+ "font_contracts",
  "foundation",
  "gfx",
  "image_resource",
@@ -8486,7 +8486,6 @@ name = "text_break"
 version = "0.0.1"
 dependencies = [
  "foundation",
- "harfrust",
  "icu",
  "icu_properties",
 ]

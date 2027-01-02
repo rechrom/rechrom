@@ -1,5 +1,6 @@
 //! Shape inline items and reuse compatible spans. FontEngine dispatches
 //! each uncached run through the shaper on the resolved font.
+use layout_base::style_font::LayoutStyleFont as _;
 use crate::inline_items_data::{InlineItemsData, InlineItemsDataWithOffsetMap};
 use crate::layout_counter::LayoutCounter;
 use crate::text_auto_space::TextAutoSpace;

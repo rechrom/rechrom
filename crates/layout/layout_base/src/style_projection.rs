@@ -302,13 +302,12 @@ pub fn ProjectListMarkerImage(
     if !zoom.is_finite() || zoom <= 0.0 {
         return None;
     }
-    let side = unsafe { computed_style.BoundFont().as_ref() }
-        .and_then(|font| unsafe { font.PrimaryFont().as_ref() })
+    let side = computed_style.BoundFont()
+        .and_then(|font| font.PrimaryMetrics())
         .map_or_else(
             || computed_style.GetFontDescription().ComputedSize() / 2.0,
-            |primary| {
-                primary
-                    .GetFontMetrics()
+            |metrics| {
+                metrics
                     .FixedAscent(font_engine::description::FontBaseline::kAlphabeticBaseline)
                     .ToFloat()
                     / 2.0

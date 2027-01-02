@@ -1,6 +1,5 @@
 //! Reuse-owned preservation of source fonts across paint-only style updates.
 
-use foundation::Member;
 use layout_style::style::computed_style::{
     ComputedStyle as StyleComputedStyle, ComputedStyleBuilder,
 };
@@ -13,26 +12,20 @@ pub(super) fn PreservePaintOnlyFontBinding(
     style: *const StyleComputedStyle,
     previous: &StyleComputedStyle,
 ) -> *const StyleComputedStyle {
-    let font = previous.BoundFont();
-    let container_font = previous.ContainerFont();
-    if font.is_null() && container_font.is_null() {
-        return style;
-    }
-    // The incoming style already carries the bound Fonts (for example the
-    // replacement was derived from the previous resident style): installing
-    // them again would copy an identical ComputedStyle.
+    let font = previous.FontBinding();
+    let container = previous.ContainerFontBinding();
     let incoming = unsafe { &*style };
-    if (font.is_null() || std::ptr::eq(incoming.BoundFont(), font))
-        && (container_font.is_null() || std::ptr::eq(incoming.ContainerFont(), container_font))
-    {
+    let copy_font = font.GetNonNull().is_some() && incoming.FontBinding() != font;
+    let copy_container = container.GetNonNull().is_some() && incoming.ContainerFontBinding() != container;
+    if !copy_font && !copy_container {
         return style;
     }
-    let mut builder = ComputedStyleBuilder::from_style(unsafe { &*style });
-    if !font.is_null() {
-        builder.SetFont(Member::from_ptr(font));
+    let mut builder = ComputedStyleBuilder::from_style(incoming);
+    if copy_font {
+        builder.SetFont(font);
     }
-    if !container_font.is_null() {
-        builder.SetContainerFont(Member::from_ptr(container_font));
+    if copy_container {
+        builder.SetContainerFont(container);
     }
     builder.TakeStyle()
 }

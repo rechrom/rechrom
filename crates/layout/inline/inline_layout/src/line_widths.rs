@@ -1,6 +1,7 @@
 // C++: layoutng_inline/line_widths.h/.cc.
 #![allow(non_snake_case)]
 
+use layout_base::style_font::LayoutStyleFont as _;
 use font_engine::shaping::ShapeResultView;
 use foundation::{LayoutUnit, Member, WtfSizeT};
 use crate::inline_break_token::InlineBreakToken;

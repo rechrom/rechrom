@@ -711,9 +711,9 @@ fn reattaching_a_parent_preserves_only_unchanged_child_font_requests() {
             add_box(tree, unsafe { &mut *parent }, 4, style);
         });
         layout_geometry(&mut engine);
-        let bound = unsafe { &*child }.StyleRef().GetFont();
-        assert!(!bound.is_null());
-        assert!(style.BoundFont().is_null());
+        let bound = unsafe { &*child }.StyleRef().FontBinding();
+        assert!(bound.GetNonNull().is_some());
+        assert!(style.BoundFont().is_none());
 
         let mut builder = ComputedStyleBuilder::from_style(style);
         let mut description = style.GetFontDescription().clone();
@@ -733,8 +733,8 @@ fn reattaching_a_parent_preserves_only_unchanged_child_font_requests() {
                 changed_child = add_box(tree, unsafe { &mut *parent }, 4, unsafe { &*changed.Get() });
                 // Check before PrepareTree can resolve the same font again.
                 assert_ne!(same, child);
-                assert_eq!(unsafe { &*same }.StyleRef().GetFont(), bound);
-                assert!(unsafe { &*changed_child }.StyleRef().BoundFont().is_null());
+                assert!(unsafe { &*same }.StyleRef().FontBinding() == bound);
+                assert!(unsafe { &*changed_child }.StyleRef().BoundFont().is_none());
             },
         });
         assert!(update.layout);
@@ -759,9 +759,9 @@ fn animated_opacity_keeps_the_resolved_font_only_for_the_same_font_request() {
             child = add_box(tree, root, 2, style);
         });
         layout_geometry(&mut engine);
-        let bound = unsafe { &*child }.StyleRef().GetFont();
-        assert!(!bound.is_null());
-        assert!(style.BoundFont().is_null());
+        let bound = unsafe { &*child }.StyleRef().FontBinding();
+        assert!(bound.GetNonNull().is_some());
+        assert!(style.BoundFont().is_none());
 
         // Observe each sample before a subsequent layout can rebind the font.
         let resources = StyleResourceData::default();
@@ -788,12 +788,12 @@ fn animated_opacity_keeps_the_resolved_font_only_for_the_same_font_request() {
             let resident = unsafe { &*child }.StyleRef();
             assert_eq!(resident.Opacity(), opacity);
             if change_font {
-                assert!(sample.BoundFont().is_null());
-                assert!(resident.BoundFont().is_null());
+                assert!(sample.BoundFont().is_none());
+                assert!(resident.BoundFont().is_none());
                 assert!(std::ptr::eq(resident.GetFontDescription(), sample.GetFontDescription()));
                 assert_eq!(resident.ComputedFontSize(), 27.);
             } else {
-                assert_eq!(resident.GetFont(), bound);
+                assert!(resident.FontBinding() == bound);
             }
         }
     });

@@ -2,6 +2,7 @@
 // inline_box_state.cc are pending in this same package.
 #![allow(non_snake_case)]
 
+use layout_base::style_font::LayoutStyleFont as _;
 use foundation::StableSort;
 use font_engine::description::FontBaseline;
 use font_engine::description::FontHeight;

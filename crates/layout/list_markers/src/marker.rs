@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
 
+use layout_base::style_font::LayoutStyleFont as _;
 use foundation::{
     keywords, AtomicString, LayoutUnit, PhysicalRect, PhysicalSize, TextDirection,
     ToLineWritingMode, WritingDirectionMode,
@@ -307,13 +308,10 @@ impl ListMarker {
     // cpp: layoutng_list/list_marker.h:67-68
     // cpp: layoutng_list/list_marker_core.cc:65-76
     pub fn WidthOfSymbol(style: &ComputedStyle, list_style: &AtomicString) -> LayoutUnit {
-        let font = style.BoundFont();
-        let font_data = if font.is_null() {
-            std::ptr::null()
-        } else {
-            unsafe { &*font }.PrimaryFont()
+        let Some(metrics) = style.BoundFont().and_then(|font| font.PrimaryMetrics()) else {
+            return LayoutUnit::default();
         };
-        if font_data.is_null() || style.SpecifiedFontSize() == 0.0 {
+        if style.SpecifiedFontSize() == 0.0 {
             return LayoutUnit::default();
         }
         if *list_style == *keywords::kDisclosureOpen || *list_style == *keywords::kDisclosureClosed
@@ -321,7 +319,7 @@ impl ListMarker {
             return LayoutUnit::from_f32(style.SpecifiedFontSize() * style.EffectiveZoom() * 0.66);
         }
         LayoutUnit::from_signed(
-            (unsafe { &*font_data }.GetFontMetrics().Ascent() * 2 / 3 + 1) / 2 + 2,
+            (metrics.Ascent() * 2 / 3 + 1) / 2 + 2,
         )
     }
 
@@ -332,13 +330,10 @@ impl ListMarker {
         list_style: &AtomicString,
         width: LayoutUnit,
     ) -> PhysicalRect {
-        let Some(font) = (unsafe { style.BoundFont().as_ref() }) else {
+        let Some(metrics) = style.BoundFont().and_then(|font| font.PrimaryMetrics()) else {
             return PhysicalRect::default();
         };
-        let Some(data) = (unsafe { font.PrimaryFont().as_ref() }) else {
-            return PhysicalRect::default();
-        };
-        let ascent = data.GetFontMetrics().Ascent();
+        let ascent = metrics.Ascent();
         let rect = if *list_style == *keywords::kDisclosureOpen
             || *list_style == *keywords::kDisclosureClosed
         {

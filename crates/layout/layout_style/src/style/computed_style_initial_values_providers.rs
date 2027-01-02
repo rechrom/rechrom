@@ -1,4 +1,4 @@
-use font_engine::description::FontDescription;
+use font_contracts::description::FontDescription;
 
 use super::computed_style_initial_values::ComputedStyleInitialValues;
 use super::theme_defaults::layout_style_defaults;

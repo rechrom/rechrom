@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use font_engine::description::FontDescription;
+use font_contracts::description::FontDescription;
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
 use foundation::WindRule;
 

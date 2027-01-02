@@ -1,5 +1,5 @@
 use dom::style_document::IStyleDocument as _;
-use font_engine::description::{
+use font_contracts::description::{
     EastAsianForm, EastAsianWidth, FontSizeAdjustMetric, FontVariantCaps, FontVariantPosition, LigaturesState,
     NumericFigure, NumericFraction, NumericSpacing, Ordinal, SlashedZero, VariantLigatures,
 };
@@ -59,7 +59,7 @@ fn canonical_styles_share_descriptions_without_selecting_layout_fonts() {
     let child = computed_style(&owner, "c");
     let other = computed_style(&owner, "d");
     for style in [parent, child, other] {
-        assert!(style.BoundFont().is_null());
+        assert!(style.BoundFont().is_none());
         assert!(style.GetFontSizeStyle().XHeight().is_none());
     }
     assert!(std::ptr::eq(parent.GetFontDescription(), child.GetFontDescription()));
@@ -69,6 +69,58 @@ fn canonical_styles_share_descriptions_without_selecting_layout_fonts() {
     assert_eq!(other.ComputedFontSize(), 30.);
     assert_eq!(other.ComputedLineHeight(), 17.);
     assert_eq!(other.ComputedLineHeightAsFixed().ToFloat(), 17.);
+}
+
+#[test]
+fn layout_binding_supplies_style_metrics_and_reselects_adjusted_fonts() {
+    use font_contracts::description::{FontDescription, FontMetrics};
+    use font_contracts::IStyleFont;
+    use foundation::{MakeGarbageCollected, Member, Persistent, Traceable, Visitor};
+    use layout_style::style::computed_style::ComputedStyleBuilder;
+
+    struct Binding(FontDescription, FontMetrics);
+    impl Traceable for Binding {
+        fn Trace(&self, visitor: &mut Visitor<'_>) {
+            visitor.Trace(&self.0);
+        }
+    }
+    impl IStyleFont for Binding {
+        fn GetFontDescription(&self) -> &FontDescription { &self.0 }
+        fn PrimaryMetrics(&self) -> Option<&FontMetrics> { Some(&self.1) }
+        fn ZeroWidth(&self) -> Option<f32> { Some(7.) }
+        fn IdeographicInlineSize(&self) -> Option<f32> { Some(21.) }
+        fn HasGlyph(&self, character: u32) -> bool { character == 0x2010 }
+        fn WithDescription(&self, description: FontDescription) -> Member<dyn IStyleFont> {
+            let next = MakeGarbageCollected(Binding(description, self.1.clone()));
+            Member::from_ptr(next)
+        }
+    }
+
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML("<div id=a style='font-size:16px'>abc</div>");
+    update(&mut owner);
+    let source = computed_style(&owner, "a");
+    let mut metrics = FontMetrics::default();
+    metrics.SetCapHeight(11.);
+    metrics.SetLineSpacing(24.);
+    let face = MakeGarbageCollected(Binding(source.GetFontDescription().clone(), metrics));
+    let mut builder = ComputedStyleBuilder::from_style(source);
+    builder.SetFont(Member::from_ptr(face));
+    let bound = Persistent::from_ptr(builder.TakeStyle().cast_mut());
+    let style = unsafe { &*bound.Get() };
+    assert!(source.BoundFont().is_none());
+    assert_eq!(style.GetFontSizeStyle().CapHeight(), Some(11.));
+    assert_eq!(style.GetFontSizeStyle().ZeroWidth(), Some(7.));
+    assert_eq!(style.GetFontSizeStyle().IdeographicInlineSize(), Some(21.));
+    assert_eq!(style.HyphenString().Utf8(), "‐");
+    assert_eq!(style.ComputedLineHeightAsFixed().ToFloat(), 24.);
+
+    let mut adjusted = ComputedStyleBuilder::from_style(style);
+    let mut description = style.GetFontDescription().clone();
+    description.SetComputedSize(19.);
+    adjusted.SetFontDescription(description);
+    assert_eq!(adjusted.BoundFont().unwrap().GetFontDescription().ComputedSize(), 19.);
+    assert_eq!(style.ComputedFontSize(), 16.);
 }
 
 #[test]
@@ -116,7 +168,7 @@ fn font_metric_completion_invalidates_only_metric_dependent_styles() {
             })
             .unwrap()
     };
-    assert!(computed_style(&owner, "metric").BoundFont().is_null());
+    assert!(computed_style(&owner, "metric").BoundFont().is_none());
     let metric = index("metric");
     let pseudo = index("pseudo");
     let retained = index("retained");
@@ -222,7 +274,7 @@ fn font_shorthand_resets_every_stable_font_longhand() {
     assert_eq!(a.Style().ToFloat(), 14.0);
     assert_eq!(
         a.GetStyleSyntax(),
-        font_engine::description::StyleSyntax::kItalicKeyword
+        font_contracts::description::StyleSyntax::kItalicKeyword
     );
     assert_eq!(
         computed_style(&owner, "a").LineHeight().PercentValue(),
@@ -239,7 +291,7 @@ fn font_shorthand_resets_every_stable_font_longhand() {
     );
     assert_eq!(
         a.VariantEmoji(),
-        font_engine::description::FontVariantEmoji::kNormalVariantEmoji
+        font_contracts::description::FontVariantEmoji::kNormalVariantEmoji
     );
     assert!(!a.HasSizeAdjust());
     assert!(a.FontLanguageOverride().empty());
@@ -247,11 +299,11 @@ fn font_shorthand_resets_every_stable_font_longhand() {
     assert!(a.VariationSettings().is_none());
     assert_eq!(
         a.GetKerning(),
-        font_engine::description::Kerning::kAutoKerning
+        font_contracts::description::Kerning::kAutoKerning
     );
     assert_eq!(
         a.FontOpticalSizing(),
-        font_engine::description::OpticalSizing::kAutoOpticalSizing
+        font_contracts::description::OpticalSizing::kAutoOpticalSizing
     );
     assert!(
         computed_style(&owner, "p").GetFontDescription()
@@ -364,10 +416,10 @@ fn font_weight_computes_numeric_primitives_before_clamping() {
 
 #[test]
 fn core_font_and_text_longhands_reach_computed_style_and_inherit() {
-    use font_engine::description::{
+    use font_contracts::description::{
         FontSmoothingMode, GenericFamilyType, StyleSyntax, TextRenderingMode,
     };
-    use font_engine::description::FontOrientation;
+    use font_contracts::description::FontOrientation;
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML(
         r#"<div id=p style="font-family:'Example',serif,monospace;font-size:large;font-weight:550;font-style:oblique 0.125turn;text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased;writing-mode:vertical-rl;text-orientation:upright;word-break:auto-phrase;letter-spacing:10%;word-spacing:calc(2px + 20%)"><div id=c style="font-size:200%;font-weight:bolder"></div><div id=i style="font-family:initial;font-size:initial;font-style:initial;text-rendering:initial;-webkit-font-smoothing:initial;text-orientation:initial;word-break:initial;letter-spacing:initial;word-spacing:normal"></div></div>"#,
@@ -468,7 +520,7 @@ fn font_size_keywords_use_chromium_table_and_preserve_absolute_metadata() {
         computed_style(&owner, "c")
             .GetFontDescription()
             .GetStyleSyntax(),
-        font_engine::description::StyleSyntax::kItalicKeyword
+        font_contracts::description::StyleSyntax::kItalicKeyword
     );
     assert_eq!(
         computed_style(&owner, "c")
@@ -515,7 +567,7 @@ fn oblique_angles_are_typed_and_invalid_ranges_are_rejected() {
         computed_style(&owner, "a")
             .GetFontDescription()
             .GetStyleSyntax(),
-        font_engine::description::StyleSyntax::kExplicitAngle
+        font_contracts::description::StyleSyntax::kExplicitAngle
     );
     assert_eq!(
         computed_style(&owner, "b")
@@ -528,7 +580,7 @@ fn oblique_angles_are_typed_and_invalid_ranges_are_rejected() {
         computed_style(&owner, "b")
             .GetFontDescription()
             .GetStyleSyntax(),
-        font_engine::description::StyleSyntax::kImplicitAngle
+        font_contracts::description::StyleSyntax::kImplicitAngle
     );
 }
 

@@ -2,6 +2,7 @@
 #![allow(non_snake_case)]
 
 
+use layout_base::style_font::LayoutStyleFont as _;
 use font_engine::shaping::OffsetWithSpacing;
 use text_break::character::Character;
 use font_engine::description::FontOrientation;

@@ -2,6 +2,15 @@ use std::hash::{Hash, Hasher};
 
 use foundation::{AddIntToHash, AtomicString, HashInt64, HeapVector, Member, Traceable, ValuesEquivalent, Visitor, WeakMember};
 
+/// Stable document/TreeScope identity supplied by the document resource owner.
+/// Inheritance retains this binding with the canonical operation, just as
+/// Blink's ReferenceClipPathOperation retains its SVGResource.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct SvgClipResourceScope {
+    pub document_id: u64,
+    pub tree_scope_id: u64,
+}
+
 // cpp: foundation/style_values/style/scoped_css_name.h:21
 // TreeScope::RootNode() identity, qualified by its document arena.
 // A CSS reference does not own the DOM arena or borrow a movable node.

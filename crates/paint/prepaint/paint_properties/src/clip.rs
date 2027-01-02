@@ -746,7 +746,7 @@ pub fn ResolveSvgClipText(
     geometry_size: (f64, f64),
     cursor: &mut Offset,
 ) -> Result<Vec<Vec<PaintPathCommand>>, String> {
-    use font_engine::embedder::{ClipTextRequest, OutlineVerb, TextDirection};
+    use font_contracts::paint::{ClipTextRequest, OutlineVerb, TextDirection};
     use paint_input_types::paint_input::SvgClipTextAnchor;
     let Some(resources) = resources else { return Ok(Vec::new()) };
     let Some(outlines) = resources.font_outlines.as_deref() else {

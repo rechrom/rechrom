@@ -1,4 +1,4 @@
-use font_engine::description::Font;
+use font_contracts::IStyleFont;
 
 use super::appearance::*;
 use super::applied_text_decoration::*;
@@ -2108,7 +2108,7 @@ impl ComputedStyleInitialValues {
     }
 
     // cpp: layoutng_style/style/computed_style_initial_values.h:1653-1655
-    pub fn InitialContainerFont() -> Option<*mut Font> {
+    pub fn InitialContainerFont() -> Option<*mut dyn IStyleFont> {
         None
     }
 

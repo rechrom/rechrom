@@ -2,6 +2,7 @@
 // attempt. NextLine walks items and asks FontEngine for text breaks.
 #![allow(non_snake_case)]
 
+use layout_base::style_font::LayoutStyleFont as _;
 use font_engine::shaping::CanvasRotationInVertical;
 use font_engine::shaping::HarfBuzzShaper;
 use font_engine::shaping::ShapeOptions;

@@ -22,7 +22,7 @@ use crate::image_data::ImageDataBuffer;
 use crate::path_builder::{AffineTransformToSkMatrix, Path};
 use crate::text_metrics::{Canvas2DTextExtent, GetFontBaseline, TextMetrics};
 use crate::{draw_element_image::*, *};
-use font_engine::embedder::PlainTextPaint;
+use font_contracts::paint::PlainTextPaint;
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
 use foundation::{TextDirection, WindRule};
 use gfx::{PointF, RectF, SizeF};

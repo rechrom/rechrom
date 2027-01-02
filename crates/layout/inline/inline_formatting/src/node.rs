@@ -1,4 +1,5 @@
 //! Collect inline items, prepare text and maintain editing offsets.
+use layout_base::style_font::LayoutStyleFont as _;
 use crate::inline_items_data::InlineItemsData;
 use crate::items_builder::{
     InlineItemsBuilder, InlineItemsBuilderForOffsetMapping, InlineItemsBuilderTemplate,

@@ -2,6 +2,7 @@
 // integration awaits completion of the layoutng_inline package.
 #![allow(non_snake_case)]
 
+use layout_base::style_font::LayoutStyleFont as _;
 use foundation::StableSort;
 use font_engine::shaping::ShapeResultView;
 use text_break::bidi_paragraph::BidiParagraph;

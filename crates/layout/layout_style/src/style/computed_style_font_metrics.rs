@@ -1,4 +1,5 @@
-use font_engine::description::{Font, FontBaseline, FontHeight};
+use font_contracts::description::{FontBaseline, FontHeight};
+use font_contracts::IStyleFont;
 use foundation::LayoutUnit;
 use foundation::MinimumValueForLength;
 use style_values::EDominantBaseline;
@@ -62,35 +63,30 @@ impl ComputedStyle {
 
     // cpp: layoutng_style/style/computed_style.h:1248
     // cpp: layoutng_style/style/computed_style_font_metrics.cc:92-103
-    pub fn ComputedLineHeightAsFixedForFont(&self, font: &Font) -> LayoutUnit {
-        let line_height = self.LineHeight();
-        if line_height.IsAuto() {
-            let primary_font = font.PrimaryFont();
-            if !primary_font.is_null() {
-                return unsafe { (&*primary_font).GetFontMetrics().FixedLineSpacing() };
-            }
-            return LayoutUnit::default();
-        }
-        if line_height.HasPercent() {
-            return MinimumValueForLength(line_height, Self::ComputedFontSizeAsFixed(font));
-        }
-        debug_assert!(line_height.IsFixed());
-        LayoutUnit::FromFloatRound(line_height.Pixels())
+    pub fn ComputedLineHeightAsFixedForFont(&self, font: &dyn IStyleFont) -> LayoutUnit {
+        self.FixedLineHeight(Some(font))
     }
 
-    // cpp: layoutng_style/style/computed_style.h:1247
     // cpp: layoutng_style/style/computed_style_font_metrics.cc:105-107
     pub fn ComputedLineHeightAsFixed(&self) -> LayoutUnit {
-        if let Some(font) = unsafe { self.BoundFont().as_ref() } {
-            return self.ComputedLineHeightAsFixedForFont(font);
-        }
+        self.FixedLineHeight(self.BoundFont())
+    }
+
+    fn FixedLineHeight(&self, font: Option<&dyn IStyleFont>) -> LayoutUnit {
         let height = self.LineHeight();
         if height.IsAuto() {
-            LayoutUnit::default()
-        } else if height.HasPercent() {
-            MinimumValueForLength(height, self.ComputedFontSizeAsFixedValue())
-        } else {
-            LayoutUnit::FromFloatRound(height.Pixels())
+            return font
+                .and_then(IStyleFont::PrimaryMetrics)
+                .map_or_else(LayoutUnit::default, |metrics| metrics.FixedLineSpacing());
         }
+        if height.HasPercent() {
+            let size = font.map_or_else(
+                || self.ComputedFontSizeAsFixedValue(),
+                Self::ComputedFontSizeAsFixed,
+            );
+            return MinimumValueForLength(height, size);
+        }
+        debug_assert!(height.IsFixed());
+        LayoutUnit::FromFloatRound(height.Pixels())
     }
 }

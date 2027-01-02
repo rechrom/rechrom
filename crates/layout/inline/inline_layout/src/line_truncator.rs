@@ -2,6 +2,7 @@
 // child truncation algorithms remain in this source-owned module.
 #![allow(non_snake_case)]
 
+use layout_base::style_font::LayoutStyleFont as _;
 use font_engine::shaping::ShapeResult;
 use font_engine::shaping::AdjustMidCluster;
 use font_engine::shaping::ShapeResultView;

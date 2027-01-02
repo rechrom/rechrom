@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
 
+use layout_base::style_font::LayoutStyleFont as _;
 use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 

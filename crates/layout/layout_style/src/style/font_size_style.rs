@@ -1,6 +1,6 @@
 // cpp: layoutng_style/style/font_size_style.h:8-10
 use super::style_font::StyleFont;
-use font_engine::description::Font;
+use font_contracts::description::FontMetrics;
 use foundation::{LayoutUnit, Length, MinimumValueForLength};
 
 // cpp: layoutng_style/style/font_size_style.h:14-26
@@ -39,12 +39,8 @@ impl<'a> FontSizeStyle<'a> {
         height.Pixels()
     }
 
-    fn BoundFont(&self) -> Option<&Font> {
-        unsafe { self.font_.BoundFont().as_ref() }
-    }
-
-    pub(super) fn PrimaryMetrics(&self) -> Option<&font_engine::description::FontMetrics> {
-        Some(unsafe { self.BoundFont()?.PrimaryFont().as_ref()? }.GetFontMetrics())
+    pub(super) fn PrimaryMetrics(&self) -> Option<&FontMetrics> {
+        self.font_.BoundFont()?.PrimaryMetrics()
     }
 
     // CSS length conversions read a single retained face metric. Keep the
@@ -55,13 +51,11 @@ impl<'a> FontSizeStyle<'a> {
     }
 
     pub fn ZeroWidth(&self) -> Option<f32> {
-        let face = unsafe { self.BoundFont()?.PrimaryFontWithDigitZero().as_ref()? };
-        Some(face.GetFontMetrics().ZeroWidth())
+        self.font_.BoundFont()?.ZeroWidth()
     }
 
     pub fn IdeographicInlineSize(&self) -> Option<f32> {
-        let face = unsafe { self.BoundFont()?.PrimaryFontWithCjkWater().as_ref()? };
-        *face.IdeographicInlineSize()
+        self.font_.BoundFont()?.IdeographicInlineSize()
     }
 
     pub fn CapHeight(&self) -> Option<f32> {

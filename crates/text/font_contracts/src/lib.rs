@@ -1,5 +1,6 @@
-//! Font values and the document-facing measurement interfaces.
-//! Includes pure CSS matching rules. Catalogs, shaping and caches belong to FontEngine.
+//! Font values, CSS matching, shared face resources and service contracts.
+//! FontEngine owns selection caches, shaping and outline extraction.
+#![feature(allocator_api)]
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 
 use description::{FontDescription, FontMetrics};
@@ -28,7 +29,12 @@ pub mod font_variant_numeric;
 pub mod font_vertical_position_type;
 pub mod font_width_variant;
 pub mod matching;
+pub mod paint;
+pub mod resources;
+mod shared_font_bytes;
 pub mod resolved_font_features;
+mod style_font;
+pub use style_font::IStyleFont;
 pub mod system;
 pub mod text_rendering_mode;
 pub mod text_spacing_trim;

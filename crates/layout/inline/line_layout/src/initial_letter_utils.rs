@@ -1,6 +1,7 @@
 // C++: layoutng_inline/initial_letter_utils.h/.cc.
 #![allow(non_snake_case)]
 
+use layout_base::style_font::LayoutStyleFont as _;
 use font_engine::shaping::ShapeResultView;
 use font_engine::description::FontHeight;
 use foundation::{LayoutUnit, To};

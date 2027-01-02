@@ -28,7 +28,7 @@ pub use native_system_colors::NativeSystemColors;
 pub use renderer_theme::{MarkerStyle, RendererTheme, TextTheme};
 pub use quotes_data::QuotesData;
 pub use scoped_css_name::{
-    ScopedCSSName, ScopedCSSNameList, ScopedCSSNameWrapperPtrHashTraits, TreeScope,
+    ScopedCSSName, ScopedCSSNameList, ScopedCSSNameWrapperPtrHashTraits, SvgClipResourceScope, TreeScope,
 };
 pub use style::{TimelineAxis, TimelineInset, TimelineNamedRange, TimelineScroller};
 pub use style_aspect_ratio::{EAspectRatioType, StyleAspectRatio};

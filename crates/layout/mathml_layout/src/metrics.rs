@@ -1,4 +1,5 @@
 //! Blink core/layout/mathml/math_layout_utils.h:48-71 and .cc:161-192,268-299.
+use layout_base::style_font::LayoutStyleFont as _;
 use font_engine::{
     description::SimpleFontData,
     shaping::{MathConstants, OpenTypeMathSupport},
@@ -15,7 +16,7 @@ pub(super) struct MathMetrics<'a> {
 impl<'a> MathMetrics<'a> {
     pub(super) fn new(style: &'a ComputedStyle) -> Self {
         // The computed style retains its selected font for this operation.
-        let font = unsafe { style.BoundFont().as_ref() }
+        let font = unsafe { style.ResolvedFont().as_ref() }
             .and_then(|font| unsafe { font.PrimaryFont().as_ref() });
         Self { style, font }
     }

@@ -14,25 +14,16 @@ pub(super) fn InitialLetterTextStyle(
 ) -> *const StyleComputedStyle {
     let box_style = initial_letter_box.StyleRef();
     let paragraph = initial_letter_box.ContainingBlock();
-    let box_font = box_style.BoundFont();
-    if paragraph.is_null() || box_style.InitialLetter().IsNormal() || box_font.is_null() {
+    if paragraph.is_null() || box_style.InitialLetter().IsNormal() {
         return box_style;
     }
     let paragraph_style = unsafe { &*paragraph }.StyleRef();
-    let paragraph_font = paragraph_style.BoundFont();
-    if paragraph_font.is_null() {
+    let Some(cap_height) = box_style.GetFontSizeStyle().CapHeight() else {
         return box_style;
-    }
-    let box_primary = (unsafe { &*box_font }).PrimaryFont();
-    if box_primary.is_null() {
+    };
+    let Some(paragraph_cap_height) = paragraph_style.GetFontSizeStyle().CapHeight() else {
         return box_style;
-    }
-    let paragraph_primary = (unsafe { &*paragraph_font }).PrimaryFont();
-    if paragraph_primary.is_null() {
-        return box_style;
-    }
-    let cap_height = unsafe { &*box_primary }.GetFontMetrics().CapHeight();
-    let paragraph_cap_height = unsafe { &*paragraph_primary }.GetFontMetrics().CapHeight();
+    };
     if !(cap_height > 0.0) || !(paragraph_cap_height > 0.0) {
         return box_style;
     }

@@ -6,6 +6,7 @@
 
 #![allow(non_snake_case)]
 
+use crate::style_font::LayoutStyleFont as _;
 use super::*;
 use crate::fragment_data::FragmentData;
 

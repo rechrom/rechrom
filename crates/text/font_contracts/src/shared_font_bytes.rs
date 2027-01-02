@@ -2,6 +2,11 @@
 //! exposing its file. Such handles compare by identity, never by empty slices.
 use std::{fmt, ops::Deref, sync::Arc};
 
+/// Hash key for a live font backing. Keep the handle alive and confirm
+/// pointer equality on a hit. This key does not identify a selected strike.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct FontStorageId(usize);
+
 #[derive(Clone)]
 pub struct SharedFontBytes(Arc<Backing>);
 
@@ -25,7 +30,7 @@ pub trait PlatformFont: Send + Sync {
         _size: f32,
         _synthetic_bold: bool,
         _scalar: u32,
-    ) -> Option<crate::embedder::FontBackendGlyphMetrics> {
+    ) -> Option<crate::resources::FontBackendGlyphMetrics> {
         None
     }
 
@@ -68,7 +73,9 @@ enum Backing {
 }
 
 impl SharedFontBytes {
-    pub(crate) fn from_decoded(bytes: Vec<u8>, owner: &memory_allocator::MemoryAllocator) -> Self {
+    /// Retain already validated OpenType data under its allocator. The
+    /// producer validates the file before publishing it to a catalog.
+    pub fn from_decoded(bytes: Vec<u8>, owner: &memory_allocator::MemoryAllocator) -> Self {
         // A cached face can outlive the decoder by many navigations. Release
         // the decoder's growth capacity when publishing immutable font data.
         let data = owner.adopt_vec(bytes).into_boxed_slice();
@@ -140,13 +147,13 @@ impl SharedFontBytes {
     /// Opaque platform fonts have no byte slice, so use the retained backing
     /// instead of the common empty-slice pointer. Callers keep the resource
     /// alive and still test ptr_eq on a hit.
-    pub(crate) fn storage_identity(&self) -> usize {
+    pub fn storage_identity(&self) -> FontStorageId {
         let storage = self.storage();
-        match &*storage.0 {
+        FontStorageId(match &*storage.0 {
             Backing::Owned(bytes) => bytes.as_ptr() as usize,
             Backing::Static(bytes) => bytes.as_ptr() as usize,
             _ => Arc::as_ptr(&storage.0) as usize,
-        }
+        })
     }
 
     /// Whether these handles retain the same underlying storage, without reading it.

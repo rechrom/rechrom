@@ -1,7 +1,7 @@
 use std::cell::Cell;
 
 use super::scroll_snap_data::cc;
-use font_engine::description::Font;
+use font_contracts::IStyleFont;
 use super::style_font::StyleFont;
 use foundation::{AtomicString, BlendMode, Color, DynamicRangeLimit, DynamicRangeLimitKind, GCedHeapHashSet, HangingPunctuation, HashSet, ImageAnimationEnum, LineCap, LineJoin, MakeGarbageCollected, Member, PhysicalOffset, RespectImageOrientationEnum, ScopedRefPtr, String, TabSize, TextDirection, TextJustify, TouchAction, TraceIfNeeded, UnicodeBidi, Vector, Visitor, WeakMember, WindRule, WritingMode};
 use style_values::{ETextTransform, TextDecorationLine, TextDecorationSkipSpaces};
@@ -1864,7 +1864,7 @@ pub(crate) struct StyleInheritedData {
     pub(crate) inherited_visited_data_: Member<StyleInheritedVisitedData>,
     pub(crate) highlight_data_data_: Member<StyleHighlightDataData>,
     pub(super) font_: StyleFont,
-    pub(crate) container_font_: Member<Font>,
+    pub(crate) container_font_: Member<dyn IStyleFont>,
     pub(crate) inherited_variables_: StyleInheritedVariables,
     pub(crate) letter_spacing_: Length,
     pub(crate) line_height_: Length,
@@ -7354,10 +7354,9 @@ impl ComputedStyleBuilderBase {
 #[allow(non_snake_case)]
 impl ComputedStyleBase {
     // cpp: layoutng_style/style/computed_style_base.h:1264-1266
-    pub fn ContainerFont(&self) -> *mut Font {
+    pub fn ContainerFontBinding(&self) -> Member<dyn IStyleFont> {
         unsafe { &*self.inherited_data_.Get() }
             .container_font_
-            .Get()
     }
     // cpp: layoutng_style/style/computed_style_base.h:1271-1273
     pub fn ContainerName(&self) -> &Member<ScopedCSSNameList> {
@@ -7372,11 +7371,11 @@ impl ComputedStyleBase {
 #[allow(non_snake_case)]
 impl ComputedStyleBuilderBase {
     // cpp: layoutng_style/style/computed_style_base.h:12086-12088
-    pub fn ContainerFont(&self) -> *mut Font {
-        unsafe { &*self.inherited_data_ }.container_font_.Get()
+    pub fn ContainerFontBinding(&self) -> Member<dyn IStyleFont> {
+        unsafe { &*self.inherited_data_ }.container_font_
     }
     // cpp: layoutng_style/style/computed_style_base.h:12090-12093
-    pub fn SetContainerFont(&mut self, value: Member<Font>) {
+    pub fn SetContainerFont(&mut self, value: Member<dyn IStyleFont>) {
         if unsafe { &*self.inherited_data_ }.container_font_ != value {
             let data = Self::AccessPtr(&mut self.inherited_data_, &self.access_.inherited_data_);
             unsafe { &mut *data }.container_font_ = value;
@@ -9106,19 +9105,15 @@ impl ComputedStyleBase {
         &unsafe { &*self.inherited_data_.Get() }.font_
     }
 
-    /// Null on the canonical style, before layout has selected a font.
+    /// Empty on a canonical CSS style. The layout owner retains the same
+    /// traced edge when reusing a style across a paint-only mutation.
     #[inline]
-    pub fn BoundFont(&self) -> *mut Font {
-        self.FontValue().BoundFont()
+    pub fn FontBinding(&self) -> Member<dyn IStyleFont> {
+        self.FontValue().Binding()
     }
-
-    /// Shaping and paint require a layout-bound style. Optional consumers
-    /// use BoundFont, and description-only callers use GetFontDescription.
     #[inline]
-    pub fn GetFont(&self) -> *mut Font {
-        let font = self.BoundFont();
-        assert!(!font.is_null(), "layout font requested before binding");
-        font
+    pub fn BoundFont(&self) -> Option<&dyn IStyleFont> {
+        self.FontValue().BoundFont()
     }
     // cpp: layoutng_style/style/computed_style_base.h:1755-1757
     pub fn ForcedColorAdjust(&self) -> EForcedColorAdjust {
@@ -9205,14 +9200,13 @@ impl ComputedStyleBuilderBase {
         &unsafe { &*self.inherited_data_ }.font_
     }
 
-    /// Null on the canonical style, before layout has selected a font.
     #[inline]
-    pub fn BoundFont(&self) -> *mut Font {
+    pub fn BoundFont(&self) -> Option<&dyn IStyleFont> {
         self.FontValue().BoundFont()
     }
     // cpp: layoutng_style/style/computed_style_base.h:12999-13002
-    pub fn SetFont(&mut self, value: Member<Font>) {
-        assert!(!value.Get().is_null(), "layout font binding must be live");
+    pub fn SetFont(&mut self, value: Member<dyn IStyleFont>) {
+        assert!(value.GetNonNull().is_some(), "layout font binding must be live");
         self.SetFontValue(StyleFont::Bound(value));
     }
 

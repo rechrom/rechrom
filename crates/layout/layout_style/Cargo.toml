@@ -7,7 +7,7 @@ edition = "2021"
 style_values = { path = "../../base/style_values" }
 gfx = { path = "../../base/gfx" }
 foundation = { path = "../../base/foundation" }
-font_engine = { path = "../../text/font_engine" }
+font_contracts = { path = "../../text/font_contracts" }
 text_break = { path = "../../text/text_break" }
 image_resource = { path = "../../base/image_resource" }
 layout_geometry = { path = "../layout_geometry" }
@@ -15,7 +15,7 @@ layout_geometry = { path = "../layout_geometry" }
 [lib]
 path = "src/lib.rs"
 
-# Pending Bazel dependencies: remaining font_engine:api and engine interfaces;
+# Pending Bazel dependencies: font contracts and engine interfaces;
 # foundation APIs:
 # blink_base_rendering_headers, blink_geometry_api, core_export,
 # gfx_geometry_api, graphics_types_api, style_values_api, text_values_api,

@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
 
+use layout_base::style_font::LayoutStyleFont as _;
 use font_engine::shaping::ComputeTextWidth;
 use foundation::{LayoutUnit, String as BlinkString, StringView};
 use layout_base::internal::block_node::BlockNode;

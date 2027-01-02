@@ -1,6 +1,7 @@
 //! Blink core/layout/mathml/math_operator_layout_algorithm.cc:24-247.
 //! The inline line stays in the fragment. The operator's own ink, baseline
 //! and paint data use the glyph variant or assembly chosen by FontEngine.
+use layout_base::style_font::LayoutStyleFont as _;
 use crate::{
     algorithm::{Base, Finish},
     metrics::MathMetrics,

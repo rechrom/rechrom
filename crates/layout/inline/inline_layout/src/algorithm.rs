@@ -2,6 +2,7 @@
 // mapped; same-package callees and the shared inline assembly remain pending.
 #![allow(non_snake_case)]
 
+use layout_base::style_font::LayoutStyleFont as _;
 use font_engine::shaping::HarfBuzzShaper;
 use font_engine::shaping::ShapeResultView;
 use text_break::character::Character;

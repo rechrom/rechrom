@@ -1,6 +1,7 @@
 //! Blink core/layout/mathml/math_radical_layout_algorithm.cc:18-238.
 //! A square root has one anonymous row when nonempty. An indexed root
 //! has a radicand and a degree, in that order in the fragment tree.
+use layout_base::style_font::LayoutStyleFont as _;
 use crate::{algorithm::Base, child, metrics::MathMetrics};
 use font_engine::shaping::{
     MathConstants::*, ShapeResultView, StretchAxis, StretchyOperatorShaper,

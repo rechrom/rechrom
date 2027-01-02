@@ -107,7 +107,7 @@ impl Default for ScrollbarThemeMetrics {
 /// matches the family through its platform font service; engines never open
 /// the font. Identity is the address: the embedding keeps one per process.
 pub struct ScrollbarArrowIconTypeface {
-    pub face: font_engine::description::FontFace,
+    pub face: font_contracts::resources::FontFace,
     /// Indexed by `ScrollbarArrowPart as usize`.
     pub glyphs: [u16; 4],
 }

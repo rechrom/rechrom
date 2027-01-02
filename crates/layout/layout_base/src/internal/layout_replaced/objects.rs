@@ -559,13 +559,13 @@ impl LayoutInputReplaced {
             },
         );
         // LayoutListMarkerImage::DefaultSize.
-        let default_size = unsafe { style.BoundFont().as_ref() }
-            .and_then(|font| unsafe { font.PrimaryFont().as_ref() })
+        let default_size = style.BoundFont()
+            .and_then(|font| font.PrimaryMetrics())
             .map_or_else(
                 || PhysicalSize::new(LayoutUnit::from_signed(300), LayoutUnit::from_signed(150)),
-                |font_data| {
+                |metrics| {
                     let bullet_width =
-                        LayoutUnit::from_f64(f64::from(font_data.GetFontMetrics().Ascent()) / 2.0);
+                        LayoutUnit::from_f64(f64::from(metrics.Ascent()) / 2.0);
                     PhysicalSize::new(bullet_width, bullet_width)
                 },
             );

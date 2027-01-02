@@ -104,8 +104,7 @@ pub struct ClipPathPaint {
     /// Resolved by the referenced source SVG resource's viewport owner during
     /// Layout export. Percentages do not use the consumer's bounding box.
     pub reference_viewport: Option<Size>,
-    pub reference_scope:
-        Option<layout_style::style::reference_clip_path_operation::SvgClipResourceScope>,
+    pub reference_scope: Option<style_values::SvgClipResourceScope>,
     pub reference_graph: Option<Arc<SvgClipPathGraph>>,
     pub reference_error: Option<String>,
     pub reference_box: ClipPathReferenceBox,
@@ -1229,7 +1228,7 @@ pub enum PaintMaskImageState {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SvgMaskReference {
     pub id: String,
-    pub scope: layout_style::style::reference_clip_path_operation::SvgClipResourceScope,
+    pub scope: style_values::SvgClipResourceScope,
     pub graph: Option<Arc<SvgMaskGraph>>,
     pub target_id: Option<u64>,
     pub viewport: Option<Size>,

@@ -1,8 +1,9 @@
 use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 
-use font_engine::description::{
-    Font, FontDescription, FontHeight, FontPalette, FontSelectionValue, FontSizeAdjust,
+pub use font_contracts::IStyleFont;
+use font_contracts::description::{
+    FontDescription, FontHeight, FontPalette, FontSelectionValue, FontSizeAdjust,
     FontVariantEmoji,
 };
 use text_break::layout_locale::LayoutLocale;
@@ -1462,7 +1463,7 @@ impl ComputedStyle {
 
     // C++ has static and instance overloads; the instance form is suffixed.
     // cpp: layoutng_style/style/computed_style.h:833-835
-    pub fn ComputedFontSizeAsFixed(font: &Font) -> LayoutUnit {
+    pub fn ComputedFontSizeAsFixed(font: &dyn IStyleFont) -> LayoutUnit {
         LayoutUnit::FromFloatRound(font.GetFontDescription().ComputedSize())
     }
 
@@ -4671,14 +4672,13 @@ impl ComputedStyleBuilder {
     pub fn SetFontDescription(&mut self, description: FontDescription) {
         // Layout may adjust an already bound font for text-combine. Keep
         // pre-layout adjustments independent of a live font selector.
-        let Some(font) = (unsafe { self.BoundFont().as_ref() }) else {
+        let Some(font) = self.BoundFont() else {
             self.StageFontDescription(description);
             return;
         };
         if font.GetFontDescription() != &description {
-            self.SetFont(Member::from_ptr(MakeGarbageCollected(
-                Font::new_with_selector(description, font.GetFontSelector()),
-            )));
+            let adjusted = font.WithDescription(description);
+            self.SetFont(adjusted);
         }
     }
 

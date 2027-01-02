@@ -1,5 +1,6 @@
 #![allow(non_snake_case, unused_unsafe)]
 
+use crate::style_font::LayoutStyleFont as _;
 use foundation::graphics_types;
 use std::cell::Cell;
 use std::ffi::c_char;

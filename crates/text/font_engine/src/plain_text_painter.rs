@@ -3,28 +3,10 @@
 //! 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. Retains the canonical FontEngine's
 //! font resources; bidi and HarfBuzz remain in their original source owners.
 use text_break::{bidi_paragraph::BidiParagraph, character::Character};
-use crate::{FontCompute, FontDescription, FontEngine, FontFace, FontShapeRequest, *};
+use crate::{FontCompute, FontDescription, FontEngine, FontShapeRequest, *};
 use foundation::{String as BlinkString, StringView, TextDirection};
-#[derive(Clone)]
-pub struct PlainTextGlyph {
-    pub id: u16,
-    pub x: f32,
-    pub y: f32,
-}
-#[derive(Clone)]
-pub struct PlainTextGlyphRun {
-    pub face: FontFace,
-    pub size: f32,
-    pub synthetic_bold: bool,
-    pub synthetic_italic: bool,
-    pub variations: Vec<FontVariation>,
-    pub glyphs: Vec<PlainTextGlyph>,
-}
-pub struct PlainTextPaint {
-    pub width: f32,
-    pub runs: Vec<PlainTextGlyphRun>,
-    pub skip_drawing: bool,
-}
+use font_contracts::paint::{PlainTextGlyph, PlainTextGlyphRun, PlainTextPaint};
+
 pub struct PlainTextPainter;
 impl PlainTextPainter {
     pub fn BaseDirection(text: &[u16]) -> TextDirection {

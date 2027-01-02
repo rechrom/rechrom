@@ -15,4 +15,4 @@ skia = { path = "../../../base/skia" }
 # parser (canvas_style.cc ParseCanvasColorString); canvas text is shaped by
 # the font engine's PlainTextPainter (the host lends the document's engine).
 css_parser = { path = "../../../dom/css_parser", features = ["color_parser"] }
-font_engine = { path = "../../../text/font_engine" }
+font_contracts = { path = "../../../text/font_contracts" }

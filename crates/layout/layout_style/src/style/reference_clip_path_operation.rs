@@ -2,14 +2,7 @@
 use super::clip_path_operation::{ClipPathOperation, OperationType};
 use foundation::{String, Traceable, Visitor};
 
-/// Stable document/TreeScope identity supplied by the document resource owner.
-/// Inheritance retains this binding with the canonical operation, just as
-/// Blink's ReferenceClipPathOperation retains its SVGResource.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct SvgClipResourceScope {
-    pub document_id: u64,
-    pub tree_scope_id: u64,
-}
+pub use style_values::SvgClipResourceScope;
 
 pub struct ReferenceClipPathOperation {
     url: String,

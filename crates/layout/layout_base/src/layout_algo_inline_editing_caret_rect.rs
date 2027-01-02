@@ -1,6 +1,7 @@
 //! Source: core/layout/inline/caret_rect.cc:52-399.
 //! Native inline caret geometry for editing and paint. The embedding
 //! supplies LocalFrameView::BarCaretWidth as a platform-neutral CSS length.
+use crate::style_font::LayoutStyleFont as _;
 use crate::inline_cursor::InlineCursor;
 use crate::internal::caret_rect::CaretShape;
 use crate::layout_algo_inline_editing_caret::{InlineCaretPosition, InlineCaretPositionType};

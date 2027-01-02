@@ -27,8 +27,12 @@ The document's computed style shares an immutable `FontDescription` with
 descendants that inherit the same font. Use `GetFontDescription()` for CSS
 values, including before layout. Layout binds a `Font` on its own style
 copy. A paint-only update can retain that binding when the font request
-is unchanged. `BoundFont()` returns null before selection. Use `GetFont()`
-only where layout guarantees a binding, such as shaping.
+is unchanged. `BoundFont()` returns `None` before selection and a borrowed
+[`IStyleFont`](../text/font_contracts/src/style_font.rs) afterwards. The
+interface supplies primary metrics, character coverage and a way to bind
+an adjusted description. Native layout recovers its own concrete font
+through `LayoutStyleFont` for shaping. Neither the style engine nor its
+shared computed values require the native font engine in production.
 
 ## Standalone style calculation
 

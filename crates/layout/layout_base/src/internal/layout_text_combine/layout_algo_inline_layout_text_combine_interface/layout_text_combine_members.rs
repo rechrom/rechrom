@@ -2,6 +2,7 @@
 // interface are owned by //src/layoutng/internal/layout_text_combine.h.
 #![allow(non_snake_case)]
 
+use crate::style_font::LayoutStyleFont as _;
 use font_engine::description::IsVerticalBaseline;
 use font_engine::description::{Font, FontOrientation};
 use foundation::String;

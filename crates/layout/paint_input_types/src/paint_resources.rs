@@ -14,7 +14,7 @@ use std::sync::Arc;
 /// Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15); Layout never depends on
 /// the canvas rendering-context package that draws it.
 pub use canvas_resource::CanvasPaintResource;
-pub use font_engine::description::FontFaceCatalog;
+pub use font_contracts::resources::FontFaceCatalog;
 
 /// Immutable resources and host geometry retained with a fragment result.
 // cpp: layoutng_fragment_tree/fragment_tree.h:12-17
@@ -23,7 +23,7 @@ pub struct PaintResources {
     pub fonts: FontFaceCatalog,
     /// The vector text service selected for this document. PrePaint borrows
     /// the immutable catalog above, never the document's live FontCache.
-    pub font_outlines: Option<Arc<dyn font_engine::embedder::IFontOutlineEngine>>,
+    pub font_outlines: Option<Arc<dyn font_contracts::paint::IFontOutlineEngine>>,
     /// Shared with the publishing ConstraintSpace: each publication takes a
     /// reference, never a copy of the catalog.
     pub images: Arc<[image_resource::PaintImage]>,
@@ -83,7 +83,7 @@ impl PaintResources {
 /// native_theme_fluent.cc:246-255,339-345). Its identity is its address; two
 /// items name the same typeface when they hold the same face.
 #[derive(Clone, Copy)]
-pub struct PaintTypeface(pub &'static font_engine::description::FontFace);
+pub struct PaintTypeface(pub &'static font_contracts::resources::FontFace);
 
 impl PartialEq for PaintTypeface {
     fn eq(&self, other: &Self) -> bool {

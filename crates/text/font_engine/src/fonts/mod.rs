@@ -43,3 +43,4 @@ pub use font_contracts::text_rendering_mode;
 pub use font_contracts::typesetting_features;
 pub mod utf16_ragel_iterator;
 pub mod utf16_text_iterator;
+mod style_font;

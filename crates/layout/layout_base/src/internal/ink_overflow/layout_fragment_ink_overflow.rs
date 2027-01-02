@@ -1,5 +1,6 @@
 #![allow(non_snake_case, non_camel_case_types)]
 
+use crate::style_font::LayoutStyleFont as _;
 use font_engine::shaping::TextFragmentPaintInfo;
 use foundation::blink_geometry::transforms::affine_transform::AffineTransform;
 use foundation::{Color, DecorationLineBounds, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize, TextDirection, WritingDirectionMode, WritingMode};

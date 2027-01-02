@@ -2,6 +2,7 @@
 // bodies are source-mapped here; shared inline assembly remains pending.
 #![allow(non_snake_case)]
 
+use layout_base::style_font::LayoutStyleFont as _;
 use font_engine::description::FontDescription;
 use font_engine::shaping::ShapeOptions;
 use font_engine::shaping::{OffsetWithSpacing, ShapeResult};

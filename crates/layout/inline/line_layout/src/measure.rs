@@ -1,4 +1,5 @@
 //! Intrinsic widths share the same line breaker as content layout.
+use layout_base::style_font::LayoutStyleFont as _;
 use crate::initial_letter_utils::CalculateInitialLetterBoxInlineSize;
 use crate::inline_items_data::InlineItemsData;
 use crate::leading_floats::LeadingFloats;

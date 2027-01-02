@@ -2,67 +2,17 @@
 //! The DOM/Paint boundary supplies immutable catalog faces; this module owns
 //! fallback selection, HarfBuzz shaping and variable-font outline expansion.
 
-use crate::{FontFace, OpenTypeFont, TextDirection};
+use crate::{FontFace, OpenTypeFont};
 use foundation::StableSort;
 use harfrust::GlyphId;
 use read_fonts::model::glyph::outline::{DrawMemory, DrawOptions, PathSink};
 use std::cell::OnceCell;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum OutlineVerb {
-    MoveTo,
-    LineTo,
-    QuadraticTo,
-    CubicTo,
-    Close,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct OutlineCommand {
-    pub verb: OutlineVerb,
-    pub values: [f64; 6],
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct OutlinedGlyph {
-    pub commands: Vec<OutlineCommand>,
-    /// UTF-8 byte offset in the original request. This preserves HarfBuzz's
-    /// cluster contract across fallback spans for SVG per-character layout.
-    pub cluster: u32,
-    pub x_offset: f64,
-    pub y_offset: f64,
-    pub advance: f64,
-}
-
-/// Produce positioned vector paths for SVG clips and patterns. The catalog
-/// and request are borrowed for one call. Clusters must be UTF-8 byte offsets
-/// into request.text. Empty paths still contribute their glyph advance.
-pub trait IFontOutlineEngine: Send + Sync {
-    fn Shape(
-        &self,
-        request: &ClipTextRequest<'_>,
-        faces: &[FontFace],
-    ) -> Result<Vec<OutlinedGlyph>, String>;
-}
-
-/// Retained paint resources compare the identity of the installed service.
-impl PartialEq for dyn IFontOutlineEngine {
-    fn eq(&self, other: &Self) -> bool {
-        std::ptr::addr_eq(self, other)
-    }
-}
+use font_contracts::paint::{
+    ClipTextRequest, IFontOutlineEngine, OutlineCommand, OutlineVerb, OutlinedGlyph,
+};
 
 pub struct FontOutlineEngine;
-
-pub struct ClipTextRequest<'a> {
-    pub text: &'a str,
-    pub families: &'a [String],
-    pub size: f64,
-    pub weight: f64,
-    pub italic: bool,
-    pub direction: TextDirection,
-    pub language: &'a str,
-}
 
 struct Builder {
     commands: Vec<OutlineCommand>,

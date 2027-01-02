@@ -1,13 +1,13 @@
 //! Blink FontBuilder produces the description during cascade. Only the
 //! resident layout style carries a Font selected from the document cache.
 //! Both variants are shared heap edges, including across inherited copies.
-use font_engine::description::{Font, FontDescription};
+use font_contracts::{description::FontDescription, IStyleFont};
 use foundation::{MakeGarbageCollected, Member, Traceable, ValuesEquivalent, Visitor};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum StyleFont {
     Description(Member<FontDescription>),
-    Bound(Member<Font>),
+    Bound(Member<dyn IStyleFont>),
 }
 
 impl StyleFont {
@@ -20,16 +20,23 @@ impl StyleFont {
         // Both edges are non-null and traced by the inherited data.
         match self {
             Self::Description(description) => unsafe { &*description.Get() },
-            Self::Bound(font) => unsafe { &*font.Get() }.GetFontDescription(),
+            Self::Bound(font) => {
+                unsafe { font.GetNonNull().unwrap().as_ref() }.GetFontDescription()
+            }
         }
     }
 
     #[inline]
-    pub(super) fn BoundFont(&self) -> *mut Font {
+    pub(super) fn Binding(&self) -> Member<dyn IStyleFont> {
         match self {
-            Self::Description(_) => std::ptr::null_mut(),
-            Self::Bound(font) => font.Get(),
+            Self::Description(_) => Member::default(),
+            Self::Bound(font) => *font,
         }
+    }
+
+    #[inline]
+    pub(super) fn BoundFont(&self) -> Option<&dyn IStyleFont> {
+        Some(unsafe { self.Binding().GetNonNull()?.as_ref() })
     }
 
     // Match Font::operator==, including a selected font with no primary
@@ -39,8 +46,8 @@ impl StyleFont {
             (Self::Description(a), Self::Description(b)) => ValuesEquivalent(a, b),
             (Self::Bound(a), Self::Bound(b)) => ValuesEquivalent(a, b),
             (Self::Description(d), Self::Bound(f)) | (Self::Bound(f), Self::Description(d)) => {
-                let font = unsafe { &*f.Get() };
-                font.PrimaryFont().is_null() && font.GetFontDescription() == unsafe { &*d.Get() }
+                let font = unsafe { f.GetNonNull().unwrap().as_ref() };
+                font.PrimaryMetrics().is_none() && font.GetFontDescription() == unsafe { &*d.Get() }
             }
         }
     }

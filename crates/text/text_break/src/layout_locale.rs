@@ -56,8 +56,6 @@ pub struct LayoutLocale {
     quote_delimiters_: OnceLock<[u16; 4]>,
     string_: AtomicString,
     string_for_sk_font_mgr_: OnceLock<CString>,
-    #[allow(dead_code)]
-    harfbuzz_language_: Option<harfrust::Language>,
     script_: i32,
     script_for_han_: AtomicI32,
     has_script_for_han_: AtomicBool,
@@ -70,13 +68,12 @@ impl LayoutLocale {
     // cpp: third_party/blink/renderer/platform/text/layout_locale.cc:62-66
     fn new(locale: &AtomicString) -> Self {
         let ascii = locale.Ascii();
-        // hb_language_from_string
-        let harfbuzz_language = harfrust::Language::new(ascii.as_bytes());
+        // FontEngine sets the shaping buffer's language from the locale tag.
+        // Keep the shared locale independent of the shaping backend.
         Self {
             string_: locale.clone(),
             quote_delimiters_: OnceLock::new(),
             string_for_sk_font_mgr_: OnceLock::new(),
-            harfbuzz_language_: harfbuzz_language,
             script_: UScriptCode(LocaleToScriptCodeForFontSelection(&ascii)),
             script_for_han_: AtomicI32::new(USCRIPT_COMMON),
             has_script_for_han_: AtomicBool::new(false),
@@ -168,14 +165,6 @@ impl LayoutLocale {
     // cpp: third_party/blink/renderer/platform/text/layout_locale.h:50-51
     pub fn Ascii(&self) -> String {
         self.string_.Ascii()
-    }
-
-    // cpp: third_party/blink/renderer/platform/text/layout_locale.h:53-55
-    // The shapers currently set the buffer language from the locale tag
-    // string, so this cached value has no caller yet.
-    #[allow(dead_code)]
-    pub(crate) fn HarfbuzzLanguage(&self) -> Option<&harfrust::Language> {
-        self.harfbuzz_language_.as_ref()
     }
 
     // cpp: third_party/blink/renderer/platform/text/layout_locale.h:55-56

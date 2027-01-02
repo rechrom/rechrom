@@ -540,9 +540,7 @@ fn math_radicals_keep_the_row_and_reselect_after_degree_changes() {
                 let fragment = cursor.PhysicalFragment().unwrap();
                 let ptr = foundation::DynamicTo::<PhysicalBoxFragment>(fragment as *const _);
                 let root = unsafe { ptr.as_ref() }.unwrap();
-                let has_glyph = unsafe { root.Style().GetFont().as_ref() }
-                    .and_then(|f| unsafe { f.PrimaryFont().as_ref() })
-                    .is_some_and(|f| f.GlyphForCharacter('√' as u32) != 0);
+                let has_glyph = root.Style().BoundFont().is_some_and(|font| font.HasGlyph('√' as u32));
                 let valid = name == Some("msqrt") || count == 2;
                 assert_eq!(root.HasExtraMathMLPainting(), valid && has_glyph);
                 if root.HasExtraMathMLPainting() {

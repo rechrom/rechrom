@@ -31,15 +31,7 @@ pub struct FontBackendMetrics {
     pub x_max: f32,
 }
 
-// cpp: font_engine/fonts/font_backend.h:25-32
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct FontBackendGlyphMetrics {
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
-    pub advance: f32,
-}
+pub use font_contracts::resources::FontBackendGlyphMetrics;
 
 /// Strike metrics and smoothing conventions. These follow the injected
 /// backend even if several font backends coexist in one process.

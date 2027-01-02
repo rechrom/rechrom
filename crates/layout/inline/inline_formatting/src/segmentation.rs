@@ -1,5 +1,6 @@
 //! Resolve bidi levels, script runs and font orientation before shaping.
 //! Inline items and their optional segment table belong to the current node.
+use layout_base::style_font::LayoutStyleFont as _;
 use font_engine::description::FontOrientation;
 use font_engine::shaping::{
     FontFallbackPriority, RenderOrientation, RunSegmenter, RunSegmenterRange,

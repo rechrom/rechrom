@@ -1,5 +1,6 @@
 //! Borrowed access to the engine's resident layout result. No exported tree,
 //! DOM ownership or source LayoutObject handle crosses this interface.
+use crate::style_font::LayoutStyleFont as _;
 use super::*;
 use crate::internal::{
     layout_box_model_object::LayoutBoxModelObject, layout_inline::LayoutInline,
@@ -1439,7 +1440,7 @@ impl<'a> PaintFragmentCursor<'a> {
     pub fn TextPaintShouldSkipDrawing(self) -> bool {
         let object =
             unsafe { self.source.GetLayoutObject().as_ref() }.expect("native text LayoutObject");
-        let font = unsafe { object.StyleRef().BoundFont().as_ref() }.expect("canonical text Font");
+        let font = unsafe { object.StyleRef().ResolvedFont().as_ref() }.expect("canonical text Font");
         font.ShouldSkipDrawing()
     }
 

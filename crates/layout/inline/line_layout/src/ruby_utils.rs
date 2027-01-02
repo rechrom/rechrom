@@ -2,6 +2,7 @@
 // overhang while measuring the items that fit this line.
 #![allow(non_snake_case)]
 
+use layout_base::style_font::LayoutStyleFont as _;
 use font_engine::shaping::HanKerning;
 use font_engine::shaping::ShapeResult;
 use font_engine::shaping::AdjustMidCluster;

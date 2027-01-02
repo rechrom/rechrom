@@ -637,7 +637,8 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_clip_resource() {
             object = unsafe { &*object }.NextInPreOrder(label_root);
             assert!(!object.is_null());
         }
-        let bound_font = unsafe { &*object }.StyleRef().GetFont();
+        let bound_font = unsafe { &*object }.StyleRef().FontBinding();
+        assert!(bound_font.GetNonNull().is_some());
         owner.GetDocumentMut().SetAttribute(
             label,
             dom::persistent_document::DOMAttribute {
@@ -664,7 +665,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_clip_resource() {
             text.ViewFragmentInstanceId(),
             find_fragment(&old, text_id).unwrap().ViewFragmentInstanceId()
         );
-        assert_eq!(unsafe { &*object }.StyleRef().GetFont(), bound_font);
+        assert!(unsafe { &*object }.StyleRef().FontBinding() == bound_font);
         owner.GetDocumentMut().SetAttribute(
             label,
             dom::persistent_document::DOMAttribute {

@@ -8,10 +8,9 @@ pub(super) fn LayoutBoxLocalCaretRectProvider(
     _shape: CaretShape,
 ) -> PhysicalRect {
     owner.CheckIsNotDestroyed();
-    let font = unsafe { owner.StyleRef().BoundFont().as_ref() };
-    let primary = font.and_then(|font| unsafe { font.PrimaryFont().as_ref() });
-    let height = primary.map_or(LayoutUnit::default(), |primary| {
-        LayoutUnit::from_f64(f64::from(primary.GetFontMetrics().Height()))
+    let primary = owner.StyleRef().BoundFont().and_then(|font| font.PrimaryMetrics());
+    let height = primary.map_or(LayoutUnit::default(), |metrics| {
+        LayoutUnit::from_f64(f64::from(metrics.Height()))
     });
     let caret_size = LogicalSize::new(owner.BarCaretWidth(), height);
     // `!EditingIgnoresContent(*node) && !IsDisplayInsideTable(node)` on the

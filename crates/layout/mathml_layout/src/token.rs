@@ -1,6 +1,7 @@
 //! Blink core/layout/mathml/math_token_layout_algorithm.cc:18-109.
 //! A text-only token contains a single inline line. Its own baseline and
 //! height come from the ink of the original character data.
+use layout_base::style_font::LayoutStyleFont as _;
 use crate::{
     algorithm::{Base, Finish},
     operator::Operator,
@@ -97,7 +98,7 @@ pub(super) fn WithCharacters<T>(node: &BlockNode, query: impl FnOnce(&[u16]) -> 
 // selected font while the token borrows the original DOM text.
 fn InkMetrics(node: &BlockNode) -> (LayoutUnit, LayoutUnit) {
     let style = node.Style();
-    let Some(font) = (unsafe { style.BoundFont().as_ref() }) else {
+    let Some(font) = (unsafe { style.ResolvedFont().as_ref() }) else {
         return Default::default();
     };
     let Some(primary) = (unsafe { font.PrimaryFont().as_ref() }) else {
