@@ -543,7 +543,7 @@ impl<'r> ContextWithStyleScopeFrame<'r> {
         let request_id = collector.pseudo_style_request_.id;
         let element = origin;
         let pseudo_element = document
-            .PseudoElementFacts(collector.context_.Element())
+            .Query(collector.context_.Element()).PseudoElementFacts()
             .is_some()
             .then_some(collector.context_.Element());
         // cpp: element_rule_collector.cc:91-215 and
@@ -554,7 +554,7 @@ impl<'r> ContextWithStyleScopeFrame<'r> {
         checking.pseudo_element = pseudo_element;
         let mut current = pseudo_element;
         while let Some(pseudo) = current {
-            if document.PseudoElementFacts(pseudo).is_none() {
+            if document.Query(pseudo).PseudoElementFacts().is_none() {
                 break;
             }
             checking.pseudo_element_ancestors.push(pseudo);
@@ -673,10 +673,10 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
     ) -> Self {
         let document = selector_document.document();
         let element = context.Element();
-        let parent = if document.PseudoElementFacts(element).is_some() {
+        let parent = if document.Query(element).PseudoElementFacts().is_some() {
             // LayoutTreeBuilderTraversal::ParentElement of the ultimate
             // originating element.
-            document.FlatTreeParentElement(document.UltimateOriginatingElement(element))
+            document.FlatTreeParentElement(document.Traverse(element, StyleRelation::UltimateOriginatingElement).First().unwrap_or(element))
         } else {
             document.FlatTreeParentElement(element)
         };
@@ -773,8 +773,8 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
     fn ContextUltimateOriginatingElementOrSelf(&self) -> usize {
         let document = self.selector_document_.document();
         let element = self.context_.Element();
-        if document.PseudoElementFacts(element).is_some() {
-            document.UltimateOriginatingElement(element)
+        if document.Query(element).PseudoElementFacts().is_some() {
+            document.Traverse(element, StyleRelation::UltimateOriginatingElement).First().unwrap_or(element)
         } else {
             element
         }
@@ -1080,7 +1080,7 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
         }
         if request.HasAnyRuleSetsWithAttrRules() {
             let lower =
-                !selector_document.IsHTMLElement(&element) && document.IsInHTMLDocument(element);
+                !selector_document.IsHTMLElement(&element) && document.Query(element).Has(StyleNodeState::InHTMLDocument);
             // Element::Attributes / AttributesWithoutStyleUpdate: the dom
             // keeps style attribute data synchronized, so both read the
             // resident attribute list.
@@ -1605,7 +1605,7 @@ pub fn PartRuleScopes(document: &StyleDocument, element: usize) -> Vec<(usize, P
     let mut owner_shadow_host = document.OwnerShadowHost(element);
     while let Some(host) = owner_shadow_host {
         result.push((document.TreeScopeRoot(host), current_names.clone()));
-        let Some(map) = document.PartNamesMap(host).filter(|map| !map.IsEmpty()) else {
+        let Some(map) = document.Query(host).PartNamesMap().filter(|map| !map.IsEmpty()) else {
             break;
         };
         current_names.PushMap(map);
@@ -1776,7 +1776,7 @@ pub fn CollectRuleMatchesInto<'d>(
     let placeholder_request;
     let (matching_element, matching_pseudo) = if pseudo.id == PseudoId::kPseudoIdPlaceholder {
         let Some(placeholder) =
-            document.UAShadowPseudoElement(element_index, "-webkit-input-placeholder")
+            document.Traverse(element_index, StyleRelation::InputPlaceholder).First()
         else {
             return RuleMatchCollection::Empty();
         };

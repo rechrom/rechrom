@@ -1,5 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Pseudo-state roots and selector dependencies retained by the document.
+use dom::style_document::StyleNodeState;
 use super::*;
 use style_model::css_selector::{CSSSelector, PseudoTypeMap, RelationType};
 use style_parser::css_selector_parser::{CSSSelectorParser, SelectorParserContext};
@@ -166,7 +167,7 @@ impl InteractionInvalidation {
     ) {
         let Some(index) = document
             .FindNodeById(id)
-            .filter(|&index| document.IsConnectedToDocument(index))
+            .filter(|&index| document.Query(index).Has(StyleNodeState::Connected))
         else {
             return;
         };

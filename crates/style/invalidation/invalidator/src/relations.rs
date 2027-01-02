@@ -582,7 +582,7 @@ impl StyleInvalidationEngine {
         let mut needs_full = false;
         for &child in children {
             let inserted = document.Traverse(child, StyleRelation::Parent).First() == Some(parent)
-                && document.IsConnectedToDocument(child);
+                && document.Query(child).Has(StyleNodeState::Connected);
             let mut descendants_affect = false;
             let child_affects = if inserted {
                 // InsertionOrRemovalPossiblyAffectHasStateOfPreviousSiblings
@@ -763,7 +763,7 @@ fn DirtyDistributedHost(document: &StyleDocument, host: usize, dirty: &mut HashS
     // anything. A user-agent shadow tree's slots are created and kept by its
     // element (never removed by script), so one without a slot stays so;
     // e.g. a text control's inner editor value change re-styles nothing.
-    if document.ShadowRootMode(shadow_root)
+    if document.Query(shadow_root).ShadowRootMode()
         == Some(dom::persistent_document::DOMShadowRootMode::kUserAgent)
         && !ShadowTreeHasSlot(document, shadow_root)
     {

@@ -1031,7 +1031,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
         let node = view.node;
         view.Has(StyleNodeState::CustomStyleCallbacks)
             || node.Namespace() == DOMNamespace::kSVG
-            || self.document.ShadowPseudoId(element).is_some()
+            || view.ShadowPseudoId().is_some()
             || node.Namespace() == DOMNamespace::kHTML
                 && matches!(
                     node.Name(),

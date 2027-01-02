@@ -171,7 +171,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
             // @scope activation below an attribute / pseudo-state change
             // (UpdateActiveStyle's scope_subtree_roots).
             for &root in scope_subtree_roots {
-                if document.IsConnectedToDocument(root) {
+                if document.Query(root).Has(StyleNodeState::Connected) {
                     AddSubtree(document, root, &mut dirty);
                 }
             }
@@ -225,7 +225,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                 // cannot affect the active tree; their former parent's child
                 // change remains independently recorded. Reinsertion supplies
                 // its own inserted subtree invalidation.
-                if !document.IsConnectedToDocument(index) {
+                if !document.Query(index).Has(StyleNodeState::Connected) {
                     continue;
                 }
                 let candidates_before = candidates.len();
@@ -261,7 +261,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                         node.Name(),
                         node.FindAttribute("id").map_or("", |a| &a.value),
                         node.FindAttribute("class").map_or("", |a| &a.value),
-                        document.IsConnectedToDocument(index)
+                        document.Query(index).Has(StyleNodeState::Connected)
                     );
                 }
                 match *change {
@@ -378,7 +378,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                         // element (element.cc:5406-5407); Rechrom resolves
                         // the pseudo there.
                         let mut index = index;
-                        while let Some(facts) = document.PseudoElementFacts(index) {
+                        while let Some(facts) = document.Query(index).PseudoElementFacts() {
                             index = facts.originating_element;
                         }
                         dirty.insert(index);

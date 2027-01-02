@@ -1,5 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Resolve generated pseudo-elements and their nested markers.
+use dom::style_document::StyleRelation;
 use super::*;
 
 pub(super) struct ResolvedPseudoOutput {
@@ -416,12 +417,12 @@ impl DocumentStyleEngine {
                     PseudoId::kPseudoIdAfter
                 };
                 document
-                    .GeneratedPseudoElement(index, parent_kind)
+                    .Traverse(index, StyleRelation::GeneratedPseudo(parent_kind)).First()
                     .and_then(|parent| {
-                        document.GeneratedPseudoElement(parent, PseudoId::kPseudoIdMarker)
+                        document.Traverse(parent, StyleRelation::GeneratedPseudo(PseudoId::kPseudoIdMarker)).First()
                     })
             }
-            _ => document.GeneratedPseudoElement(index, kind.Id()),
+            _ => document.Traverse(index, StyleRelation::GeneratedPseudo(kind.Id())).First(),
         };
         collaborators.animation_subject_node = animation_subject;
         collaborators.container_runtime = Some(&container_runtime);

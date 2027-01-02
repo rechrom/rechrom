@@ -3,6 +3,7 @@
 //! media evaluation (Blink StyleEngine::UpdateActiveStyle,
 //! StyleSheetCollection, ScopedStyleResolver::AppendActiveStyleSheets).
 #![allow(non_snake_case)]
+use dom::style_document::StyleNodeState;
 use super::*;
 
 pub(super) type FunctionRegistryOwner = style_model::css_module_storage!(
@@ -612,7 +613,7 @@ impl DocumentStyleEngine {
                         .iter()
                         .filter_map(|&id| document.FindNodeById(id)),
                 )
-                .filter(|&index| document.IsConnectedToDocument(index))
+                .filter(|&index| document.Query(index).Has(StyleNodeState::Connected))
                 .collect()
         };
         let mut visited = HashSet::new();

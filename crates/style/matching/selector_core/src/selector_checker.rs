@@ -1148,7 +1148,7 @@ impl<'d> SelectorChecker<'d> {
             if let Some(marker) = self
                 .document
                 .document()
-                .GeneratedPseudoElement(*e, PseudoId::kPseudoIdScrollMarker)
+                .Traverse(*e, StyleRelation::GeneratedPseudo(PseudoId::kPseudoIdScrollMarker)).First()
             {
                 return marker;
             }
@@ -1402,7 +1402,7 @@ impl<'d> SelectorChecker<'d> {
         let origin = self
             .document
             .IsPseudoElement(e)
-            .then(|| self.document.document().UltimateOriginatingElement(*e));
+            .then(|| self.document.document().Traverse(*e, StyleRelation::UltimateOriginatingElement).First().unwrap_or(*e));
         let e = origin.as_ref().unwrap_or(e);
         self.document.ContainingShadowRootIsUserAgent(e) == Some(true)
             && self.document.ShadowPseudoId(e) == *id

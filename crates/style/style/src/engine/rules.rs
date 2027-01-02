@@ -417,7 +417,7 @@ impl DocumentStyleEngine {
 
             let element_request = matching::element_rule_collector::StyleRequest::Element();
             let (shadow_matching_index, shadow_request) = if placeholder {
-                (document.UAShadowPseudoElement(index, "-webkit-input-placeholder"), &element_request)
+                (document.Traverse(index, StyleRelation::InputPlaceholder).First(), &element_request)
             } else {
                 (Some(index), &pseudo_request)
             };

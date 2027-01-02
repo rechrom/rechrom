@@ -62,10 +62,11 @@ pub fn SelectorBucketForComplexSubject(
 
 impl SelectorBucket {
     pub fn Matches(&self, document: &StyleDocument, index: usize, quirks: bool) -> bool {
-        let node = document.Query(index).node;
+        let view = document.Query(index);
+        let node = view.node;
         match self {
-            Self::CustomPseudo(expected) => document
-                .ShadowPseudoId(index)
+            Self::CustomPseudo(expected) => view
+                .ShadowPseudoId()
                 .is_some_and(|name| name == expected),
             Self::Id(expected) => node.FindAttribute("id").is_some_and(|attribute| {
                 if quirks {
