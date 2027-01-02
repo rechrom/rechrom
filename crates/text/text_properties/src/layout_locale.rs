@@ -28,7 +28,7 @@ pub enum LineBreakStrictness {
 // LayoutLocale and FontDescription still expose ICU4C script codes.
 #[allow(deprecated, reason = "ICU4X 2.3 has no replacement for the ICU4C conversion")]
 const fn UScriptCode(script: Script) -> i32 {
-    script.to_icu4c_value() as i32
+    script as i32
 }
 
 const USCRIPT_COMMON: i32 = UScriptCode(Script::Common);

@@ -2376,6 +2376,7 @@ fn style_three_doors() {
             if matches!(
                 child.as_str(),
                 "skia" | "font_engine" | "canvas_2d" | "compositor_tree"
+                    | "layout_style_paint" | "paint_input_types" | "canvas_resource"
                     | "dom_node" | "navigation_history" | "icu" | "icu_bidi" | "icu_break" | "text_codec" | "text_break" | "animation" | "animation_data" | "compositor_animation" | "browser_tracing"
             ) {
                 violations.push(format!("style reaches {child} through {owner}"));

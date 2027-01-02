@@ -202,7 +202,7 @@ impl ParserResources {
     }
 
     fn ParseStyleSheet(&self, css: &str, base: &str) -> cssom::CSSStyleSheet {
-        style::mutation::ParseCSSWithBaseIn(css, base, &self.style_sheet_allocators)
+        style::mutation::ParseCSSWithBaseIn(std::rc::Rc::new(weborigin::URLProvider), css, base, &self.style_sheet_allocators)
     }
 
     fn RegisterRenderBlockingStylesheet(
@@ -460,7 +460,7 @@ impl HTMLParserHost for ParserHost {
             let mut trace = browser_tracing::span("loading", "ParseInlineStyleSheet");
             trace.set("owner_node", document.Node(element).Id() as f64);
             trace.set("bytes", css.len() as f64);
-            let mut sheet = style::mutation::ParseCSSWithBaseIn(&css, &base, document.StyleSheetAllocators());
+            let mut sheet = style::mutation::ParseCSSWithBaseIn(std::rc::Rc::new(weborigin::URLProvider), &css, &base, document.StyleSheetAllocators());
             sheet.owner_node_id = document.Node(element).Id();
             Some(sheet)
         } else {
@@ -650,7 +650,7 @@ fn PollParserStyleSheets(
                     let mut css = String::new();
                     let i = d.FindNodeById(node).expect("style node retained in arena");
                     AppendText(d, i, &mut css);
-                    let mut sheet = style::mutation::ParseCSSWithBaseIn(&css, &base, d.StyleSheetAllocators());
+                    let mut sheet = style::mutation::ParseCSSWithBaseIn(std::rc::Rc::new(weborigin::URLProvider), &css, &base, d.StyleSheetAllocators());
                     sheet.owner_node_id = node;
                     sheet
                 };

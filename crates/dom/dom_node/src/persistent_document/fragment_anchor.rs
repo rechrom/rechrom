@@ -40,7 +40,7 @@ impl PersistentDocument {
                     return Some(node);
                 }
                 if foundation::String::from(name_value)
-                    .DeprecatedEqualIgnoringCase(&foundation::String::from(name))
+                    .DeprecatedEqualIgnoringCase(&icu_text::UnicodeProvider, &foundation::String::from(name))
                 {
                     self.CountUse(crate::use_counter::WebFeature::kAnchorCaseInsensitiveMatch);
                     return Some(node);

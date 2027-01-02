@@ -1,5 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! StyleCascade::Apply through the facade entry points.
+use crate::testing::StyleEngineTesting as _;
 use super::*;
 use crate::{
     css_syntax_component::{CSSSyntaxComponent, CSSSyntaxRepeat, CSSSyntaxType},
@@ -585,8 +586,8 @@ fn translated_apply_matches_document_style_engine_for_ordinary_properties() {
     let mut owner = html_parser::html_parser::ParseHTML("<div id=target></div>");
     owner
         .GetDocumentMut()
-        .AppendStyleSheet(crate::ParseCSS(source));
-    let mut engine = crate::StyleEngine::for_document(&owner, Default::default(), Default::default());
+        .AppendStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), source));
+    let mut engine = crate::StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media, &[]).unwrap();
     let target = (0..owner.GetDocument().NodeCount())
         .find(|&index| {

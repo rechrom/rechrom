@@ -1,4 +1,5 @@
 //! Regression coverage for the document's shared selector identity owner.
+use crate::testing::StyleEngineTesting as _;
 use super::*;
 use dom::persistent_document::{DOMAttribute, DOMShadowRootMode};
 
@@ -73,7 +74,7 @@ fn shared_selector_owner_reuses_handles_after_growth_mutation_and_interaction() 
     let second = node(&owner, "second");
     let first_id = owner.GetDocument().ElementHandle(first).unwrap();
     let second_id = owner.GetDocument().ElementHandle(second).unwrap();
-    let mut engine = DocumentStyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = DocumentStyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     update(&mut engine, &mut owner);
     assert!(
         engine
@@ -202,6 +203,7 @@ fn shared_selector_sessions_refresh_scope_and_shadow_tree_state() {
     }
     let collection = Rc::new(RetrySheets(Cell::new(false)));
     let mut engine = DocumentStyleEngine::for_document(
+        std::rc::Rc::new(icu_text::UnicodeProvider),
         &owner,
         Default::default(),
         StyleComponents {
@@ -363,7 +365,7 @@ fn canonical_candidate_signatures_preserve_cascade_and_diagnostic_fallbacks() {
     let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><style>#target{width:20px}.hit{width:10px}.never .hit{height:5px}</style><main id=root><div id=target class=hit></div></main>");
     let target = node(&owner, "target");
     let root = node(&owner, "root");
-    let mut engine = DocumentStyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = DocumentStyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     update(&mut engine, &mut owner);
     assert!(engine.matches[&target].complete);
     assert_eq!(style(&owner, target).Width().Pixels(), 20.);
@@ -404,7 +406,7 @@ fn canonical_candidate_signatures_preserve_cascade_and_diagnostic_fallbacks() {
         ));
         let rules = node(&changing, "rules");
         let empty = node(&changing, "empty");
-        let mut changing_engine = DocumentStyleEngine::for_document(&changing, Default::default(), Default::default());
+        let mut changing_engine = DocumentStyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &changing, Default::default(), Default::default());
         update(&mut changing_engine, &mut changing);
         assert!(!changing_engine.matches[&empty].complete, "{global}");
         assert!(changing_engine.matches[&empty].values.is_empty());
@@ -544,7 +546,7 @@ fn canonical_candidate_signatures_preserve_cascade_and_diagnostic_fallbacks() {
     assert_eq!(style(&owner, target).Height().Pixels(), 5.);
     assert!(engine.Query().StyleStats().resolved_nodes >= 2);
     // Conditional probes retain the old diagnostic path and multiplicity.
-    owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS("@scope (.scope::before){.hit{width:21px}} @container style(--x: var(--y)){.hit{height:1px}}"));
+    owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), "@scope (.scope::before){.hit{width:21px}} @container style(--x: var(--y)){.hit{height:1px}}"));
     engine.UpdateWith(&mut owner, &media(), &ua).unwrap();
     let sheets_owner = engine.active_sheets.clone();
     let sheets = sheets_owner
@@ -594,7 +596,7 @@ fn style_document_standalone_traversal_tracks_siblings_and_publication() {
     let parent = node(&owner, "parent");
     let before = node(&owner, "before");
     let after = node(&owner, "after");
-    let mut engine = DocumentStyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = DocumentStyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.RecalcStyleForDocument(&mut owner).unwrap();
     {
         let document: &dyn IStyleDocument = owner.GetDocument();
@@ -869,7 +871,7 @@ fn standalone_host_recalculates_without_a_browser_document() {
         })
         .collect();
     let mut tree = Tree {
-        context: Default::default(),
+        context: StyleDocumentContext::new(Rc::new(weborigin::URLProvider)),
         nodes,
         scrollbar_dependencies: Default::default(),
         subject: StyleNodeFlags::default(),
@@ -896,6 +898,7 @@ fn standalone_host_recalculates_without_a_browser_document() {
     }
     check_invalidation_batch(&tree, 2, 3);
     let sheet = crate::ParseCSSIn(
+        std::rc::Rc::new(weborigin::URLProvider),
         "body > div.target { width: 19px } body > div.target:hover { width: 27px }",
         tree.StyleSheets().Allocators(),
     );
@@ -933,7 +936,7 @@ fn standalone_host_recalculates_without_a_browser_document() {
         }
     }
     let probes = Rc::new(Probes::default());
-    let mut engine = DocumentStyleEngine::new(weak, inputs.clone(), components, None, None, Some(probes.clone()));
+    let mut engine = DocumentStyleEngine::new(weak, inputs.clone(), components, None, None, Some(probes.clone()), Rc::new(icu_text::UnicodeProvider));
     let engine: &mut dyn IStyleEngine = &mut engine;
     engine.RecalcStyle().unwrap();
     let width = || {
@@ -967,6 +970,7 @@ fn standalone_host_recalculates_without_a_browser_document() {
     assert_eq!(collections.0.get(), 1);
     source.borrow_mut().subject.Set(StyleNodeState::Hover, false);
     let sheet = crate::ParseCSSIn(
+        std::rc::Rc::new(weborigin::URLProvider),
         "body > div.target { width: 31px }",
         source.borrow().StyleSheets().Allocators(),
     );
@@ -997,7 +1001,7 @@ fn style_document_font_invalidation_marks_only_dependent_elements() {
     let mut owner = html_parser::html_parser::ParseHTML(
         "<!doctype html><div id=dependent></div><div id=independent></div>",
     );
-    let mut engine = DocumentStyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = DocumentStyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     update(&mut engine, &mut owner);
     let tree: &mut dyn IStyleDocument = &mut owner;
     let root = tree.Root();
@@ -1020,7 +1024,7 @@ fn dirty_traverser_borrows_pending_changes_until_publication() {
         "<!doctype html><style>.wide { width: 55px }</style><div id=target></div>",
     );
     let index = node(&owner, "target");
-    let mut engine = DocumentStyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = DocumentStyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     update(&mut engine, &mut owner);
     attribute(&mut owner, index, "class", "wide");
     let dirty = owner.GetDirtyTraverser();

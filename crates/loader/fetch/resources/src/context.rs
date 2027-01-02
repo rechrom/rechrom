@@ -2,6 +2,7 @@
 //! inherits the Page's transport, decoders and image namespace. Admission,
 //! in-flight resources and cache reuse belong to the chosen fetch engine.
 //! Blink resource_fetcher.cc:806-879, 2343-2390 and resource_fetcher.h:184-185.
+use weborigin::referrer_policy::GenerateReferrer as _;
 use decode_contracts::{
     DecodeEffects, DecodeMutation, DecodeUpdate, DecodedImageResource, IDecodeEngine,
     ImageDecodeRequest, VideoFrameDecodeRequest,

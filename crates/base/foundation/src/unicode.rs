@@ -36,15 +36,6 @@ pub const kSymbol_Other: CharCategory = 1 << 27;
 pub const kPunctuation_InitialQuote: CharCategory = 1 << 28;
 pub const kPunctuation_FinalQuote: CharCategory = 1 << 29;
 
-// cpp: foundation/blink_base/wtf/text/unicode.h:145-147
-pub fn HasLineBreakingPropertyComplexContext(c: i32) -> bool {
-    const UCHAR_LINE_BREAK: i32 = 0x1008;
-    const U_LB_COMPLEX_CONTEXT: i32 = 24;
-    unsafe {
-        icu_text::ubidi_ffi::u_getIntPropertyValue(c, UCHAR_LINE_BREAK) == U_LB_COMPLEX_CONTEXT
-    }
-}
-
 // cpp: foundation/blink_base/wtf/text/unicode.h:173-177
 // The source calls Direction(c), whose ICU value for kWhiteSpaceNeutral is 9.
 pub fn IsSpaceOrNewline(c: u16) -> bool {
@@ -52,165 +43,16 @@ pub fn IsSpaceOrNewline(c: u16) -> bool {
         // cpp: foundation/blink_base/wtf/text/ascii_ctype.h:102-104
         c <= b' ' as u16 && (c == b' ' as u16 || (0x09..=0x0d).contains(&c))
     } else {
-        unsafe { icu_text::ubidi_ffi::u_charDirection(c as i32) == 9 }
+        // Non-ASCII BMP Bidi_Class=WS (DerivedBidiClass.txt). The ICU
+        // adapter checks the entire range against its data on upgrade.
+        matches!(c, 0x1680 | 0x2000..=0x200a | 0x2028 | 0x205f | 0x3000)
     }
 }
 
-// WTF unicode.h categoryMask; ICU's canonical general-category provider.
-pub fn Category(code_point: i32) -> CharCategory {
-    1 << unsafe { icu_text::ubidi_ffi::u_charType(code_point) }
-}
-
-// WTF unicode.h:141-143; ICU u_ispunct category mask.
-pub fn IsPunct(c: i32) -> bool {
-    matches!(unsafe { icu_text::ubidi_ffi::u_charType(c) }, 19..=23 | 28..=29)
-}
-
-// WTF unicode.h:137-139; string_impl.cc:987-1002.
-pub fn IsPrintableChar(c: i32) -> bool {
-    unsafe { icu_text::ubidi_ffi::u_isprint(c) != 0 }
-}
-/// StringImpl's UTF-16 case-insensitive comparison on a prefix. The basic
-/// editing path needs Unicode case folding even without locale collation.
-pub fn StartsWithIgnoringCase(text: &[u16], prefix: &[u16]) -> bool {
-    if text.len() < prefix.len() {
-        return false;
-    }
-    let Ok(len) = i32::try_from(prefix.len()) else { return false };
-    // SAFETY: both borrowed spans contain at least len UTF-16 units.
-    unsafe { icu_text::ubidi_ffi::u_memcasecmp(text.as_ptr(), prefix.as_ptr(), len, 0) == 0 }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum WordBoundaryClass {
-    Word,
-    Space,
-    Other,
-}
-
-fn WordClass(character: char) -> WordBoundaryClass {
-    // ICU UCharCategory values. Letters, combining marks and numbers form a
-    // word; connector punctuation keeps identifiers such as `foo_bar`
-    // together. Space separators form their own selection unit.
-    let category = unsafe { icu_text::ubidi_ffi::u_charType(character as i32) };
-    if (1..=11).contains(&category) || category == 22 {
-        WordBoundaryClass::Word
-    } else if (12..=14).contains(&category) || character.is_whitespace() {
-        WordBoundaryClass::Space
-    } else {
-        WordBoundaryClass::Other
-    }
-}
-
-/// Returns the UTF-8 byte range selected by word-granularity editing at
-/// `offset`. This is a text service; input routing and selection ownership stay
-/// in their respective modules.
-pub fn WordBoundaryRange(text: &str, offset: usize) -> std::ops::Range<usize> {
-    if text.is_empty() {
-        return 0..0;
-    }
-    let mut offset = offset.min(text.len());
-    while offset > 0 && !text.is_char_boundary(offset) {
-        offset -= 1;
-    }
-    let probe = if offset == text.len() {
-        text.char_indices()
-            .next_back()
-            .map_or(0, |(index, _)| index)
-    } else {
-        offset
-    };
-    let class = WordClass(
-        text[probe..]
-            .chars()
-            .next()
-            .expect("probe is a character boundary"),
-    );
-    let mut start = probe;
-    for (index, character) in text[..probe].char_indices().rev() {
-        if WordClass(character) != class {
-            break;
-        }
-        start = index;
-    }
-    let mut end = probe;
-    for character in text[probe..].chars() {
-        if WordClass(character) != class {
-            break;
-        }
-        end += character.len_utf8();
-    }
-    start..end
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn word_boundary_range_groups_unicode_word_characters() {
-        assert_eq!(WordBoundaryRange("alpha beta", 7), 6..10);
-        assert_eq!(WordBoundaryRange("alpha beta", 10), 6..10);
-        assert_eq!(WordBoundaryRange("cafe\u{301} noir", 5), 0..6);
-    }
-}
-
-// WTF unicode.h IsSymbol/IsAlphanumeric; ICU u_issymbol/u_isalnum category masks.
-pub fn IsSymbol(c: i32) -> bool {
-    matches!(unsafe { icu_text::ubidi_ffi::u_charType(c) }, 24..=27)
-}
-pub fn IsAlphanumeric(c: i32) -> bool {
-    matches!(unsafe { icu_text::ubidi_ffi::u_charType(c) }, 1..=5 | 9)
-}
-
-/// ICU UCharDirection values, preserving WTF::unicode::Direction.
-pub fn Direction(character: u16) -> i32 {
-    unsafe { icu_text::ubidi_ffi::u_charDirection(character as i32) }
-}
-
-/// ICU UCHAR_VARIATION_SELECTOR=36, uchar.h. Preserve the original source
-/// property query; emoji classification separately borrows generated tables.
-pub fn IsVariationSelector(code_point: u32) -> bool {
-    unsafe { icu_text::ubidi_ffi::u_hasBinaryProperty(code_point as i32, 36) != 0 }
-}
-pub fn CombiningClass(code_point: u32) -> u8 {
-    unsafe { icu_text::ubidi_ffi::u_getCombiningClass(code_point as i32) }
-}
-
-// Blink smart_replace_cf.cc:45-48,82-83 / smart_replace_icu.cc:58-65,99-105.
-// Keep the native platform's predefined character classes; these are never
-// derived from locale-sensitive JS/DOM text or a copied Unicode range table.
-#[cfg(target_os = "macos")]
-mod smart_replace_cf {
-    use std::ffi::c_void;
-    #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
-        fn CFCharacterSetGetPredefined(kind: i32) -> *const c_void;
-        fn CFCharacterSetIsLongCharacterMember(set: *const c_void, character: u32) -> u8;
-    }
-    pub(super) fn Contains(kind: i32, character: u32) -> bool {
-        unsafe {
-            CFCharacterSetIsLongCharacterMember(CFCharacterSetGetPredefined(kind), character) != 0
-        }
-    }
-}
-pub fn SmartReplaceIsWhitespaceOrNewline(character: u32) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        smart_replace_cf::Contains(3, character)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        unsafe { icu_text::ubidi_ffi::u_hasBinaryProperty(character as i32, 31) != 0 }
-    }
-}
-pub fn SmartReplaceIsPunctuation(character: u32) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        smart_replace_cf::Contains(11, character)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        IsPunct(character as i32)
-    }
+/// Locale-independent operations on explicit UTF-16 spans. Preserve
+/// unpaired surrogates and embedded NULs.
+pub trait IUnicodeProvider {
+    fn FoldCase(&self, source: &[u16]) -> Vec<u16>;
+    fn Lower(&self, source: &[u16]) -> Vec<u16>;
+    fn EqualIgnoringCase(&self, left: &[u16], right: &[u16]) -> bool;
 }

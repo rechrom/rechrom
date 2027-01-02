@@ -61,7 +61,7 @@ impl DocumentStyleEngine {
         let context = self.CSSOMContextForElement(
             document,
             element,
-            weborigin::referrer_policy::ReferrerPolicy::default(),
+            foundation::referrer_policy::ReferrerPolicy::default(),
             None,
         );
         let owners = document.StyleSheets().Allocators();

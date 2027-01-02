@@ -215,7 +215,7 @@ impl DocumentStyleEngine {
         let mut resolved = Vec::new();
         let mut family = Some(description.Family());
         while let Some(current) = family {
-            let storage = registry.FontFeatureValuesForFamily(current.FamilyName());
+            let storage = registry.FontFeatureValuesForFamily(self.unicode.as_ref(), current.FamilyName());
             let alternate = alternates.Resolve(
                 |name| storage.map_or_else(Vec::new, |s| s.ResolveStylistic(name)),
                 |name| storage.map_or_else(Vec::new, |s| s.ResolveStyleset(name)),

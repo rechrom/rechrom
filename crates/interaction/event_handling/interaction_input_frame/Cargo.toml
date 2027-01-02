@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+icu_text = { path = "../../../base/icu/icu_text" }
 interaction_autoscroll = { path = "../interaction_autoscroll" }
 interaction_cursor = { path = "../interaction_cursor" }
 interaction_hover = { path = "../interaction_hover" }

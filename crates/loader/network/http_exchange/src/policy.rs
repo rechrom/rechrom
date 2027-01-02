@@ -1,6 +1,7 @@
 //! Request and response policy for one HTTP load, including all redirect
 //! hops. An exchange only sends one prepared request. It never follows a
 //! redirect, stores a cookie or interprets a response policy.
+use weborigin::referrer_policy::GenerateReferrer as _;
 use super::{
     trace::RequestTrace, HTTPRequestData, HTTPResponseData, NetworkFetchOptions, RedirectInfo,
     RequestPolicy,

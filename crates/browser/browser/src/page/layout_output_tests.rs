@@ -1846,7 +1846,7 @@ fn completed_frame_retains_layout_output_without_a_second_measurement_layout() {
         page.state
             .MainFrame()
             .AddParsedStyleSheet(document_resources::CSSOMMutation {
-                style_sheet: style::ParseCSS("#b {width:42px!important}"),
+                style_sheet: style::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), "#b {width:42px!important}"),
                 base_url: "https://fixture.test/".into(),
             });
         assert!(!styles_resolved(&page.state));

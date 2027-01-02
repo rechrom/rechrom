@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use style_parser::css_parser_context::{
-    CSSParserContext, DocumentHandle, DocumentSnapshot, ExecutionContextSnapshot, Feature,
+    CSSParserContext, CSSURLBase, DocumentHandle, DocumentSnapshot, ExecutionContextSnapshot, Feature,
     ParserDocument, ParserModeOverridingScope, SecureContextMode, StrictCSSParserContext,
 };
 use style_parser::css_parser_mode::CSSParserMode;
@@ -72,7 +72,7 @@ fn context(
     world: Option<Rc<DOMWrapperWorld>>,
 ) -> CSSParserContext {
     CSSParserContext::new(
-        KURL::FromString("https://example.test/base/sheet.css"),
+        CSSURLBase::new(KURL::FromString("https://example.test/base/sheet.css"), Rc::new(weborigin::URLProvider)),
         false,
         Some(String::from("legacy")),
         CSSParserMode::kHTMLQuirksMode,
@@ -115,6 +115,10 @@ fn copy_equality_weak_document_and_world_identity() {
     assert_eq!(
         import.BaseURL(),
         &KURL::FromString("https://example.test/import.css")
+    );
+    assert_eq!(
+        import.CompleteURL(&String::from("a.png")),
+        KURL::FromString("https://example.test/a.png")
     );
     assert!(import.IsOriginClean());
     // CSSParserIgnoreCharsetForURLs is enabled: the charset is not retained.
@@ -217,7 +221,7 @@ fn constructors_and_strict_pool_preserve_source_inputs() {
     let document = document(false);
     let snapshot = DocumentSnapshot {
         document: document.handle.clone(),
-        base_url: KURL::FromString("https://example.test/document.html"),
+        base_url: CSSURLBase::new(KURL::FromString("https://example.test/document.html"), Rc::new(weborigin::URLProvider)),
         in_quirks_mode: true,
         is_html_document: false,
         referrer_policy: CSSReferrerPolicy::SameOrigin,
@@ -237,7 +241,7 @@ fn constructors_and_strict_pool_preserve_source_inputs() {
         &KURL::FromString("https://example.test/document.html")
     );
     let execution = ExecutionContextSnapshot {
-        url: KURL::FromString("https://user:pass@example.test/worker.js#frag"),
+        url: CSSURLBase::new(KURL::FromString("https://user:pass@example.test/worker.js#frag"), Rc::new(weborigin::URLProvider)),
         referrer_policy: CSSReferrerPolicy::Origin,
         secure_context_mode: SecureContextMode::kSecureContext,
         world: Some(world()),

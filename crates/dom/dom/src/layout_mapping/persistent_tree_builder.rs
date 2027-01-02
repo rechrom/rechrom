@@ -520,6 +520,45 @@ struct MarkerObjectBits {
     image_bit: u64,
 }
 
+// ImageContentData::CreateLayoutObject. Create paint values only for a
+// generated LayoutImage that actually attaches to the layout tree.
+fn AppendContentImage(
+    tree: &mut LayoutTreeBuilder<'_>,
+    parent: &mut LayoutObject,
+    id: u64,
+    style: &StyleComputedStyle,
+    content: &PseudoContent,
+    name: &str,
+    ordinal: usize,
+) {
+    let (style_image, resource_id, shader) = match content {
+        PseudoContent::Image { resource_id, style_image, .. } if *resource_id != 0 => {
+            (*style_image, Some(*resource_id), None)
+        }
+        PseudoContent::GeneratedImage { style_image, .. } => {
+            // The enclosing pseudo owns the computed style and its ContentData
+            // throughout this attachment, including the borrowed StyleImage.
+            let Some(image) = (unsafe { style_image.as_ref() }) else { return };
+            let Some(shader) = layout::values::ComputeGeneratedImageShader(style, image) else {
+                return;
+            };
+            (*style_image, None, Some(shader))
+        }
+        // A pending fetched image has no resource to attach yet.
+        _ => return,
+    };
+    tree.AddGeneratedReplacedFromStyle(
+        parent,
+        id,
+        style,
+        &layout::values::StyleResourceBindings::FromParts(&shader),
+        resource_id,
+        style_image,
+        false,
+        format!("{name}-image-{ordinal}"),
+    );
+}
+
 // cpp: PseudoElement::AttachLayoutTree(kPseudoIdMarker)
 // cpp: ListMarker::UpdateMarkerContentIfNeeded
 fn AppendListMarker(
@@ -619,26 +658,15 @@ fn AppendListMarker(
                                 true,
                             );
                         }
-                        PseudoContent::Image {
-                            resource_id,
-                            shader,
-                            style_image,
-                            ..
-                        } if *resource_id != 0 || shader.is_some() => {
-                            // ImageContentData::CreateLayoutObject: the
-                            // generated LayoutImage reads its natural size
-                            // from the content's StyleImage.
-                            let image_resources =
-                        layout::values::StyleResourceBindings::FromParts(shader);
-                            tree.AddGeneratedReplacedFromStyle(
+                        PseudoContent::Image { .. } | PseudoContent::GeneratedImage { .. } => {
+                            AppendContentImage(
+                                tree,
                                 unsafe { &mut *marker },
                                 id | bits.image_bit | sequence,
                                 marker_style,
-                                &image_resources,
-                                (*resource_id != 0).then_some(*resource_id),
-                                *style_image,
-                                false,
-                                format!("{name}-image-{ordinal}"),
+                                content,
+                                name,
+                                ordinal,
                             );
                         }
                         _ => {}
@@ -908,27 +936,15 @@ fn AppendPseudoElement(
                         );
                     }
                 }
-                PseudoContent::Image {
-                    resource_id,
-                    shader,
-                    style_image,
-                    ..
-                } if *resource_id != 0 || shader.is_some() => {
-                    // ImageContentData::CreateLayoutObject: the generated
-                    // LayoutImage reads its natural size from the content's
-                    // StyleImage.
-                    let image_bit = 1u64 << if before { 44 } else { 43 };
-                    let image_resources =
-                        layout::values::StyleResourceBindings::FromParts(shader);
-                    tree.AddGeneratedReplacedFromStyle(
+                PseudoContent::Image { .. } | PseudoContent::GeneratedImage { .. } => {
+                    AppendContentImage(
+                        tree,
                         unsafe { &mut *object },
-                        id | image_bit | sequence,
+                        id | (1u64 << if before { 44 } else { 43 }) | sequence,
                         source,
-                        &image_resources,
-                        (*resource_id != 0).then_some(*resource_id),
-                        *style_image,
-                        false,
-                        format!("{name}-image-{ordinal}"),
+                        content,
+                        name,
+                        ordinal,
                     );
                 }
                 _ => {}
@@ -2005,23 +2021,15 @@ fn AppendScrollMarker(
                         true,
                     );
                 }
-                PseudoContent::Image {
-                    resource_id,
-                    shader,
-                    style_image,
-                    ..
-                } if *resource_id != 0 || shader.is_some() => {
-                    let image_bit = 1u64 << 44;
-                    let image_resources = layout::values::StyleResourceBindings::FromParts(shader);
-                    tree.AddGeneratedReplacedFromStyle(
+                PseudoContent::Image { .. } | PseudoContent::GeneratedImage { .. } => {
+                    AppendContentImage(
+                        tree,
                         unsafe { &mut *object },
-                        id | image_bit | sequence,
+                        id | (1u64 << 44) | sequence,
                         style,
-                        &image_resources,
-                        (*resource_id != 0).then_some(*resource_id),
-                        *style_image,
-                        false,
-                        format!("::scroll-marker-image-{ordinal}"),
+                        content,
+                        "::scroll-marker",
+                        ordinal,
                     );
                 }
                 _ => {}

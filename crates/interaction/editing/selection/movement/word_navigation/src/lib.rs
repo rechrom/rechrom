@@ -77,13 +77,13 @@ impl IWordNavigationEngine for WordNavigationEngine {
 
 // Source position_units_word.cc:227-281,373-382,431-438.
 fn IsWordBreak(ch: u16) -> bool {
-    (foundation::unicode::IsPrintableChar(ch as i32) && !IsWhitespace(ch))
+    (icu_text::unicode::IsPrintableChar(ch as i32) && !IsWhitespace(ch))
         || (0xd800..=0xdfff).contains(&ch)
         || matches!(ch, 0x0a | 0x0d | 0x5f)
 }
 fn IsWordBoundary(ch: u16) -> bool {
-    foundation::unicode::IsPunct(ch as i32)
-        || foundation::unicode::IsSymbol(ch as i32)
+    icu_text::unicode::IsPunct(ch as i32)
+        || icu_text::unicode::IsSymbol(ch as i32)
         || (0xd800..=0xdfff).contains(&ch)
 }
 struct PreviousWordFinder<'a> {
@@ -104,7 +104,7 @@ impl TextSegmentFinder for PreviousWordFinder<'_> {
         let mut boundary = self.context.PrecedingWordBoundary(text, offset);
         while let Some(runner) = boundary {
             if runner < text.len() && IsWordBoundary(text[runner]) {
-                if runner > 0 && foundation::unicode::IsAlphanumeric(text[runner - 1] as i32) {
+                if runner > 0 && icu_text::unicode::IsAlphanumeric(text[runner - 1] as i32) {
                     return TextSegmentPosition::Before(runner);
                 }
                 punctuation = Some(runner);
@@ -160,7 +160,7 @@ impl NextWordFinder<'_> {
         if self.skip_spaces {
             for runner in offset..text.len() {
                 let unit = text[runner];
-                if !(IsWhitespace(unit) || foundation::unicode::Direction(unit) == 9)
+                if !(IsWhitespace(unit) || icu_text::unicode::Direction(unit) == 9)
                     || line_break(unit)
                 {
                     return TextSegmentPosition::Before(runner);
@@ -196,7 +196,7 @@ impl TextSegmentFinder for NextWordFinder<'_> {
                 return self.SkipWhitespaceIfNeeded(text, runner);
             }
             if runner < text.len() && IsWordBoundary(text[runner]) {
-                if foundation::unicode::IsAlphanumeric(text[runner - 1] as i32) {
+                if icu_text::unicode::IsAlphanumeric(text[runner - 1] as i32) {
                     return self.SkipWhitespaceIfNeeded(text, runner);
                 }
                 if self.skip_spaces

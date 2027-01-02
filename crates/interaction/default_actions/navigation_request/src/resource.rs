@@ -3,6 +3,7 @@
 // core/loader/frame_load_request.cc:87-165; core/loader/ping_loader.cc:132-169.
 // This is the resident request consumed by FrameLoadRequest. Conversion into a
 // network package request happens only at the immutable loading boundary.
+use weborigin::referrer_policy::GenerateReferrer as _;
 pub use navigation_history::ReferrerPolicy;
 use std::{cell::RefCell, rc::Rc};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

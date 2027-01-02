@@ -2,7 +2,7 @@
 //! Single-scope HTML storage for embedders implementing the core tree contract.
 use super::{ComputedStyleChange, StyleSheetUpdate};
 
-use crate::document_base_url::DocumentURLValue;
+use foundation::url_provider::IURLProvider;
 use crate::values::*;
 use cssom::CSSStyleSheet;
 use foundation::Persistent;
@@ -26,7 +26,7 @@ pub struct StyleDocumentContext {
     caches: super::StyleCacheAllocators,
     pub(super) sheet_allocator: cssom::StyleSheetAllocators,
     pub(super) pending: bool,
-    base: Rc<DocumentURLValue>,
+    urls: Rc<dyn IURLProvider>,
     pub settings: StyleSettings,
     pub has_media_elements: bool,
     pub has_fullscreen_elements: bool,
@@ -172,8 +172,8 @@ impl StyleDocumentContext {
     }
 }
 
-impl Default for StyleDocumentContext {
-    fn default() -> Self {
+impl StyleDocumentContext {
+    pub fn new(urls: Rc<dyn IURLProvider>) -> Self {
         let allocator = MemoryAllocator::default();
         Self {
             changes: Default::default(),
@@ -192,7 +192,7 @@ impl Default for StyleDocumentContext {
                 properties: allocator,
             },
             pending: false,
-            base: DocumentURLValue::Absolute("about:blank"),
+            urls,
             has_media_elements: false,
             has_fullscreen_elements: false,
             settings: {
@@ -228,8 +228,9 @@ impl StyleDocumentContext {
                 sanitize: false,
             },
             urls: super::StyleURLs {
-                document: self.base.AsStr(),
-                base: Some(&self.base),
+                document: "about:blank",
+                base: Some("about:blank"),
+                provider: &self.urls,
                 revision: 0,
             },
             lifetime: &self.lifetime,

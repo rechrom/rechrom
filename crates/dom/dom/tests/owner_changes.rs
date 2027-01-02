@@ -180,7 +180,7 @@ fn appended_style_sheet_changes_active_sheets() {
     let sheets_before = document.StyleSheets(None).len();
     let revision_before = document.GetDirtyTraverser().SheetRevision();
 
-    let effects = AppendStyleSheetTo(document, style::ParseCSS("div{color:red}"));
+    let effects = AppendStyleSheetTo(document, style::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), "div{color:red}"));
 
     assert_eq!(document.StyleSheets(None).len(), sheets_before + 1);
     assert!(document.GetDirtyTraverser().SheetRevision() > revision_before);

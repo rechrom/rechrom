@@ -86,7 +86,7 @@ enum XMLCat {
 
 // cpp: xpath_parser.cc CharCat.
 fn CharCat(a_char: u16) -> XMLCat {
-    use foundation::unicode::*;
+    use icu_text::unicode::*;
     // might need to add some special cases from the XML spec.
     if a_char == b'_' as u16 {
         return XMLCat::kNameStart;

@@ -1,6 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Source commands/smart_replace_cf.cc:36-94 and smart_replace_icu.cc:54-115.
-use foundation::unicode;
+use icu_text::unicode;
 
 pub(super) fn IsCharacterSmartReplaceExempt(c: u32, previous: bool, mac: bool) -> bool {
     if unicode::SmartReplaceIsWhitespaceOrNewline(c) {

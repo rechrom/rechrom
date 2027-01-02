@@ -1,3 +1,4 @@
+use crate::testing::StyleEngineTesting as _;
 use dom::style_document::IStyleDocument as _;
 use crate::{
     embedder::{IInvalidationTraversalEngine, IRuleSetInvalidationEngine},
@@ -38,6 +39,7 @@ fn viewport_media_non_inherited_change_skips_unchanged_descendants() {
     markup.push_str("</main></div>");
     let mut owner = html_parser::html_parser::ParseHTML(&markup);
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "body{margin:0;background:#eef2f7;font:14px/1.4 system-ui;color:#182230}\
          .shell{display:grid;grid-template-columns:220px 1fr;min-height:100vh}\
          .side{padding:24px;background:#183b5b;color:white}\
@@ -86,7 +88,7 @@ fn viewport_media_non_inherited_change_skips_unchanged_descendants() {
 
     owner
         .GetDocumentMut()
-        .AppendStyleSheet(crate::ParseCSS(".new-rule-that-matches-nothing{color:red}"));
+        .AppendStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), ".new-rule-that-matches-nothing{color:red}"));
     engine
         .UpdateWith(&mut owner, &narrow, std::slice::from_ref(&ua))
         .unwrap();
@@ -187,7 +189,7 @@ fn html_quirks_ua_owner_is_selected_only_in_quirks_mode() {
         dom::persistent_document::CompatibilityMode::kQuirks
     );
     let quirks_target = node(&quirks_owner, "target");
-    let mut quirks_engine = StyleEngine::for_document(&quirks_owner, Default::default(), Default::default());
+    let mut quirks_engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &quirks_owner, Default::default(), Default::default());
     quirks_engine
         .UpdateWith(&mut quirks_owner, &media(), &sheets)
         .unwrap();
@@ -209,7 +211,7 @@ fn html_quirks_ua_owner_is_selected_only_in_quirks_mode() {
 
     let mut standards_owner = html_parser::html_parser::ParseHTML("<!doctype html><input id=target>");
     let standards_target = node(&standards_owner, "target");
-    let mut standards_engine = StyleEngine::for_document(&standards_owner, Default::default(), Default::default());
+    let mut standards_engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &standards_owner, Default::default(), Default::default());
     standards_engine
         .UpdateWith(&mut standards_owner, &media(), &sheets)
         .unwrap();
@@ -239,7 +241,7 @@ fn forced_colors_ua_owner_uses_dedicated_medium_and_active_environment() {
     ];
     let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><input id=target>");
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
 
     let ordinary_media = media();
     engine.UpdateWith(&mut owner, &ordinary_media, &sheets).unwrap();
@@ -278,10 +280,11 @@ fn unvisited_link_keeps_visited_color_in_its_private_slot() {
         "<!doctype html><a id=target href='https://example.test/'>target</a>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "a { color:#005599 } :visited { color:#660099 }",
     ));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_resolver_failures, 0, "{stats:?}");
@@ -483,6 +486,7 @@ impl ResolverCalls {
         };
         use std::rc::Rc;
         StyleEngine::for_document(
+            std::rc::Rc::new(icu_text::UnicodeProvider),
             owner,
             inputs,
             StyleComponents {
@@ -548,6 +552,7 @@ fn named_custom_highlight_metadata_survives_translated_update() {
         "<!doctype html><section id=parent><p id=target>target<span id=leaf>leaf</span></p></section>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#parent::highlight(mark) { color: red } \
          #target::highlight(mark) { background-color: blue }",
     ));
@@ -607,7 +612,7 @@ fn named_custom_highlight_metadata_survives_translated_update() {
     let target = node(&owner, "target");
     let parent = node(&owner, "parent");
     let sheet = node(&owner, "sheet");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(!unsafe { &*pointer(&owner, target) }
         .HighlightData()
@@ -628,11 +633,12 @@ fn highlight_cache_survives_supported_defined_selector_resolution() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><p id=target>target</p>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#target:defined { color: blue } \
          #target::highlight(mark) { color: red }",
     ));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let stats = engine.TranslatedRuleShadowStats();
@@ -664,12 +670,13 @@ fn webkit_any_selector_stays_on_the_authoritative_translated_path() {
         "<!doctype html><p id=target class=hit>target</p><a id=link href=#>link</a>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#target:-webkit-any(.hit, .miss) { width: 41px } \
          #link:is(:-webkit-any-link, .miss) { height: 43px }",
     ));
     let target = node(&owner, "target");
     let link = node(&owner, "link");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let stats = engine.TranslatedRuleShadowStats();
@@ -699,10 +706,11 @@ fn internal_text_field_uses_typed_input_type_and_invalidates_on_type_change() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><input id=target type=EMAIL>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#target:-internal-text-field { opacity: .4 }",
     ));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let first = engine.TranslatedRuleShadowStats();
@@ -741,6 +749,7 @@ fn form_state_pseudos_consume_typed_capabilities_and_live_value_state() {
          <textarea id=plain></textarea><fieldset id=fieldset></fieldset>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#hidden:optional { opacity:.2 } #hidden:required { opacity:.8 } \
          #date:read-write { opacity:.3 } #date:read-only { opacity:.6 } \
          #placeholder:placeholder-shown { opacity:.4 } \
@@ -763,6 +772,7 @@ fn form_state_pseudos_consume_typed_capabilities_and_live_value_state() {
     // This selector fixture has no Page font cache for the date editor.
     // Page tests exercise native text measurement with its cache attached.
     let mut engine = StyleEngine::for_document(
+        std::rc::Rc::new(icu_text::UnicodeProvider),
         &owner,
         Default::default(),
         Default::default(),
@@ -806,7 +816,7 @@ fn select_engine(owner: &dom::DOM) -> StyleEngine {
         scrollbar_up_arrow_width_dip: 0,
         window_to_viewport_scale: 1.0,
     });
-    StyleEngine::for_document(owner, inputs, Default::default())
+    StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), owner, inputs, Default::default())
 }
 
 #[test]
@@ -822,6 +832,7 @@ fn disabled_form_owner_propagates_through_fieldset_legend_and_select_groups() {
          <select id=outer-select disabled><optgroup><option id=outer-option>two</option></optgroup></select>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#fieldset:disabled{opacity:.11} #legend-exempt:enabled{opacity:.22} \
          #second-legend:disabled{opacity:.33} #blocked:disabled{opacity:.44} \
          #group:disabled{opacity:.55} #option:disabled{opacity:.66} \
@@ -943,7 +954,7 @@ fn autofill_pseudos_use_live_form_control_state_and_suggested_value_producer() {
     let opacity = |owner: &dom::DOM| unsafe { &*pointer(owner, field) }.Opacity();
     let width = |owner: &dom::DOM| unsafe { &*pointer(owner, field) }.Width();
     let height = |owner: &dom::DOM| unsafe { &*pointer(owner, field) }.Height();
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     assert_eq!(opacity(&owner), 1.0);
     assert!(width(&owner).IsAuto());
@@ -1199,7 +1210,7 @@ fn internal_multi_select_focus_uses_canonical_option_owner() {
     let second = node(&owner, "second");
     let list_id = owner.GetDocument().ElementHandle(list).unwrap();
     let opacity = |owner: &dom::DOM, element| unsafe { (&*pointer(owner, element)).Opacity() };
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     let second_active = dom::UserInteractionState {
         focused_element: Some(list_id),
         focus_visible_element: Some(list_id),
@@ -1341,6 +1352,7 @@ impl InvalidationBatches {
             Box::new(self.clone()),
         );
         StyleEngine::for_document(
+            std::rc::Rc::new(icu_text::UnicodeProvider),
             owner,
             Default::default(),
             StyleComponents {
@@ -1361,6 +1373,7 @@ fn hover_and_active_follow_flat_tree_chain_label_and_top_layer_boundary() {
          <div id=top-parent><dialog id=dialog><span id=modal-hit>modal</span></dialog></div>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#outer:hover #hit{width:42px} #outer:hover{opacity:.11} #label:hover{opacity:.12} #control:hover{opacity:.13}\
          #outer:active{opacity:.21} #label:active{opacity:.22} #control:active{opacity:.23}\
          #top-parent:hover{opacity:.31} #dialog:hover{opacity:.32} #modal-hit:hover{opacity:.33}",
@@ -1440,6 +1453,7 @@ fn indeterminate_uses_live_checkbox_radio_group_and_progress_dom_state() {
          <progress id=determinate value=.5></progress>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#check:indeterminate{opacity:.11} \
          #radio-a:indeterminate{opacity:.21} \
          #radio-b:indeterminate{opacity:.22} \
@@ -1460,7 +1474,7 @@ fn indeterminate_uses_live_checkbox_radio_group_and_progress_dom_state() {
             .Get())
             .Opacity()
     };
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let first = engine.TranslatedRuleShadowStats();
@@ -1493,6 +1507,7 @@ fn top_layer_selectors_use_dialog_and_popover_lifecycle_state() {
         "<!doctype html><dialog id=dialog open></dialog><div id=popover popover></div>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#dialog:modal{opacity:.11}#popover:popover-open{opacity:.21}",
     ));
     let ua = crate::ParseUserAgentCSS(
@@ -1521,7 +1536,7 @@ fn top_layer_selectors_use_dialog_and_popover_lifecycle_state() {
             .Get())
             .Opacity()
     };
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
 
     // The content attribute opens a non-modal dialog; it does not put it in
@@ -1567,7 +1582,7 @@ fn internal_is_html_uses_document_type_not_element_namespace() {
            display:none !important\
          }",
     );
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
 
     let html = engine.TranslatedRuleShadowStats();
@@ -1624,7 +1639,7 @@ fn internal_select_contains_input_tracks_associated_dom_descendants() {
            overflow:clip; display:inline-flex; flex-direction:column\
          }",
     );
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     assert_ne!(
         unsafe { &*pointer(&owner, select) }.Display(),
@@ -1693,12 +1708,12 @@ fn style_engine_retains_each_typed_stylesheet_revision_without_reparsing() {
         "<!doctype html><style id=sheet-owner></style><div class=item></div>",
     );
     let owner_node_id = owner.GetDocument().Node(node(&owner, "sheet-owner")).Id();
-    let mut first = crate::ParseCSS(".item { color: red }");
+    let mut first = crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), ".item { color: red }");
     first.owner_node_id = owner_node_id;
     let first_identity = first.Identity();
     owner.GetDocumentMut().AppendStyleSheet(first);
 
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(engine.TypedSheetOwnershipStats(), (1, 0));
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
@@ -1707,7 +1722,7 @@ fn style_engine_retains_each_typed_stylesheet_revision_without_reparsing() {
     // A same-owner, same-source parse remains a CSSOM no-op. A changed source
     // keeps the stable identity, advances the revision, and transfers the new
     // typed owner instead of asking StyleEngine to parse the projection again.
-    let mut unchanged = crate::ParseCSS(".item { color: red }");
+    let mut unchanged = crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), ".item { color: red }");
     unchanged.owner_node_id = owner_node_id;
     owner.GetDocumentMut().AppendStyleSheet(unchanged);
     let retained = owner.GetDocument().ActiveStyleSheets().next().unwrap();
@@ -1716,7 +1731,7 @@ fn style_engine_retains_each_typed_stylesheet_revision_without_reparsing() {
         (first_identity, 1)
     );
 
-    let mut replacement = crate::ParseCSS(".item { color: blue }");
+    let mut replacement = crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), ".item { color: blue }");
     replacement.owner_node_id = owner_node_id;
     owner.GetDocumentMut().AppendStyleSheet(replacement);
     let retained = owner.GetDocument().ActiveStyleSheets().next().unwrap();
@@ -1732,7 +1747,7 @@ fn style_engine_retains_each_typed_stylesheet_revision_without_reparsing() {
     let mut owner = html_parser::html_parser::ParseHTML(
         "<style id=a>.item{color:red}</style><style id=b>.item{color:red}</style><div class=item></div>",
     );
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let sheets = owner.GetDocument().ActiveStyleSheets().collect::<Vec<_>>();
     assert_eq!(sheets.len(), 2);
@@ -1747,7 +1762,7 @@ fn style_engine_retains_each_typed_stylesheet_revision_without_reparsing() {
         &contents(sheets[1])
     ));
     assert_eq!(engine.TranslatedRuleShadowStats().rule_sets_built, 1);
-    let mut changed = crate::ParseCSS(".item{color:blue}");
+    let mut changed = crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), ".item{color:blue}");
     changed.owner_node_id = sheets[1].owner_node_id;
     owner.GetDocumentMut().AppendStyleSheet(changed);
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
@@ -1758,7 +1773,7 @@ fn style_engine_retains_each_typed_stylesheet_revision_without_reparsing() {
     // invalidate the old rules; a raw address/length cache would miss the latter.
     let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target></div>");
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     let mut shared = vec![std::rc::Rc::new(crate::ParseUserAgentCSS(
         "div{width:11px}",
     ))];
@@ -1842,13 +1857,14 @@ fn update_reaches_retained_translated_rule_set_and_selector_checker() {
         "<!doctype html><main id=parent><span id=target class='item selected'></span></main>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         ".item{color:red} #parent > span.item.selected{display:block} \
          .absent#never,.item{position:absolute} \
          .absent.item{width:1px} @media(min-width:700px){#target{height:3px}}",
     ));
     let target = node(&owner, "target");
 
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let first = engine.TranslatedRuleShadowStats();
     assert_eq!(first.rule_sets_built, 1, "{first:?}");
@@ -1917,7 +1933,7 @@ fn update_reaches_retained_translated_rule_set_and_selector_checker() {
         let mut parsed_owner = html_parser::html_parser::ParseHTML(
             "<!doctype html><head id=head><style id=one></style><style id=two></style></head><body><b id=target></b></body>",
         );
-        let mut parsed_engine = StyleEngine::for_document(&parsed_owner, Default::default(), Default::default());
+        let mut parsed_engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &parsed_owner, Default::default(), Default::default());
         let target = node(&parsed_owner, "target");
         let head = node(&parsed_owner, "head");
         let mut owners = [node(&parsed_owner, "one"), node(&parsed_owner, "two")];
@@ -1938,7 +1954,7 @@ fn update_reaches_retained_translated_rule_set_and_selector_checker() {
                 } else {
                     "https://one.test/"
                 };
-                let mut sheet = crate::ParseCSSWithBase("b{width:17px}", base);
+                let mut sheet = crate::ParseCSSWithBase(std::rc::Rc::new(weborigin::URLProvider), "b{width:17px}", base);
                 sheet.owner_node_id = parsed_owner.GetDocument().Node(index).Id();
                 parsed_owner.GetDocumentMut().AppendStyleSheet(sheet);
             }
@@ -1968,10 +1984,11 @@ fn update_publishes_translated_style_resolver_result_with_inline_owner() {
         "<!doctype html><div id=target class=hit style='width:37px;opacity:.4'></div>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         ".hit { display:block; position:absolute; width:12px }",
     ));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert!(stats.translated_style_resolver_attempts >= 1, "{stats:?}");
@@ -2011,11 +2028,12 @@ fn update_publishes_translated_cascade_for_typed_numeric_math() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target></div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#target { width:calc(1in + 24px); opacity:calc(.25 + .25) }",
     ));
     let target = node(&owner, "target");
 
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_cascades_with_initial_root(&stats, 1);
@@ -2036,11 +2054,12 @@ fn update_resolves_pending_shorthand_from_typed_variable_data() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target></div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         ":root { --edge: 3px solid rgb(10, 20, 30) } #target { border: var(--edge) }",
     ));
     let target = node(&owner, "target");
 
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_cascade_attempts, 2, "{stats:?}");
@@ -2067,10 +2086,11 @@ fn late_custom_property_sheet_recomputes_pending_logical_border_shorthand() {
         "<!doctype html><html><body><div id=target></div></body></html>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#target{border-block-end:var(--edge) solid var(--tone)}",
     ));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let border = |owner: &dom::DOM| unsafe {
         &*owner
@@ -2086,6 +2106,7 @@ fn late_custom_property_sheet_recomputes_pending_logical_border_shorthand() {
     );
 
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         ":root{--base-tone:#e4ebe6;--edge:max(1px,.0625rem);--tone:var(--base-tone)}",
     ));
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
@@ -2105,6 +2126,7 @@ fn document_element_uses_translated_cascade_with_initial_parent_and_root_units()
         "<!doctype html><html id=root><body><div id=child></div></body></html>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "html { color-scheme: dark; font-size: 20px; width: 2rem } \
          #child { width: 2rem }",
     ));
@@ -2113,7 +2135,7 @@ fn document_element_uses_translated_cascade_with_initial_parent_and_root_units()
     let mut environment = media();
     environment.em_size = 16.0;
 
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &environment, &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_cascade_root_attempts, 1, "{stats:?}");
@@ -2155,6 +2177,7 @@ fn light_dark_color_uses_each_elements_computed_color_scheme() {
     let mut owner =
         html_parser::html_parser::ParseHTML("<!doctype html><div id=light></div><div id=dark></div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "div { outline-color: color-mix(in oklch, light-dark(oklch(60% .24 240), oklch(60% .22 4)) 50%, transparent) } \
          #light { color-scheme: light; color: light-dark(rgb(17, 34, 51), rgb(221, 238, 255)); background:light-dark(#eee,#222) } \
          #dark { color-scheme: dark; color: light-dark(rgb(17, 34, 51), rgb(221, 238, 255)); background:light-dark(#eee,#222) }",
@@ -2162,7 +2185,7 @@ fn light_dark_color_uses_each_elements_computed_color_scheme() {
     let light = node(&owner, "light");
     let dark = node(&owner, "dark");
 
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_resolver_failures, 0, "{stats:?}");
@@ -2218,7 +2241,7 @@ fn light_dark_url_images_use_computed_scheme_and_document_resource_owner() {
     let dark_source = "https://example.test/dark.svg";
     let mut owner =
         html_parser::html_parser::ParseHTML("<!doctype html><div id=light></div><div id=dark></div>");
-    owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(&format!(
+    owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), &format!(
         "#light {{ color-scheme:light; background-image:light-dark(url(\"{light_source}\"),url(\"{dark_source}\")) }} \
          #dark {{ color-scheme:dark; background-image:light-dark(url(\"{light_source}\"),url(\"{dark_source}\")) }}"
     )));
@@ -2239,7 +2262,7 @@ fn light_dark_url_images_use_computed_scheme_and_document_resource_owner() {
 
     let light = node(&owner, "light");
     let dark = node(&owner, "dark");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_resolver_failures, 0, "{stats:?}");
@@ -2269,13 +2292,14 @@ fn color_mix_retains_current_color_and_normalized_alpha_through_computed_style_s
          <div id=surface></div><div id=text></div></main>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#surface { background-color: color-mix(currentColor 20%, transparent) } \
          #text { color: color-mix(currentColor 50%, transparent) }",
     ));
     let surface = node(&owner, "surface");
     let text = node(&owner, "text");
 
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_resolver_failures, 0, "{stats:?}");
@@ -2317,10 +2341,10 @@ fn document_element_typed_inline_style_commits_in_the_same_resolver_cascade() {
     );
     owner
         .GetDocumentMut()
-        .AppendStyleSheet(crate::ParseCSS("html { width: 19px }"));
+        .AppendStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), "html { width: 19px }"));
     let root = node(&owner, "root");
 
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_cascade_root_attempts, 1, "{stats:?}");
@@ -2350,11 +2374,12 @@ fn mixed_sheet_keeps_ordinary_collector_output_as_final_cascade_input() {
         "<!doctype html><main class=outer><span id=target class=item></span></main>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         ".item{display:block} @scope (.outer){#target{position:absolute}}",
     ));
     let target = node(&owner, "target");
 
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert!(stats.translated_property_sets_transferred >= 1, "{stats:?}");
@@ -2386,11 +2411,12 @@ fn mixed_typed_and_inline_declarations_share_one_translated_cascade() {
         "<!doctype html><div id=target class=item style='height:23px;position:absolute'></div>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         ".item{display:block;width:19px;opacity:.5}",
     ));
     let target = node(&owner, "target");
 
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert!(stats.translated_property_sets_consumed >= 1, "{stats:?}");
@@ -2420,11 +2446,11 @@ fn mixed_typed_and_inline_declarations_share_one_translated_cascade() {
 fn translated_rule_path_evaluates_owner_media_outside_typed_rule_set() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div class=item></div>");
-    let mut sheet = crate::ParseCSS(".item{color:red}");
+    let mut sheet = crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), ".item{color:red}");
     sheet.SetLinkMetadata(0, false, false, String::new(), "print".into());
     owner.GetDocumentMut().AppendStyleSheet(sheet);
 
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.rule_sets_built, 1, "{stats:?}");
@@ -2441,7 +2467,7 @@ fn resolved_background_gradient_is_retained_by_computed_style_computed_style() {
         "<div id=target style='background:linear-gradient(to right,red,blue) left top/16px 16px no-repeat,linear-gradient(to bottom,red,blue) right bottom/20px 20px no-repeat'></div>",
     );
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let resolved = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     let computed_style = unsafe { &*resolved.computed_style_owner.Get() };
@@ -2467,7 +2493,7 @@ fn url_images_cross_computed_style_style_resource_and_paint_boundaries() {
         "<div id=target style='background:center / auto 80% no-repeat url(\"{source}\") #005a9c'></div>"
     ));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let resolved = owner.GetDocument().ResolvedStyleFor(target).unwrap();
@@ -2515,7 +2541,7 @@ fn inline_url_mask_is_retained_as_a_style_image_dependency() {
         "<span id=target style='mask-image:url(\"{source}\")'></span>"
     ));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let resolved = owner.GetDocument().ResolvedStyleFor(target).unwrap();
@@ -2574,7 +2600,7 @@ fn image_set_reselects_for_device_scale_and_exports_per_use_resolution() {
         );
     }
 
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     let mut high_density = media();
     high_density.device_pixel_ratio = 1.5;
     engine.UpdateWith(&mut owner, &high_density, &[]).unwrap();
@@ -2616,7 +2642,7 @@ fn list_marker_image_projects_selected_intrinsic_size_and_rebuilds_after_load() 
     let target = node(&owner, "target");
     let mut high_density = media();
     high_density.device_pixel_ratio = 1.5;
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &high_density, &[]).unwrap();
     let pending = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     let pending = unsafe { &*pending.computed_style_owner.Get() };
@@ -2657,11 +2683,11 @@ fn completed_url_image_rejects_cached_pending_style_snapshot() {
     );
     owner
         .GetDocumentMut()
-        .AppendStyleSheet(crate::ParseCSS(&format!(
+        .AppendStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), &format!(
             ".card{{background-image:url(\"{source}\")}}"
         )));
     let cards = [node(&owner, "first"), node(&owner, "second")];
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     for &card in &cards {
         let style = owner.GetDocument().ResolvedStyleFor(card).unwrap();
@@ -2724,7 +2750,7 @@ fn translated_style_cascade_uses_document_substitution_and_image_owners() {
     assert!(retained.RetainedDeclarationsForProjectedRule(0).is_some());
     owner
         .GetDocumentMut()
-        .AppendStyleSheet(crate::ParseCSS(&css));
+        .AppendStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), &css));
     owner.GetDocumentMut().SetImageResource(
         source.into(),
         dom::ImageResourceMetadata {
@@ -2738,7 +2764,7 @@ fn translated_style_cascade_uses_document_substitution_and_image_owners() {
         },
     );
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let stats = engine.TranslatedRuleShadowStats();
@@ -2775,12 +2801,12 @@ fn pseudo_background_and_content_urls_retain_resource_dependencies() {
     let content = "https://example.test/flags.png";
     let mut owner =
         html_parser::html_parser::ParseHTML("<div class=home><a id=target></a></div><p id=language></p>");
-    owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(&format!(
+    owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), &format!(
         ".home a:after{{content:\" \";display:block;background:center / auto 80% no-repeat url({background}) #005a9c}}#language:before{{content:url({content}) \"\\A\"}}"
     )));
     let target = node(&owner, "target");
     let language = node(&owner, "language");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -2873,15 +2899,16 @@ fn pseudo_background_and_content_urls_retain_resource_dependencies() {
 #[test]
 fn generated_gradient_content_reaches_the_replaced_image_shader_boundary() {
     use dom::persistent_document::PseudoContent;
-    use paint_input_types::paint_input::PaintShaderKind;
+    use layout::values::PaintShaderKind;
 
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML("<div id=target></div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#target::before{content:repeating-conic-gradient(from 45deg at 25% 75%,red 0deg 30deg,blue 75%);display:block;width:80px;height:40px}",
     ));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -2896,15 +2923,14 @@ fn generated_gradient_content_reaches_the_replaced_image_shader_boundary() {
         .before
         .as_ref()
         .unwrap();
-    let Some(PseudoContent::Image {
-        resource_id,
-        shader: Some(shader),
-        ..
-    }) = before.content.first()
+    let Some(PseudoContent::GeneratedImage { style_image, current_color }) = before.content.first()
     else {
-        panic!("generated content image must retain a shader")
+        panic!("generated content must retain its CSS image")
     };
-    assert_eq!(*resource_id, 0);
+    assert!(current_color.is_none());
+    let style = unsafe { &*before.computed_style_owner.Get() };
+    let image = unsafe { &**style_image };
+    let shader = layout::values::ComputeGeneratedImageShader(style, image).unwrap();
     assert_eq!(shader.kind, PaintShaderKind::kConicGradient);
     assert_eq!(shader.rotation_angle, 45.0);
 }
@@ -2918,8 +2944,8 @@ fn html_type_selectors_from_ua_styles_reach_computed_style_computed_style() {
     let sheet = node(&owner, "sheet");
     let title = node(&owner, "title");
     let body = node(&owner, "body");
-    let ua = crate::ParseCSS("head,script,style,title{display:none} html,body{display:block}");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let ua = crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), "head,script,style,title{display:none} html,body{display:block}");
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[ua.clone()]).unwrap();
     assert!(owner.GetDocument().ResolvedStyleFor(sheet).is_none());
     assert!(owner.GetDocument().ResolvedStyleFor(title).is_none());
@@ -2966,7 +2992,7 @@ fn non_inherited_flex_direction_does_not_cross_element_boundary() {
     );
     let outer = node(&owner, "outer");
     let inner = node(&owner, "inner");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let outer = unsafe {
@@ -2997,7 +3023,7 @@ fn typed_length_division_in_zoom_reaches_computed_style_computed_style() {
         "<div id=target style='zoom:min(calc(100vw / 1536px),calc(1080px / 1536px))'>x</div>",
     );
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let computed_style = unsafe {
         &*owner
@@ -3019,11 +3045,11 @@ fn document_computed_style_style_ua_author_inline_inheritance_and_media() {
     let mut owner = html_parser::html_parser::ParseHTML(
         "<html><body id=parent style='font-size:20px;color:red;white-space:pre'><span id=child style='width:30px;position:absolute;font-family:serif, sans-serif'></span><div id=hidden><b id=inside></b></div></body></html>",
     );
-    owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS("#child{width:50px !important;padding-inline-start:3px;opacity:.4;background-color:blue;border-top-style:solid;border-top-width:2.6px} #hidden{display:none} @media(min-width:700px){#child{font-weight:700}}"));
-    let ua = crate::ParseCSS("body{display:block;margin:8px} span{display:inline}");
+    owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), "#child{width:50px !important;padding-inline-start:3px;opacity:.4;background-color:blue;border-top-style:solid;border-top-width:2.6px} #hidden{display:none} @media(min-width:700px){#child{font-weight:700}}"));
+    let ua = crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), "body{display:block;margin:8px} span{display:inline}");
     let child = node(&owner, "child");
     let inside = node(&owner, "inside");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[ua]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -3070,6 +3096,7 @@ fn css_module_visually_hidden_rule_retains_all_supported_declarations() {
         "<h2 id=target class='MarketingHeader-module__visuallyHidden__sqKsl'>Navigation Menu</h2>",
     );
     let sheet = crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         ".MarketingHeader-module__visuallyHidden__sqKsl{clip-path:inset(50%);white-space:nowrap;border:0;width:1px;height:1px;margin:0;padding:0;position:absolute;overflow:hidden}",
     );
     assert_eq!(sheet.rules.len(), 1);
@@ -3136,7 +3163,7 @@ fn css_module_visually_hidden_rule_retains_all_supported_declarations() {
                 .is_some()
         );
     }
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -3161,7 +3188,7 @@ fn list_style_none_and_position_cross_the_layout_boundary() {
     );
     let none = node(&owner, "none");
     let inside = node(&owner, "inside");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let none = unsafe {
@@ -3199,7 +3226,7 @@ fn supported_auto_repeat_does_not_drop_sibling_inline_declarations() {
         "<div id=target style='width:7px;grid-template-columns:repeat(auto-fill,20px);padding-left:9px'></div>",
     );
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -3232,7 +3259,7 @@ fn svg_presentation_attributes_enter_the_author_cascade() {
     );
     let group = node(&owner, "group");
     let shape = node(&owner, "shape");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -3256,7 +3283,7 @@ fn svg_presentation_attributes_enter_the_author_cascade() {
         "<svg><defs><g id=template style='display:none'><rect width=24 height=32 /></g></defs><use href='#template' /></svg>",
     );
     instances.GetDocumentMut().UpdateSVGUseInstances();
-    let mut instance_engine = StyleEngine::for_document(&instances, Default::default(), Default::default());
+    let mut instance_engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &instances, Default::default(), Default::default());
     instance_engine
         .UpdateWith(&mut instances, &media(), &[])
         .unwrap();
@@ -3287,10 +3314,11 @@ fn unnamed_white_space_combination_crosses_the_layout_boundary() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML("<div id=target></div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#target{white-space:preserve-breaks nowrap}",
     ));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let style = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     let computed_style = unsafe { &*style.computed_style_owner.Get() };
@@ -3343,10 +3371,11 @@ fn document_cascade_resolves_environment_values_and_records_style_state() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML("<div id=target></div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#target{padding-top:env(safe-area-inset-top,7px);padding-bottom:env(safe-area-inset-bottom,9px)}",
     ));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine
         .UpdateWithEnvironment(&mut owner, &media(), &[], Some(&environment))
         .unwrap();
@@ -3363,10 +3392,11 @@ fn production_declarations_preserve_comment_token_boundaries() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML("<div id=target></div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#target{color:r/**/ed;width:1/**/0px;height:12px}",
     ));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let style = owner.GetDocument().ResolvedStyleFor(target).unwrap();
     let computed_style = unsafe { &*style.computed_style_owner.Get() };
@@ -3382,7 +3412,7 @@ fn connected_style_element_text_is_collected_by_the_document_engine() {
         "<!doctype html><html><head><style media='(min-width:700px)'>#target{width:23px;background-color:red}</style></head><body><div id=target></div></body></html>",
     );
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -3427,10 +3457,11 @@ fn compound_class_background_and_zoom_cross_the_layout_boundary_once() {
     let mut owner =
         html_parser::html_parser::ParseHTML("<button id=target class='button primary'>Text</button>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         ":root{--design-vw:15.36px}.button{width:200px}.button.primary{zoom:.5;background:#04203b;font-size:40px;gap:calc(2.7 * var(--design-vw));border-radius:20px 50%;box-shadow:2px 4px 6px 8px}",
     ));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -3455,9 +3486,9 @@ fn compound_class_background_and_zoom_cross_the_layout_boundary_once() {
 fn source_layer_priorities_revert_layer_and_live_dom_mutations() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML("<div id=target class=x></div>");
-    owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS("@layer first,second;@layer first{.x{width:11px !important;height:13px}}@layer second{#target{width:22px !important;height:24px}}#target{width:33px !important;height:revert-layer}"));
+    owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), "@layer first,second;@layer first{.x{width:11px !important;height:13px}}@layer second{#target{width:22px !important;height:24px}}#target{width:33px !important;height:revert-layer}"));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -3524,7 +3555,7 @@ fn dynamic_style_element_replaces_owner_sheet_and_recalculates_connected_nodes()
     );
     let target = node(&owner, "target");
     let sheet = node(&owner, "sheet");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     owner
         .GetDocumentMut()
@@ -3625,14 +3656,14 @@ fn incremental_inline_and_class_changes_retain_unrelated_computed_style_styles()
     );
     owner
         .GetDocumentMut()
-        .AppendStyleSheet(crate::ParseCSS(".small{width:10px}.large{width:20px}"));
+        .AppendStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), ".small{width:10px}.large{width:20px}"));
     let target = node(&owner, "target");
     let descendant = node(&owner, "descendant");
     let unrelated = node(&owner, "unrelated");
     // An unrelated <use> instance must remain clean during these mutations.
     owner.GetDocumentMut().UpdateSVGUseInstances();
     assert_eq!(owner.GetDocument().SVGInstanceElements().count(), 1);
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let full = engine.Query().StyleStats().resolved_nodes;
     let unrelated_style = owner.GetDocument().ResolvedStyleHandle(unrelated).unwrap();
@@ -3668,7 +3699,7 @@ fn incremental_inline_and_class_changes_retain_unrelated_computed_style_styles()
         "<!doctype html><style>#target{height:5px;--w:41px}#target::before{content:'';width:inherit}.blocked{width:60px!important}</style><div id=target style='width:10px'></div>",
     );
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let write = |owner: &mut dom::DOM, property: &str, value: &str| {
         let old = owner
@@ -3747,12 +3778,12 @@ fn incremental_inheritance_and_combinator_invalidation_resolve_only_changed_targ
     );
     owner
         .GetDocumentMut()
-        .AppendStyleSheet(crate::ParseCSS(".active > .item{width:31px}"));
+        .AppendStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), ".active > .item{width:31px}"));
     let host = node(&owner, "host");
     let target = node(&owner, "target");
     let plain = node(&owner, "plain");
     let unrelated = node(&owner, "unrelated");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let full = engine.Query().StyleStats().resolved_nodes;
     let plain_pointer = pointer(&owner, plain);
@@ -3792,6 +3823,7 @@ fn attribute_invalidation_uses_compiled_keys_and_link_pseudo_dependencies() {
         "<!doctype html><html><body><script id=script></script><link id=preload><a id=anchor><b id=child></b></a><b id=target class=item></b><section id=unrelated><b class=item></b><b class=item></b></section></body></html>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         ":root{color:black}.item+.item{color:blue}.item:nth-child(even){opacity:.9}",
     ));
     let script = node(&owner, "script");
@@ -3800,7 +3832,7 @@ fn attribute_invalidation_uses_compiled_keys_and_link_pseudo_dependencies() {
     let child = node(&owner, "child");
     let target = node(&owner, "target");
     let unrelated = node(&owner, "unrelated");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let unrelated_pointer = pointer(&owner, unrelated);
     // Unrelated sibling/positional selectors must not widen attribute changes
@@ -3819,6 +3851,7 @@ fn attribute_invalidation_uses_compiled_keys_and_link_pseudo_dependencies() {
         );
     }
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "script[src='ready'] ~ #target{width:31px}script[nonce='accepted'] ~ #target{height:32px}body:has(script[src='ready']) #child{height:51px}a:any-link #child{width:41px}a:any-link ~ #target{min-width:42px}",
     ));
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
@@ -3895,13 +3928,13 @@ fn incremental_sheet_replacement_and_removal_invalidate_old_and_new_targets() {
     let parent = node(&owner, "parent");
     let target = node(&owner, "target");
     let other = node(&owner, "other");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 31.0);
     let target_pointer = pointer(&owner, target);
     owner
         .GetDocumentMut()
-        .AppendStyleSheet(crate::ParseCSS("section{height:7px}b+b{opacity:.9}"));
+        .AppendStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), "section{height:7px}b+b{opacity:.9}"));
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(pointer(&owner, target), target_pointer);
     // DOM and stylesheet revisions are one batch. Attribute invalidation
@@ -3934,13 +3967,14 @@ fn incremental_append_and_reverse_position_invalidation_preserve_other_branches(
         "<html><body><ul id=list><li id=first></li><li id=last></li></ul><section id=unrelated><b></b><b></b><b></b></section></body></html>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "li:last-child{width:12px}li:nth-last-child(2){height:15px}",
     ));
     let list = node(&owner, "list");
     let first = node(&owner, "first");
     let last = node(&owner, "last");
     let unrelated = node(&owner, "unrelated");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let full = engine.Query().StyleStats().resolved_nodes;
     let unrelated_pointer = pointer(&owner, unrelated);
@@ -4011,6 +4045,7 @@ fn incremental_explicit_inheritance_and_display_suppression_follow_parent_change
         invalidation: StyleInvalidationEngine::default(),
     });
     let mut engine = StyleEngine::for_document(
+        std::rc::Rc::new(icu_text::UnicodeProvider),
         &owner,
         Default::default(),
         StyleComponents {
@@ -4119,7 +4154,7 @@ fn display_suppression_queues_one_attachment_root_for_cleared_descendants() {
     let mut owner = html_parser::html_parser::ParseHTML(&markup);
     let parent = node(&owner, "parent");
     let deepest = node(&owner, "n999");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
 
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(owner.GetDocument().ResolvedStyleFor(deepest).is_some());
@@ -4143,11 +4178,11 @@ fn incremental_child_state_and_sibling_selectors_invalidate_beyond_the_container
     );
     owner
         .GetDocumentMut()
-        .AppendStyleSheet(crate::ParseCSS("#container:empty + #target{width:14px}"));
+        .AppendStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), "#container:empty + #target{width:14px}"));
     let container = node(&owner, "container");
     let target = node(&owner, "target");
     let unrelated = node(&owner, "unrelated");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, target), 14.0);
     let unrelated_pointer = pointer(&owner, unrelated);
@@ -4172,6 +4207,7 @@ fn empty_state_keeps_self_invalidation_when_has_also_observes_it() {
         "<html><body><section><div id=box></div><footer id=target></footer></section></body></html>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#box:is(:empty){width:21px}section:has(> div:empty) footer{width:34px}",
     ));
     let container = node(&owner, "box");
@@ -4204,6 +4240,7 @@ fn incremental_has_and_filtered_nth_selectors_track_mutated_selector_dependencie
         "<html><body><section id=host><b id=first class=selected></b><b id=second class=selected></b></section><section id=unrelated><b></b><b></b></section></body></html>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#host:has(.active){width:25px}.selected:nth-child(2 of .selected){height:17px}#host:has(.active) #second{opacity:.41}",
     ));
     let host = node(&owner, "host");
@@ -4259,7 +4296,7 @@ fn incremental_appended_sheet_resolves_its_targets_without_revisiting_older_rule
     );
     owner
         .GetDocumentMut()
-        .AppendStyleSheet(crate::ParseCSS("#first{width:10px}"));
+        .AppendStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), "#first{width:10px}"));
     let first = node(&owner, "first");
     let second = node(&owner, "second");
     use crate::{embedder::RuleMatchPurpose, serialization_style_query::SerializationRuleScope};
@@ -4271,7 +4308,7 @@ fn incremental_appended_sheet_resolves_its_targets_without_revisiting_older_rule
     calls.matching.borrow_mut().clear();
     owner
         .GetDocumentMut()
-        .AppendStyleSheet(crate::ParseCSS("#second{width:20px}"));
+        .AppendStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), "#second{width:20px}"));
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, second), 20.0);
     assert_eq!(pointer(&owner, first), first_pointer);
@@ -4355,6 +4392,7 @@ fn production_pseudo_styles_have_independent_cascade_and_computed_style_content(
     );
     // A normal selector in the same list applies only to its ordinary subject.
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#unmatched#another, .host::before{content:attr(data-label) ' \\41';color:blue !important}",
     ));
     let target = node(&owner, "target");
@@ -4546,7 +4584,7 @@ fn production_marker_pseudo_owns_cascade_cache_and_content() {
     );
     let item = node(&owner, "item");
     let ordinary = node(&owner, "ordinary");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[marker_ua]).unwrap();
 
     let resolved = owner.GetDocument().ResolvedStyleFor(item).unwrap();
@@ -4601,7 +4639,7 @@ fn nested_generated_marker_owns_originating_pseudo_cascade_and_invalidation() {
          </style><div id=item>origin</div>",
     );
     let item = node(&owner, "item");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine
         .UpdateWith(&mut owner, &media(), &[marker_ua.clone()])
         .unwrap();
@@ -4663,10 +4701,11 @@ fn translated_style_cascade_publishes_pseudo_computed_style_style_with_exact_sta
     let mut owner =
         html_parser::html_parser::ParseHTML("<!doctype html><div id=target class=host>originating</div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         ".host{display:block;font-size:19px}.host::before{content:'translated';display:block;color:rgb(0 0 255)}",
     ));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let stats = engine.TranslatedRuleShadowStats();
@@ -4717,6 +4756,7 @@ fn registered_property_owner_is_dependency_scoped_and_reports_exact_apply() {
          <div id=own class=own></div><div id=invalid class=invalid></div>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "@property --size{syntax:'<length>';inherits:false;initial-value:17px}\
          .plain{display:block}\
          .registered-parent{--size:31px;display:block}\
@@ -4728,7 +4768,7 @@ fn registered_property_owner_is_dependency_scoped_and_reports_exact_apply() {
     let dependent = node(&owner, "dependent");
     let own = node(&owner, "own");
     let invalid = node(&owner, "invalid");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let stats = engine.TranslatedRuleShadowStats();
@@ -4796,7 +4836,7 @@ fn production_pseudo_cache_retains_suppressed_attr_content_and_invalidates_it() 
         "<style>.host::before{content:attr(data-label);display:none} .host.show::before{display:block} .host::after{content:none}</style><div id=target class=host data-label=one></div>",
     );
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let old = owner.GetDocument().ResolvedStyleHandle(target).unwrap();
     assert!(old.before.is_none());
@@ -4860,7 +4900,7 @@ fn first_line_resolves_the_receiving_block_and_inline_rules_against_the_override
     );
     let inputs = std::rc::Rc::new(crate::embedder::StyleEnvironment::default());
     inputs.SetMedia(media());
-    let mut engine = StyleEngine::for_document(&owner, inputs, Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, inputs, Default::default());
     engine.RecalcStyleForDocument(&mut owner).unwrap();
     let document = owner.GetDocument();
     let ancestor = node(&owner, "a");
@@ -4899,7 +4939,7 @@ fn first_line_inline_override_invalidates_even_when_ordinary_color_is_equal() {
     );
     let inputs = std::rc::Rc::new(crate::embedder::StyleEnvironment::default());
     inputs.SetMedia(media());
-    let mut engine = StyleEngine::for_document(&owner, inputs, Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, inputs, Default::default());
     engine.RecalcStyleForDocument(&mut owner).unwrap();
     let parent = node(&owner, "p");
     let element = node(&owner, "target");
@@ -4932,7 +4972,7 @@ fn first_line_uses_the_originating_style_cache_and_invalidates_independently() {
          </style><div id=target class=on>Text<br>more</div>",
     );
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     let first_line_size = |owner: &dom::persistent_document::PersistentDocument| {
         let resolved = owner.ResolvedStyleFor(target).unwrap();
         let style = unsafe { &*resolved.computed_style_owner.Get() };
@@ -4968,7 +5008,7 @@ fn production_pseudo_generation_respects_contents_and_suppressed_ancestors() {
     );
     let contents = node(&owner, "contents");
     let suppressed = node(&owner, "suppressed");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let contents = owner.GetDocument().ResolvedStyleFor(contents).unwrap();
     assert!(contents.before.is_some());
@@ -4999,7 +5039,7 @@ fn production_pseudo_local_invalidation_and_unchanged_frame_reuse() {
     let target = node(&owner, "target");
     let ancestor = node(&owner, "ancestor");
     let unrelated = node(&owner, "unrelated");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -5087,7 +5127,7 @@ fn production_custom_properties_feed_cascade_and_invalidate_inheriting_children(
     );
     let parent = node(&owner, "parent");
     let child = node(&owner, "child");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -5137,7 +5177,7 @@ fn inherited_custom_property_change_skips_proven_passive_intermediaries() {
     let parent = node(&owner, "parent");
     let passive = node(&owner, "n500");
     let consumer = node(&owner, "consumer");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
 
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, consumer), 31.0);
@@ -5174,7 +5214,7 @@ fn inherited_custom_property_change_skips_unrelated_variable_consumers() {
     let parent = node(&owner, "parent");
     let unrelated = node(&owner, "n500");
     let consumer = node(&owner, "consumer");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
 
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, consumer), 31.0);
@@ -5213,7 +5253,7 @@ fn inherited_custom_property_change_skips_unrelated_pseudo_variable_consumers() 
     let parent = node(&owner, "parent");
     let unrelated = node(&owner, "n500");
     let consumer = node(&owner, "consumer");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
 
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, consumer), 31.0);
@@ -5248,7 +5288,7 @@ fn inherited_custom_property_change_skips_proven_suppressed_elements() {
     let parent = node(&owner, "parent");
     let suppressed = node(&owner, "n500");
     let consumer = node(&owner, "consumer");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
 
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(owner.GetDocument().ResolvedStyleFor(suppressed).is_none());
@@ -5292,7 +5332,7 @@ fn shadow_sheet_change_preserves_unrelated_document_dependency_proofs() {
     let unrelated_style = owner.GetDocument().ResolvedStyleHandle(unrelated).unwrap();
     let identity = owner
         .GetDocumentMut()
-        .RegisterConstructedStyleSheet(crate::ParseCSS(":host{height:19px}"))
+        .RegisterConstructedStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), ":host{height:19px}"))
         .unwrap();
     owner
         .GetDocumentMut()
@@ -5400,7 +5440,7 @@ fn suppressed_element_recalculates_when_its_display_variable_changes() {
     );
     let parent = node(&owner, "parent");
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
 
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(owner.GetDocument().ResolvedStyleFor(target).is_none());
@@ -5424,7 +5464,7 @@ fn local_custom_property_declaration_stops_parent_change() {
     let parent = node(&owner, "parent");
     let local = node(&owner, "local");
     let consumer = node(&owner, "consumer");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
 
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(width(&owner, consumer), 9.0);
@@ -5452,7 +5492,7 @@ fn production_inherited_nested_custom_property_resolves_border_color() {
         "<style>:root{--base:#d1d9e0;--alias:var(--base)}#target{border:1px solid transparent;border-color:var(--alias)}</style><button id=target>Text</button>",
     );
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -5481,7 +5521,7 @@ fn production_pseudo_sheet_removal_and_unsupported_requests_do_not_fake_content(
     );
     let target = node(&owner, "target");
     let sheet = node(&owner, "sheet");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(engine
         .Diagnostics()
@@ -5533,10 +5573,11 @@ fn production_animation_transition_cascade_writes_computed_style_timing_lists() 
         "<div id=parent style='animation-delay:250ms'><div id=target style='animation-delay:inherit;animation-duration:2s;transition-property:opacity,--progress;transition-behavior:allow-discrete'></div></div>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#target{animation-duration:150ms!important;animation-direction:alternate-reverse;animation-timing-function:steps(3,jump-none);transition-duration:1s,200ms;transition-delay:-300ms}",
     ));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -5623,10 +5664,11 @@ fn production_position_and_repeat_values_reach_computed_style_style() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML("<div id=target></div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#target{object-position:left 10px top 20px;perspective-origin:25% 75%;transform-origin:10% 20% -3px;background-position:right 7px bottom 9px;background-repeat:round space;mask-position:left 3px top 4px;mask-repeat:no-repeat round}",
     ));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -5665,8 +5707,8 @@ fn production_scope_root_limit_nested_and_self_limit() {
     let mut owner = html_parser::html_parser::ParseHTML(
         "<main class=outer id=root><p id=direct class=item></p><section class=inner><p id=nested class=item></p></section><aside class=stop><p id=limited class=item></p><section class=inner><p id=blocked class=item></p></section></aside></main><p id=outside class=item></p>",
     );
-    owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(".item{width:1px;height:2px} @scope (.outer) to (.stop){.item{width:10px} :scope{padding-left:3px} @scope (.inner){& > .item{height:20px}}} @scope (.outer) to (:scope){.item{width:99px}}"));
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), ".item{width:1px;height:2px} @scope (.outer) to (.stop){.item{width:10px} :scope{padding-left:3px} @scope (.inner){& > .item{height:20px}}} @scope (.outer) to (:scope){.item{width:99px}}"));
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     for (id, width, height) in [
         ("direct", 10.0, 2.0),
@@ -5713,8 +5755,8 @@ fn production_scope_proximity_precedes_order_after_specificity_and_layer() {
     let mut owner = html_parser::html_parser::ParseHTML(
         "<main class=far><section class=near><p id=target class=item></p></section></main>",
     );
-    owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS("@layer first,second; @scope (.near){.item{width:11px;height:12px}} @scope (.far){.item{width:21px} #target{height:22px}} .item{width:31px} @layer first{@scope (.near){.item{padding-left:13px}}} @layer second{@scope (.far){.item{padding-left:23px}}}"));
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), "@layer first,second; @scope (.near){.item{width:11px;height:12px}} @scope (.far){.item{width:21px} #target{height:22px}} .item{width:31px} @layer first{@scope (.near){.item{padding-left:13px}}} @layer second{@scope (.far){.item{padding-left:23px}}}"));
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let computed_style = unsafe {
         &*owner
@@ -5743,11 +5785,11 @@ fn production_scope_implicit_owner_and_root_limit_mutation_invalidation() {
     // An ownerless implicit scope must never become a document-wide rule.
     owner
         .GetDocumentMut()
-        .AppendStyleSheet(crate::ParseCSS("@scope{.item{width:99px}}"));
+        .AppendStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), "@scope{.item{width:99px}}"));
     let root = node(&owner, "root");
     let limit = node(&owner, "limit");
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert!(stats.translated_style_resolver_applied >= 1, "{stats:?}");
@@ -5828,12 +5870,13 @@ fn production_container_query_reaches_translated_style_resolver_main_entry() {
         "<!doctype html><main id=root><section id=container><p id=target class=item></p></section>         <p id=unrelated></p><p></p><p></p><p></p><p></p></main>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#container{container-type:inline-size}.item{width:7px}.enabled .item{height:23px}\
          @container (width > 100px){.item{width:41px}}",
     ));
     let container = node(&owner, "container");
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
 
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let full = engine.Query().StyleStats().resolved_nodes;
@@ -5965,9 +6008,10 @@ fn production_slotted_shadow_container_query_uses_flat_tree_ancestry_in_update()
         container
     };
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         ".item{width:7px}@container (width > 100px){.item{width:41px}}",
     ));
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
 
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(engine
@@ -6063,7 +6107,7 @@ fn update_uses_flat_tree_style_parents_for_slot_assignment_and_fallback() {
     let initial_size = unsafe { &*initial.Get() }
         .GetFontDescription()
         .SpecifiedSize();
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
 
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(font_size(&owner, host), 31.0);
@@ -6134,7 +6178,7 @@ fn update_consumes_ordered_manual_slot_owners_and_fallback_activation() {
     let initial_size = unsafe { &*initial.Get() }
         .GetFontDescription()
         .SpecifiedSize();
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
 
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert_eq!(font_size(&owner, first), 23.0);
@@ -6167,10 +6211,11 @@ fn production_animation_shorthand_names_composition_and_inheritance_reach_comput
         "<div id=parent style='animation:fade 2s steps(calc(3)) -250ms 2 alternate both paused,fade 1s linear;animation-composition:add,accumulate'><div id=target style='animation:inherit;animation-composition:inherit'></div></div>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "@keyframes fade{from{opacity:0}to{opacity:1}}",
     ));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -6249,10 +6294,11 @@ fn production_grid_template_areas_shorthand_and_inheritance_reach_computed_style
         "<div id=parent style='display:grid;grid: auto-flow dense 12px / 1fr 40px'><div id=target style='grid:inherit'></div></div>",
     );
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#target{grid-template:\"head head\" 20px \"main side\" / 2fr 30px!important}",
     ));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -6325,11 +6371,12 @@ fn named_grid_lines_reach_computed_style_track_list_and_grid_positions() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML("<div id=target></div>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#target { display:grid; grid-template-rows:1fr [line1] 2fr [line2] 1fr; \
          grid-row-start:line1; grid-row-end:line2 }",
     ));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     let stats = engine.TranslatedRuleShadowStats();
     assert_eq!(stats.translated_style_resolver_failures, 0, "{stats:?}");
@@ -6362,10 +6409,11 @@ fn translated_element_resolution_retains_dynamic_pseudo_markers() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><a id=target class=link></a>");
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         ".link{color:#123456}.link::before{content:'marker'}",
     ));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
 
     let stats = engine.TranslatedRuleShadowStats();
@@ -6389,6 +6437,7 @@ fn fetched_background_css_values_reach_computed_style_fill_layer_cache() {
     owner
         .GetDocumentMut()
         .AppendStyleSheet(crate::ParseCSSWithBase(
+            std::rc::Rc::new(weborigin::URLProvider),
             "#pending{background-image:url(https://example.test/pending.svg)}\
          #loaded{background-image:url(https://example.test/loaded.png)}\
          #local{background-image:url(#icon)}\
@@ -6409,7 +6458,7 @@ fn fetched_background_css_values_reach_computed_style_fill_layer_cache() {
             is_cors_same_origin: false,
         },
     );
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -6465,7 +6514,7 @@ fn html_hidden_presentation_hint_uses_computed_style_display_and_author_hint_ori
          <div id=contents hidden></div><div id=inline hidden style='display:flex'></div>\
          <div id=direction hidden dir=rtl></div>",
     );
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     for (name, expected) in [
         ("empty", EDisplay::kNone),
@@ -6528,7 +6577,7 @@ fn html_hidden_until_found_uses_content_visibility_and_attribute_mutations_recom
          <div id=override hidden=until-found style='content-visibility:visible'></div>",
     );
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     for name in ["target", "upper"] {
         let resolved = owner
@@ -6654,7 +6703,7 @@ fn html_hidden_hint_does_not_apply_to_foreign_elements_or_namespaced_attributes(
         owner.GetDocumentMut().AppendChild(host, index);
         cases.push(index);
     }
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     // Match the production embedding's admitted namespace RuleSet inputs.
     let sheets = [
         crate::ParseUserAgentCSSWithRole("", cssom::CSSUserAgentStyleSheetRole::kSVG),
@@ -6734,7 +6783,7 @@ fn production_fit_content_tracks_preserve_typed_limits_and_inheritance() {
         "<!doctype html><div id=parent style='font-size:10px;grid-template-columns:fit-content(2em) fit-content(25%);grid-template-rows:fit-content(calc(10px + 20%));grid-auto-columns:fit-content(32px)'><div id=target style='grid-template-columns:inherit;grid-template-rows:inherit;grid-auto-columns:inherit'></div></div>",
     );
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -6801,11 +6850,11 @@ fn production_fit_content_rejects_invalid_arguments_without_losing_prior_declara
         let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target></div>");
         owner
             .GetDocumentMut()
-            .AppendStyleSheet(crate::ParseCSS(&format!(
+            .AppendStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), &format!(
             "#target{{grid-template-columns:17px;grid-template-columns:fit-content({argument})}}"
         )));
         let target = node(&owner, "target");
-        let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+        let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
         engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
         let style = owner
             .GetDocument()
@@ -6828,6 +6877,7 @@ fn production_fit_content_rejects_invalid_arguments_without_losing_prior_declara
 /// Whole-document StyleEngine updates through the translated StyleCascade
 /// (moved from `resolver::document_cascade`, which sits below the engine).
 mod style_cascade_document_tests {
+    use crate::testing::StyleEngineTesting as _;
     use crate::{media_queries::MediaValuesCachedData, parsed_style_sheet};
 
     fn media() -> MediaValuesCachedData {
@@ -6843,6 +6893,7 @@ mod style_cascade_document_tests {
         let media = media();
         let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target></div>");
         owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+            std::rc::Rc::new(weborigin::URLProvider),
             "#target { width:10px; height:10px; opacity:.2!important }",
         ));
         let target = (0..owner.GetDocument().NodeCount())
@@ -6865,7 +6916,7 @@ mod style_cascade_document_tests {
             2,
             crate::ParseCSSDeclarationList("width:80px;height:80px;opacity:.8"),
         );
-        let mut engine = crate::StyleEngine::for_document(&owner, Default::default(), Default::default());
+        let mut engine = crate::StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
         engine.UpdateWith(&mut owner, &media, &[]).unwrap();
         let style = unsafe {
             &*owner
@@ -6898,7 +6949,7 @@ mod style_cascade_document_tests {
              width:if(media(width > 500px):53px;else:13px); \
              height:if(supports(display:block):59px;else:17px); \
              min-width:if(style(--theme:dark):61px;else:19px) }";
-        let sheet = crate::ParseCSS(source);
+        let sheet = crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), source);
         let typed = sheet
             .ParsedBacking::<parsed_style_sheet::ParsedStyleSheet>()
             .expect("ParseCSS retains the typed stylesheet owner");
@@ -6910,7 +6961,7 @@ mod style_cascade_document_tests {
         );
         assert_eq!(rule_set.AllRuleData().count(), 1);
         owner.GetDocumentMut().AppendStyleSheet(sheet);
-        let mut engine = crate::StyleEngine::for_document(&owner, Default::default(), Default::default());
+        let mut engine = crate::StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
         engine.UpdateWith(&mut owner, &media, &[]).unwrap();
         let target = (0..owner.GetDocument().NodeCount())
             .find(|&index| {
@@ -6960,12 +7011,13 @@ mod style_cascade_document_tests {
         let media = media();
         let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target></div>");
         owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+            std::rc::Rc::new(weborigin::URLProvider),
             "@function --size(--base type(<length>): 4px) returns type(<length>) {\
                  result: var(--base);\
              }\
              #target { width: --size(29px); }",
         ));
-        let mut engine = crate::StyleEngine::for_document(&owner, Default::default(), Default::default());
+        let mut engine = crate::StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
         engine.UpdateWith(&mut owner, &media, &[]).unwrap();
         let target = (0..owner.GetDocument().NodeCount())
             .find(|&index| {
@@ -7003,12 +7055,13 @@ mod style_cascade_document_tests {
         let media = media();
         let mut owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target></div>");
         owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+            std::rc::Rc::new(weborigin::URLProvider),
             "@mixin --box(--edge type(<length>): 3px) {\
                  @result { width: var(--edge); }\
              }\
              #target { @apply --box(37px); }",
         ));
-        let mut engine = crate::StyleEngine::for_document(&owner, Default::default(), Default::default());
+        let mut engine = crate::StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
         engine.UpdateWith(&mut owner, &media, &[]).unwrap();
         let target = (0..owner.GetDocument().NodeCount())
             .find(|&index| {
@@ -7104,7 +7157,7 @@ fn style_ensure_keeps_unrelated_document_changes_pending() {
     );
     let query = node(&owner, "query");
     let visible = node(&owner, "visible");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(owner.GetDocument().ResolvedStyleFor(query).is_none());
     set_attribute(&mut owner, visible, "style", "opacity:.25");

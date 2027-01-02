@@ -1395,18 +1395,19 @@ fn SpliceDeleteRule(
 /// with kDisallowImportRules: StyleSheetContents keeps every other rule,
 /// and Blink reports "@import rules are not allowed here"). The second
 /// value is whether an @import rule was dropped.
-pub fn ParseConstructedStyleSheet(text: &str) -> (CSSStyleSheet, bool) {
-    ParseConstructedStyleSheetIn(text, &Default::default())
+pub fn ParseConstructedStyleSheet(provider: Rc<dyn foundation::url_provider::IURLProvider>, text: &str) -> (CSSStyleSheet, bool) {
+    ParseConstructedStyleSheetIn(provider, text, &Default::default())
 }
 
 pub fn ParseConstructedStyleSheetIn(
+    provider: Rc<dyn foundation::url_provider::IURLProvider>,
     text: &str,
     allocators: &cssom::StyleSheetAllocators,
 ) -> (CSSStyleSheet, bool) {
     use crate::parsed_style_sheet::{InlineStyleSheetParserContext, ParseWithImportPolicy};
     use crate::parser::css_parser_impl::ParseSheetResult;
     let source = foundation::String::FromUtf8In(text.as_bytes(), &allocators.strings);
-    let (parsed, result) = ParseWithImportPolicy(&source, InlineStyleSheetParserContext(), false, allocators);
+    let (parsed, result) = ParseWithImportPolicy(&source, InlineStyleSheetParserContext(provider), false, allocators);
     let dropped = result == ParseSheetResult::kHasUnallowedImportRule;
     let mut sheet = crate::style_sheet_projection::ProjectStyleSheet(&parsed);
     if dropped {

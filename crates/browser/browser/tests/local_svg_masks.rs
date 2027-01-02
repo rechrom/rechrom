@@ -522,7 +522,7 @@ fn inherited_mask_reference_keeps_originating_scope_across_shadow_root() {
         let own_id = document.Node(own).Id();
         let inherited_id = document.Node(inherited).Id();
         let shadow_scope = document.SVGResourceScope(own);
-        let mut style_engine = style::StyleEngine::for_document(&owner, Default::default(), Default::default());
+        let mut style_engine = style::StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
         style_engine
             .RecalcStyleForDocument(&mut owner)
             .unwrap();

@@ -23,7 +23,7 @@ use layout_geometry::geometry::writing_mode_converter::WritingModeConverter;
 use layout_style::style::color_scheme::mojom::blink::ColorScheme;
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style_paint::style_paint_values::{Backgrounds, BorderStyle as PaintBorderStyle, ColorValue};
-use layout_style_paint::visited_dependent_color::{ColorLonghand, VisitedDependentColor};
+use layout_style::style::visited_dependent_color::{ColorLonghand, VisitedDependentColor};
 use paint_input_types::layout_input::{BorderLineStyle, Offset, PaintImage, Size};
 use paint_input_types::layout_input_types::Color;
 use paint_input_types::paint_input::{BackgroundImageLayer, PaintBlendMode};

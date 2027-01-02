@@ -23,8 +23,8 @@ fn objects_body() {
     let mut owner = html_parser::html_parser::ParseHTML(&crate::test_thread::reference("table-source-tree.html"));
     owner
         .GetDocumentMut()
-        .AppendStyleSheet(style::ParseCSS(&crate::test_thread::reference("table-source-tree.css")));
-    let mut style_engine = style::StyleEngine::for_document(&owner, Default::default(), Default::default());
+        .AppendStyleSheet(style::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), &crate::test_thread::reference("table-source-tree.css")));
+    let mut style_engine = style::StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     style_engine
         .UpdateWith(
             &mut owner,

@@ -301,7 +301,7 @@ fn NextWordEndIndex(text: &[u16], start: usize) -> usize {
     let mut next_end = end;
     while end < text.len() {
         ch = next(text, &mut next_end);
-        use foundation::unicode::*;
+        use icu_text::unicode::*;
         let category = text_break::unicode_category::Category(ch);
         if category
             & (kMark_SpacingCombining

@@ -9,6 +9,8 @@
 //! property stores; no projection rediscovers syntax from the author source.
 #![allow(non_snake_case)]
 
+use foundation::url_provider::IURLProvider;
+use style_parser::css_parser_context::CSSURLBase;
 use style_parser::css_property_value_set::RulePropertySetRef;
 use style_parser::css_value::ValueRef;
 use crate::css_property_value_set::PropertySetRef;
@@ -97,13 +99,20 @@ pub fn CSSStyleSheetImportRequests(sheet: &CSSStyleSheet) -> Vec<CSSStyleSheetIm
 /// Parse author CSS through the translated Blink parser and project the
 /// resulting typed rule ownership into the DOM's retained stylesheet storage.
 /// UTF-8 decoding happens exactly once at this public boundary.
-pub fn ParseCSS(text: &str) -> CSSStyleSheet {
-    ParseCSSIn(text, &Default::default())
+pub fn ParseCSS(provider: Rc<dyn IURLProvider>, text: &str) -> CSSStyleSheet {
+    ParseCSSIn(provider, text, &Default::default())
 }
 
-pub fn ParseCSSIn(text: &str, allocators: &cssom::StyleSheetAllocators) -> CSSStyleSheet {
+pub fn ParseCSSIn(
+    provider: Rc<dyn IURLProvider>,
+    text: &str,
+    allocators: &cssom::StyleSheetAllocators,
+) -> CSSStyleSheet {
     ParseCSSWithMode(
-        text, crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode, None, allocators,
+        text,
+        crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode,
+        CSSURLBase::new(crate::parsed_style_sheet::SourceURL::Null, provider),
+        allocators,
     )
 }
 
@@ -111,17 +120,26 @@ pub fn ParseCSSIn(text: &str, allocators: &cssom::StyleSheetAllocators) -> CSSSt
 /// production CSSParserContext. Typed URL values resolve while their token is
 /// consumed and retain their author spelling separately; the source itself is
 /// never rewritten.
-pub fn ParseCSSWithBase(text: &str, base_url: &str) -> CSSStyleSheet {
-    ParseCSSWithBaseIn(text, base_url, &Default::default())
+pub fn ParseCSSWithBase(provider: Rc<dyn IURLProvider>, text: &str, base_url: &str) -> CSSStyleSheet {
+    ParseCSSWithBaseIn(provider, text, base_url, &Default::default())
 }
 
 pub fn ParseCSSWithBaseIn(
+    provider: Rc<dyn IURLProvider>,
     text: &str,
     base_url: &str,
     allocators: &cssom::StyleSheetAllocators,
 ) -> CSSStyleSheet {
     ParseCSSWithMode(
-        text, crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode, Some(base_url), allocators,
+        text,
+        crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode,
+        CSSURLBase::new(
+            crate::parsed_style_sheet::SourceURL::Value(foundation::String::FromUtf8In(
+                base_url.as_bytes(), &allocators.strings,
+            )),
+            provider,
+        ),
+        allocators,
     )
 }
 
@@ -142,8 +160,7 @@ pub enum CSSStyleSheetRuleMutationError {
 
 pub(crate) fn ParseCSSLikeOwner(text: &str, owner: &ParsedStyleSheet) -> CSSStyleSheet {
     let context = owner.contents.ParserContext();
-    let base = context.BaseURL().AsString();
-    ParseCSSWithMode(text, context.Mode(), base.as_ref().map(|url| url.as_str()), &owner.allocators)
+    ParseCSSWithMode(text, context.Mode(), context.URLBase().clone(), &owner.allocators)
 }
 
 fn PreserveStyleSheetOwnerMetadata(source: &CSSStyleSheet, target: &mut CSSStyleSheet) {
@@ -345,7 +362,7 @@ pub(crate) fn ParseUserAgentCSSIn(
         ParseCSSWithMode(
             text,
             crate::parser::css_parser_mode::CSSParserMode::kUASheetMode,
-            None, allocators,
+            Default::default(), allocators,
         )
     };
     sheet.SetUserAgentStyleSheetRole(role);
@@ -355,16 +372,13 @@ pub(crate) fn ParseUserAgentCSSIn(
 fn ParseCSSWithMode(
     text: &str,
     mode: crate::parser::css_parser_mode::CSSParserMode,
-    base_url: Option<&str>,
+    base: CSSURLBase,
     allocators: &cssom::StyleSheetAllocators,
 ) -> CSSStyleSheet {
-    use crate::parsed_style_sheet::{ParseStyleSheetWithContextIn, SourceURL, StyleSheetParserContext};
+    use crate::parsed_style_sheet::{ParseStyleSheetWithContextIn, StyleSheetParserContext};
     let source = foundation::String::FromUtf8In(text.as_bytes(), &allocators.strings);
-    let base = base_url.map_or(SourceURL::Null, |url| {
-        SourceURL::Value(foundation::String::FromUtf8In(url.as_bytes(), &allocators.strings))
-    });
     let context = StyleSheetParserContext(mode, base);
-    if base_url.is_some() && mode == crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode {
+    if context.BaseURL().AsString().is_some() && mode == crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode {
         let parsed = Rc::new(crate::parsed_style_sheet::ParseAuthorStyleSheet(
             &source, context, allocators,
         ));
@@ -1445,7 +1459,7 @@ mod tests {
     #[test]
     fn public_parse_retains_the_typed_owner_and_source_provenance() {
         let css = "/* exact source */ .item { color: red }";
-        let sheet = ParseCSS(css);
+        let sheet = ParseCSS(std::rc::Rc::new(weborigin::URLProvider), css);
         assert_ne!(sheet.Identity(), 0);
         assert_eq!(sheet.Revision(), 1);
         assert_eq!(sheet.SourceText(), css);
@@ -1495,7 +1509,7 @@ mod tests {
         let root = memory_allocator::MemoryAllocator::new("StyleSheets");
         let owners = cssom::StyleSheetAllocators::new(root.clone());
         let css = ".示例 { color: red } .unused { width: 27px }";
-        let sheet = ParseCSSWithBaseIn(css, "https://example.org/", &owners);
+        let sheet = ParseCSSWithBaseIn(std::rc::Rc::new(weborigin::URLProvider), css, "https://example.org/", &owners);
         let other = sheet.clone();
         let parsed = sheet.ParsedBacking::<ParsedStyleSheet>().unwrap();
         assert_eq!(parsed.source.as_str().as_ptr(), sheet.SourceText().as_ptr());
@@ -1527,20 +1541,47 @@ mod tests {
                      .complex { /* } */ width: 10px; & .child { opacity: 0.5 } }
                      .escape { content: "\7d " }
                      .tail { height: calc(2px + 3px) }"#;
-        let author = ParseCSSWithBase(css, "https://example.org/style.css");
+        let author = ParseCSSWithBase(std::rc::Rc::new(weborigin::URLProvider), css, "https://example.org/style.css");
         let parsed = author.ParsedBacking::<ParsedStyleSheet>().unwrap();
         assert!(!parsed.rules.first().unwrap().rule.HasParsedProperties());
         assert!(parsed.rules[1].rule.HasParsedProperties());
         assert!(!parsed.rules.last().unwrap().rule.HasParsedProperties());
-        let eager = ParseCSS(css);
+        let eager = ParseCSS(std::rc::Rc::new(weborigin::URLProvider), css);
         assert_eq!(author.rules, eager.rules);
         assert_eq!(author.SourceText(), css);
     }
 
     #[test]
+    fn cssom_reparse_keeps_the_supplied_url_provider() {
+        struct URLs(std::cell::Cell<usize>);
+        impl IURLProvider for URLs {
+            fn Resolve(&self, base: Option<&str>, value: &str) -> Option<std::string::String> {
+                assert_eq!(base, Some("https://example.org/css/site.css"));
+                self.0.set(self.0.get() + 1);
+                Some(format!("https://assets.example.org/{value}"))
+            }
+            fn StrippedReferrer(&self, _: &str) -> Option<std::string::String> { None }
+            fn EqualIgnoringFragment(&self, _: &str, _: &str) -> bool { false }
+        }
+
+        let urls = Rc::new(URLs(std::cell::Cell::new(0)));
+        let sheet = ParseCSSWithBase(
+            urls.clone(), "p{background-image:url(a.png)}", "https://example.org/css/site.css",
+        );
+        let parsed = sheet.ParsedBacking::<ParsedStyleSheet>().unwrap();
+        // Author rules materialize declarations lazily on first access.
+        assert!(sheet.rules[0].declarations[0].value.contains("https://assets.example.org/a.png"));
+        let before = urls.0.get();
+        assert!(before > 0);
+        let edited = ParseCSSLikeOwner("p{background-image:url(b.png)}", &parsed);
+        assert!(edited.rules[0].declarations[0].value.contains("https://assets.example.org/b.png"));
+        assert!(urls.0.get() > before);
+    }
+
+    #[test]
     fn parse_with_base_rebases_urls_in_the_retained_typed_owner() {
         let css = "/* url(fake.png) */ .item{--raw:'url(fake.png)';background-image:url(../images/a.svg);mask-image:url(mask.svg);filter:url(#fx)}.item::before{content:url('flag')}@font-face{font-family:x;src:url('../fonts/x.woff2') format('woff2')}";
-        let sheet = ParseCSSWithBase(css, "https://example.test/css/main/site.css");
+        let sheet = ParseCSSWithBase(std::rc::Rc::new(weborigin::URLProvider), css, "https://example.test/css/main/site.css");
         assert_eq!(sheet.SourceText(), css);
         let declarations = sheet
             .rules
@@ -1592,6 +1633,7 @@ mod tests {
     #[test]
     fn absolute_path_import_is_exposed_to_the_loader() {
         let sheet = ParseCSSWithBase(
+            std::rc::Rc::new(weborigin::URLProvider),
             "/* theme */ @import url(\"/cmake-docs/cmake.org/cmake/help/latest/_static/default.css\"); body { display: flex }",
             "http://127.0.0.1:9878/cmake-docs/cmake.org/cmake/help/latest/_static/cmake.css",
         );

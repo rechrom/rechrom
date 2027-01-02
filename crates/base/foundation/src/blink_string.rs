@@ -346,104 +346,27 @@ impl BlinkString {
         self.as_str().to_string()
     }
 
-    /// Unicode default case folding, matching WTF String::FoldCase.
-    /// Work on UTF-16 directly so embedded NULs and unpaired surrogates survive.
-    pub fn FoldCase(&self) -> Self {
+    /// WTF String::FoldCase. Keep the result on the source allocator.
+    pub fn FoldCase(&self, unicode: &dyn crate::unicode::IUnicodeProvider) -> Self {
         if self.empty() {
             return self.clone();
         }
         let source = self.Span16().expect("nonempty string has code units");
-        let source_length = i32::try_from(source.len()).expect("ICU string length overflow");
-        let mut status = 0;
-        // SAFETY: preflighting permits a null destination with zero capacity;
-        // source is valid for the explicit number of UTF-16 code units.
-        let required = unsafe {
-            icu_text::ubidi_ffi::u_strFoldCase(
-                std::ptr::null_mut(),
-                0,
-                source.as_ptr(),
-                source_length,
-                0, // U_FOLD_CASE_DEFAULT, independent of the current locale.
-                &mut status,
-            )
-        };
-        // U_BUFFER_OVERFLOW_ERROR is the expected preflight result.
-        assert!(
-            status <= 0 || status == 15,
-            "ICU case-fold preflight: {status}"
-        );
-        let mut output = vec![0; usize::try_from(required).expect("ICU case-fold length")];
-        status = 0;
-        // SAFETY: output has the capacity returned by preflighting the same
-        // source/options. ICU writes at most that many code units.
-        let written = unsafe {
-            icu_text::ubidi_ffi::u_strFoldCase(
-                output.as_mut_ptr(),
-                required,
-                source.as_ptr(),
-                source_length,
-                0,
-                &mut status,
-            )
-        };
-        assert!(status <= 0, "ICU case folding: {status}");
-        assert_eq!(written, required);
-        Self::create_narrowest_in(&output, &self.allocator())
+        Self::create_narrowest_in(&unicode.FoldCase(source), &self.allocator())
     }
 
-    /// WTF String::DeprecatedLower / CaseMap::FastToLowerInvariant. ICU's
-    /// root locale preserves the source contextual and expanding mappings.
-    pub fn DeprecatedLower(&self) -> Self {
+    pub fn DeprecatedLower(&self, unicode: &dyn crate::unicode::IUnicodeProvider) -> Self {
         if self.empty() {
             return self.clone();
         }
         let source = self.Span16().expect("nonempty string has code units");
-        let length = i32::try_from(source.len()).expect("ICU string length overflow");
-        let mut status = 0;
-        // SAFETY: explicit UTF-16 length, root locale and ICU preflight ABI.
-        let required = unsafe {
-            icu_text::ubidi_ffi::u_strToLower(
-                std::ptr::null_mut(),
-                0,
-                source.as_ptr(),
-                length,
-                c"".as_ptr(),
-                &mut status,
-            )
-        };
-        assert!(
-            status <= 0 || status == 15,
-            "ICU lowercase preflight: {status}"
-        );
-        let mut output = vec![0; usize::try_from(required).expect("ICU lowercase length")];
-        status = 0;
-        // SAFETY: destination capacity was obtained for these exact inputs.
-        let written = unsafe {
-            icu_text::ubidi_ffi::u_strToLower(
-                output.as_mut_ptr(),
-                required,
-                source.as_ptr(),
-                length,
-                c"".as_ptr(),
-                &mut status,
-            )
-        };
-        assert!(status <= 0, "ICU lowercase: {status}");
-        assert_eq!(written, required);
-        Self::create_narrowest_in(&output, &self.allocator())
+        Self::create_narrowest_in(&unicode.Lower(source), &self.allocator())
     }
 
-    /// StringImpl's UTF-16 DeprecatedEqualIgnoringCase first compares lengths,
-    /// then calls ICU umemcasecmp; lowercasing both strings is not equivalent.
-    pub fn DeprecatedEqualIgnoringCase(&self, other: &Self) -> bool {
-        let first = self.Span16().unwrap_or_default();
-        let second = other.Span16().unwrap_or_default();
-        if first.len() != second.len() {
-            return false;
-        }
-        let length = i32::try_from(first.len()).expect("ICU string length overflow");
-        // SAFETY: both borrowed UTF-16 spans have the explicit same length.
-        unsafe { icu_text::ubidi_ffi::u_memcasecmp(first.as_ptr(), second.as_ptr(), length, 0) == 0 }
+    pub fn DeprecatedEqualIgnoringCase(
+        &self, unicode: &dyn crate::unicode::IUnicodeProvider, other: &Self,
+    ) -> bool {
+        unicode.EqualIgnoringCase(self.Span16().unwrap_or_default(), other.Span16().unwrap_or_default())
     }
 
     pub fn as_str(&self) -> &str {
@@ -551,20 +474,5 @@ mod tests {
     fn invalid_utf8_is_null_but_empty_utf8_is_not() {
         assert!(BlinkString::FromUtf8(&[0xff]).IsNull());
         assert!(!BlinkString::FromUtf8(b"").IsNull());
-    }
-
-    #[test]
-    fn full_case_folding_expands_and_is_locale_independent() {
-        let text = BlinkString::FromUtf8("Straße Σςσ İI 𐐀 ﬃ".as_bytes());
-        assert_eq!(text.FoldCase().Utf8(), "strasse σσσ i\u{307}i 𐐨 ffi");
-    }
-
-    #[test]
-    fn case_folding_preserves_null_empty_and_non_scalar_code_units() {
-        assert!(BlinkString::default().FoldCase().IsNull());
-        assert_eq!(BlinkString::from("").FoldCase(), BlinkString::from(""));
-        let units = [0xd800, b'A' as u16, 0, 0xdc00, b'Z' as u16];
-        let folded = BlinkString::from_utf16(&units).FoldCase();
-        assert_eq!(folded.Span16(), Some(&[0xd800, 0x61, 0, 0xdc00, 0x7a][..]));
     }
 }

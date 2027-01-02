@@ -8,12 +8,23 @@ Each document owns its DOM, pending mutations, retained rules and styles.
 ## Construction
 
 [StyleEngine::new](style/src/engine.rs) takes a weak document reference, an injected
-`IStyleEnvironment`, a `StyleComponents` value, two optional font services and an optional
-`Rc<dyn ITracingProvider>`. Pass `StyleComponents::default()` for the
+`IStyleEnvironment`, a `StyleComponents` value, two optional font services, optional tracing
+and an `Rc<dyn IUnicodeProvider>` for font-family case folding. Pass `StyleComponents::default()` for the
 normal assembly. Pass named fields for selected implementations. For
 example, use `StyleComponents { resolver, matching, ..Default::default() }`
 to supply a resolver and the matcher shared across the document. If every
 field is supplied, no default assembly runs.
+
+The browser injects `icu_text::UnicodeProvider`. Documents and standalone
+parsers supply an `IURLProvider` for URL resolution, referrer stripping and
+fragment comparisons. The parser keeps this instance with its base URL
+through CSSOM edits, imports and deferred variable substitution.
+
+```rust
+let urls = Rc::new(weborigin::URLProvider);
+let sheet = style::ParseCSSWithBase(urls.clone(), css, "https://example.org/site.css");
+let context = StyleDocumentContext::new(urls);
+```
 
 [Document replacement](../browser/document_engines/src/lib.rs)
 calls the same constructor with the chosen services. Each new document
@@ -86,7 +97,7 @@ let owner = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
 )));
 let source = Rc::downgrade(&owner);
 let inputs = Rc::new(StyleEnvironment::default());
-let mut engine = StyleEngine::new(source, inputs, Default::default(), None, None, None);
+let mut engine = StyleEngine::new(source, inputs, Default::default(), None, None, None, Rc::new(icu_text::UnicodeProvider));
 let changes = engine.RecalcStyle().unwrap();
 assert!(!changes.font_pending);
 
@@ -136,6 +147,15 @@ child and sibling order for the layout-builder edges. Release node borrows
 before publishing styles. The host remains borrowed for the pass.
 
 ### Data and publication
+
+[Style commit](style/src/engine/commit.rs) compares computed values and
+publishes `StyleUpdateImpact` for reattachment, layout and paint. The
+[PrePaint walk](../paint/prepaint/prepaint/src/visit.rs) updates paint
+property trees using fragment geometry. A pseudo-element retains the CSS
+image and, for gradients using `currentColor`, its color dependency.
+[Layout tree attachment](../dom/dom/src/layout_mapping/persistent_tree_builder.rs)
+creates the shader when it creates the image box. A pending fetched image
+stays separate from generated content until it has a resource ID.
 
 `document.Query(document.Root()).DocumentInfo()` supplies the root handle,
 compatibility mode, node count, settings, media and fullscreen presence,
@@ -245,7 +265,7 @@ use style::{StyleEngine, embedder::{StyleEnvironment, IStyleEnvironment}, querie
 
 let source = Rc::downgrade(document.arena());
 let inputs = Rc::new(StyleEnvironment::default());
-let mut style = StyleEngine::new(source, inputs.clone(), components, None, None, None);
+let mut style = StyleEngine::new(source, inputs.clone(), components, None, None, None, Rc::new(icu_text::UnicodeProvider));
 inputs.SetFrameMedia(&facts);
 let changes = style.RecalcStyle()?;
 assert!(changes.font_pending || inputs.GetDirty().IsEmpty());

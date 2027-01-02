@@ -987,19 +987,22 @@ pub(crate) fn ParseStyleSheetWithSelectorRuntimeIn(
     }
     let previous = SELECTOR_RUNTIME.with(|value| value.replace(runtime));
     let _restore = Restore(previous);
-    ParseStyleSheetIn(text, mode, allocators)
+    ParseStyleSheetIn(text, mode, Default::default(), allocators)
 }
 
+/// Parse syntax without a document or URL service. Use ParseStyleSheetIn
+/// with a CSSURLBase to resolve URLs, including absolute URL normalization.
 pub fn ParseStyleSheet(text: &String, mode: CSSParserMode) -> ParsedStyleSheet {
-    ParseStyleSheetIn(text, mode, &Default::default())
+    ParseStyleSheetIn(text, mode, Default::default(), &Default::default())
 }
 
 pub fn ParseStyleSheetIn(
     text: &String,
     mode: CSSParserMode,
+    base: style_parser::css_parser_context::CSSURLBase,
     allocators: &cssom::StyleSheetAllocators,
 ) -> ParsedStyleSheet {
-    let context = StyleSheetParserContext(mode, SourceURL::Null);
+    let context = StyleSheetParserContext(mode, base);
     ParseStyleSheetWithContextIn(text, context, false, allocators)
 }
 
@@ -1007,11 +1010,12 @@ pub fn ParseStyleSheetIn(
 /// CSSParserContext that owns its typed declarations. URL-bearing values then
 /// retain both author spelling and resolved resource identity.
 pub fn ParseStyleSheetWithBase(
+    provider: Rc<dyn foundation::url_provider::IURLProvider>,
     text: &String,
     mode: CSSParserMode,
     base_url: &str,
 ) -> ParsedStyleSheet {
-    let context = StyleSheetParserContext(mode, SourceURL::FromString(base_url));
+    let context = StyleSheetParserContext(mode, style_parser::css_parser_context::CSSURLBase::new(SourceURL::FromString(base_url), provider));
     ParseStyleSheetWithContext(text, context, false)
 }
 
@@ -1020,7 +1024,7 @@ pub fn ParseStyleSheetWithBase(
 pub fn ParseVTTStyleSheet(document: &style_contracts::style_document::StyleDocument, text: &String) -> Rc<cssom::CSSStyleSheet> {
     let facts = document.StyleSheets().ParserEnvironment().policy;
     let context = Rc::new(CSSParserContext::new(
-        SourceURL::Null,
+        style_parser::css_parser_context::CSSURLBase::new(SourceURL::Null, document.StyleSheets().ParserEnvironment().urls.provider.clone()),
         true,
         Some(String::from("UTF-8")),
         if document.Query(document.Root()).DocumentInfo().mode == style_contracts::values::CompatibilityMode::kQuirks {
@@ -1045,13 +1049,16 @@ pub fn ParseVTTStyleSheet(document: &style_contracts::style_document::StyleDocum
     Rc::new(sheet)
 }
 
-pub fn InlineStyleSheetParserContext() -> Rc<CSSParserContext> {
-    StyleSheetParserContext(CSSParserMode::kHTMLStandardMode, SourceURL::Null)
+pub fn InlineStyleSheetParserContext(provider: Rc<dyn foundation::url_provider::IURLProvider>) -> Rc<CSSParserContext> {
+    StyleSheetParserContext(
+        CSSParserMode::kHTMLStandardMode,
+        style_parser::css_parser_context::CSSURLBase::new(SourceURL::Null, provider),
+    )
 }
 
 pub(crate) fn StyleSheetParserContext(
     mode: CSSParserMode,
-    base_url: SourceURL,
+    base_url: style_parser::css_parser_context::CSSURLBase,
 ) -> Rc<CSSParserContext> {
     Rc::new(CSSParserContext::new(
         base_url,
@@ -1983,7 +1990,7 @@ impl CSSParserImpl<'_> {
             CSSValuePayload::kUnparsedDeclarationClass(values::CSSUnparsedDeclarationValue {
                 data,
                 mode: context.Mode(),
-                base_url: context.BaseURL().clone(),
+                base_url: context.URLBase().clone(),
                 resource_fetch_restriction: context.ResourceFetchRestriction(),
             }),
             owner,

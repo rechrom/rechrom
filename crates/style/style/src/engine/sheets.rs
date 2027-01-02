@@ -271,7 +271,13 @@ impl DocumentStyleEngine {
                 let owners = document.StyleSheets().Allocators();
                 let source = foundation::String::FromUtf8In(sheet.SourceText().as_bytes(), &owners.strings);
                 Rc::new(crate::parsed_style_sheet::ParseStyleSheetIn(
-                    &source, expected_mode, owners,
+                    &source,
+                    expected_mode,
+                    style_parser::css_parser_context::CSSURLBase::new(
+                        crate::parsed_style_sheet::SourceURL::Null,
+                        document.StyleSheets().ParserEnvironment().urls.provider.clone(),
+                    ),
+                    owners,
                 ))
             };
             let parsed = if document
@@ -378,6 +384,7 @@ impl DocumentStyleEngine {
         let mut next = crate::font_feature_values_registry::FontFeatureValuesRegistry::default();
         for sheet in &active {
             next.AddRules(
+                self.unicode.as_ref(),
                 sheet.rule_set.as_ref().unwrap().FontFeatureValuesRules(),
                 Some(&layers),
             );
@@ -596,7 +603,8 @@ impl DocumentStyleEngine {
         self.inline_sheet_contents
             .retain(|_, contents| contents.strong_count() != 0);
         let document = &*document_owner;
-        let parser_context = crate::parsed_style_sheet::InlineStyleSheetParserContext();
+        let provider = document.StyleSheets().ParserEnvironment().urls.provider.clone();
+        let parser_context = crate::parsed_style_sheet::InlineStyleSheetParserContext(provider.clone());
         // StyleElement::Process and StyleSheetCandidateNode changes are already
         // recorded by DOM. Discover new candidates only in inserted subtrees;
         // text/media/type edits revisit their existing style owner directly.
@@ -666,14 +674,14 @@ impl DocumentStyleEngine {
                     let mut source_utf16 = Vec::new();
                     collect_utf16(document, index, &mut source_utf16);
                     self.ParseStyleElementSheet(document, index, &source_utf16)
-                        .unwrap_or_else(|| crate::ParseCSSIn("", document.StyleSheets().Allocators()))
+                        .unwrap_or_else(|| crate::ParseCSSIn(provider.clone(), "", document.StyleSheets().Allocators()))
                 } else if let Some(contents) = cached {
                     let mut projection =
                         crate::style_sheet_projection::ProjectStyleSheet(&contents);
                     projection.AttachParsedBacking(source, contents);
                     projection
                 } else {
-                    let sheet = crate::ParseCSSIn(source, document.StyleSheets().Allocators());
+                    let sheet = crate::ParseCSSIn(provider.clone(), source, document.StyleSheets().Allocators());
                     if let Some(contents) =
                         sheet.ParsedBacking::<crate::parsed_style_sheet::ParsedStyleSheet>()
                     {

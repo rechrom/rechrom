@@ -3,10 +3,8 @@ name = "layout_style_paint"
 version = "0.0.1"
 edition = "2021"
 
-# Rechrom's ComputedStyle -> paint-value projection, shared by Style (SVG
-# paint servers, generated images, viewport-unit scrollbar widths) and Layout
-# (PaintStyle publication). Only lower value crates may be named here: never
-# `style`, layout_base or a layout_* engine package.
+# Layout and Paint project computed CSS into paint values here.
+# The style engine only needs layout_style.
 [dependencies]
 style_values = { path = "../../base/style_values" }
 gfx = { path = "../../base/gfx" }

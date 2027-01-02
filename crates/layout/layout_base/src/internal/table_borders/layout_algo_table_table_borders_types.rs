@@ -132,7 +132,7 @@ impl TableBorders {
 
     // cpp: core/layout/table/table_borders.cc:254-268
     pub fn BorderColorForStyle(style: *const ComputedStyle, edge_side: EdgeSide) -> foundation::Color {
-        use layout_style_paint::visited_dependent_color::{ColorLonghand, VisitedDependentColor};
+        use layout_style::style::visited_dependent_color::{ColorLonghand, VisitedDependentColor};
         let style = unsafe { &*style };
         let property = match edge_side {
             EdgeSide::kLeft => ColorLonghand::kBorderLeftColor,

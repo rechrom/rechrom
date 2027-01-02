@@ -520,6 +520,7 @@ impl SVGImageDecoder {
             style_engine: Box::new(style::StyleEngine::new(
                 source, style_inputs.clone(), self.style_components.clone(), None, None,
                 Some(Rc::new(browser_tracing::TracingProvider)),
+                Rc::new(icu_text::UnicodeProvider),
             )),
             style_inputs,
             document,

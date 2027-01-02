@@ -10,7 +10,6 @@ inspector = ["resolver/inspector"]
 container_query = { path = "../container/container_query" }
 style_variables = { path = "../style_variables" }
 style_values = { path = "../../base/style_values" }
-weborigin = { path = "../../base/weborigin" }
 gfx = { path = "../../base/gfx" }
 style_model = { path = "../style_model" }
 style_parser = { path = "../style_parser" }
@@ -25,17 +24,17 @@ resolver = { path = "../resolve/resolver" }
 trace_event = { path = "../../base/trace_event" }
 foundation = { path = "../../base/foundation" }
 layout_style = { path = "../../layout/layout_style" }
-paint_input_types = { path = "../../layout/paint_input_types" }
 font_contracts = { path = "../../text/font_contracts" }
 # CSSAnimations::CalculateAnimationUpdate publishes values for the frame.
 css_animation_update = { path = "../../animation/css/css_animation_update" }
 
 style_contracts = { path = "../../dom/style_contracts" }
 cssom = { path = "../../dom/cssom" }
-layout_style_paint = { path = "../../layout/layout_style_paint" }
-url = "2"
 
 [dev-dependencies]
+weborigin = { path = "../../base/weborigin" }
+icu_text = { path = "../../base/icu/icu_text" }
+layout_style_paint = { path = "../../layout/layout_style_paint" }
 dom = { package = "dom_node", path = "../../dom/dom_node" }
 font_engine = { path = "../../text/font_engine" }
 html_parser = { path = "../../loader/loading/document/parser/html_parser" }

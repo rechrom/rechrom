@@ -434,7 +434,7 @@ fn canonical_inherited_reference_keeps_originating_scope_across_shadow_root() {
         let own_id = document.Node(own).Id();
         let inherited_id = document.Node(inherited).Id();
         let shadow_scope = document.SVGResourceScope(own);
-        let mut style_engine = style::StyleEngine::for_document(&owner, Default::default(), Default::default());
+        let mut style_engine = style::StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
         style_engine
             .RecalcStyleForDocument(&mut owner)
             .unwrap();
@@ -586,7 +586,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_clip_resource() {
             ..Default::default()
         }]
         .into();
-        let mut styles = style::StyleEngine::for_document(&owner, Default::default(), Default::default());
+        let mut styles = style::StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
         styles
             .RecalcStyleForDocument(&mut owner)
             .unwrap();
@@ -776,7 +776,7 @@ mod resource_filter_data {
             viewport_height: 240.,
             ..Default::default()
         });
-        let mut style = style::StyleEngine::for_document(owner, inputs, Default::default());
+        let mut style = style::StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), owner, inputs, Default::default());
         style.RecalcStyleForDocument(owner).unwrap();
         let registry = browser::CreateLayoutRegistry();
         let mut layout = LayoutEngine::new(&registry);

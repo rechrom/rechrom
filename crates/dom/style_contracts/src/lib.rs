@@ -4,7 +4,6 @@
 #![feature(allocator_api)]
 
 mod dirty_flags;
-pub mod document_base_url;
 pub mod html_parser_idioms;
 pub mod node_handle;
 mod resolved_style;

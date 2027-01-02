@@ -425,7 +425,7 @@ pub mod values {
         ScrollbarColors, ScrollbarPartState, ScrollbarThemeMetrics,
     };
     // Read by dom (LayoutTreeBuilder style and resource bindings).
-    pub use layout_style_paint::style_paint_values::StyleColor;
+    pub use layout_style_paint::style_paint_values::{ComputeGeneratedImageShader, StyleColor};
     pub use layout_base::internal::form_control_types::FormControlType;
     pub use layout_base::style_projection::{ProjectListMarkerImage, StyleResourceBindings};
     // Read by browser (fragmentation in layout tests).

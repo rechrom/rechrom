@@ -79,7 +79,7 @@ fn omitted_grid_names_reach_canonical_computed_style_positions_after_substitutio
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner =
         html_parser::html_parser::ParseHTML("<div id=g style='--area:zone;grid-area:var(--area)'></div>");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine
         .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])
         .unwrap();

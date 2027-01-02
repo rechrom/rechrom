@@ -10,9 +10,14 @@ pub enum PseudoContent {
     /// Ordered content retained until the selected inline factory creates
     /// the LayoutCounter. Values depend on the whole attached document.
     Counter(Persistent<layout_style::style::content_data::CounterContentData>),
+    /// The retained computed style owns the gradient. A change of currentColor
+    /// can invalidate the image even when the CSS image identity is unchanged.
+    GeneratedImage {
+        style_image: *mut layout_style::style::style_image::StyleImage,
+        current_color: Option<foundation::Color>,
+    },
     Image {
         resource_id: u64,
-        shader: Option<std::sync::Arc<paint_input_types::paint_input::PaintShader>>,
         natural_width: Option<f64>,
         natural_height: Option<f64>,
         resolution_scale: f64,
@@ -35,9 +40,18 @@ impl PartialEq for PseudoContent {
                         .is_some_and(|(a, b)| a.EqualsCounter(b))
             }
             (
+                Self::GeneratedImage {
+                    style_image: a,
+                    current_color: a_color,
+                },
+                Self::GeneratedImage {
+                    style_image: b,
+                    current_color: b_color,
+                },
+            ) => std::ptr::eq(*a, *b) && a_color == b_color,
+            (
                 Self::Image {
                     resource_id: a_id,
-                    shader: a_shader,
                     natural_width: a_width,
                     natural_height: a_height,
                     resolution_scale: a_scale,
@@ -46,7 +60,6 @@ impl PartialEq for PseudoContent {
                 },
                 Self::Image {
                     resource_id: b_id,
-                    shader: b_shader,
                     natural_width: b_width,
                     natural_height: b_height,
                     resolution_scale: b_scale,
@@ -55,7 +68,6 @@ impl PartialEq for PseudoContent {
                 },
             ) => {
                 a_id == b_id
-                    && a_shader == b_shader
                     && a_width == b_width
                     && a_height == b_height
                     && a_scale == b_scale

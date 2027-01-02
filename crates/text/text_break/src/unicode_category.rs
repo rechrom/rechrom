@@ -3,7 +3,7 @@
 // The Unicode General_Category that HarfBuzz's default unicode functions
 // report (hb_unicode_general_category), read from ICU4X's compiled UCD data.
 // The CharCategory definition and bit masks belong to //src/foundation.
-use foundation::unicode::{self, CharCategory};
+use icu_text::unicode::{self, CharCategory};
 use icu_properties::props::GeneralCategory;
 use icu_properties::CodePointMapData;
 

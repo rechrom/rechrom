@@ -277,8 +277,8 @@ impl MarkerList {
                     let remove=if marker_mutation==dom_values::editing_marker_scope::MarkerMutationKind::SuggestionReplacement{
                         a<offset+old && b>offset && !(a<=offset && b>=offset+old)
                     }else if offset<b && offset+old>a {true}
-                    else if new>0 && offset==b {foundation::unicode::IsAlphanumeric(CodePointAt(text,offset) as i32)}
-                    else if new>0 && offset==a {foundation::unicode::IsAlphanumeric(CodePointAt(text,offset+new-1) as i32)}
+                    else if new>0 && offset==b {icu_text::unicode::IsAlphanumeric(CodePointAt(text,offset) as i32)}
+                    else if new>0 && offset==a {icu_text::unicode::IsAlphanumeric(CodePointAt(text,offset+new-1) as i32)}
                     else {false};
                     if remove {changed=true;return false;}
                 }

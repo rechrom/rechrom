@@ -24,7 +24,6 @@ font_contracts = { path = "../../../text/font_contracts" }
 text_properties = { path = "../../../text/text_properties" }
 foundation = { path = "../../../base/foundation" }
 layout_style = { path = "../../../layout/layout_style" }
-layout_style_paint = { path = "../../../layout/layout_style_paint" }
 style_model = { path = "../../style_model" }
 matching = { path = "../../matching/matching" }
 style_parser = { path = "../../style_parser" }

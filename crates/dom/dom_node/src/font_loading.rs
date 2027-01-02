@@ -481,7 +481,7 @@ impl FontFaceSet {
         // Only descriptor reads occur while the lists are borrowed. Preserve
         // the first winning group on ties, including overlapping weight ranges.
         for face in css.faces.iter().chain(&script.faces) {
-            if !EqualAtomicFamilyName(&face.family.borrow(), family) {
+            if !EqualAtomicFamilyName(&icu_text::UnicodeProvider, &face.family.borrow(), family) {
                 continue;
             }
             let key = (

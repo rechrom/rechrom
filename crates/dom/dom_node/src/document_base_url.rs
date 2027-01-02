@@ -7,13 +7,84 @@ use crate::{
 };
 use weborigin::content_security_policy::*;
 use std::rc::Rc;
-pub use style_contracts::document_base_url::DocumentURLValue;
+use std::ops::Deref;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentURLValue {
+    serialized: Rc<str>,
+    parsed: Option<url::Url>,
+}
+impl DocumentURLValue {
+    pub fn Empty() -> Rc<Self> {
+        Rc::new(Self {
+            serialized: Rc::from(""),
+            parsed: None,
+        })
+    }
+    pub fn Parsed(url: url::Url) -> Rc<Self> {
+        Rc::new(Self {
+            serialized: Rc::from(url.as_str()),
+            parsed: Some(url),
+        })
+    }
+    pub fn Absolute(value: &str) -> Rc<Self> {
+        match url::Url::parse(value) {
+            Ok(url) => Self::Parsed(url),
+            Err(_) => Rc::new(Self {
+                serialized: Rc::from(value),
+                parsed: None,
+            }),
+        }
+    }
+    pub fn Resolve(base: &Self, value: &str) -> Rc<Self> {
+        match base.CompleteURL(value) {
+            Some(url) => Self::Parsed(url),
+            None => Self::Absolute(value),
+        }
+    }
+    pub fn AsStr(&self) -> &str {
+        &self.serialized
+    }
+    pub fn IsValid(&self) -> bool {
+        self.parsed.is_some()
+    }
+    pub fn ParsedURL(&self) -> Option<&url::Url> {
+        self.parsed.as_ref()
+    }
+    pub fn IsEmpty(&self) -> bool {
+        self.serialized.is_empty()
+    }
+    pub fn CompleteURL(&self, value: &str) -> Option<url::Url> {
+        self.parsed.as_ref().map_or_else(
+            || url::Url::parse(value).ok(),
+            |base| {
+                if value.is_empty() {
+                    Some(base.clone())
+                } else {
+                    base.join(value).ok()
+                }
+            },
+        )
+    }
+    pub fn IsDisallowedBaseScheme(&self) -> Option<&'static str> {
+        match self.parsed.as_ref()?.scheme() {
+            "data" => Some("data"),
+            "javascript" => Some("javascript"),
+            _ => None,
+        }
+    }
+}
+impl Deref for DocumentURLValue {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.AsStr()
+    }
+}
 #[derive(Clone, Debug)]
 pub struct BaseURLChanged {
     pub value: Rc<DocumentURLValue>,
 }
-#[derive(Default)]
 pub(super) struct DocumentBaseURL {
+    pub provider: Rc<dyn foundation::url_provider::IURLProvider>,
     revision: u64,
     has_href: bool,
     pub base: Option<Rc<DocumentURLValue>>,
@@ -22,6 +93,21 @@ pub(super) struct DocumentBaseURL {
     changes: Vec<BaseURLChanged>,
     disallowed_schemes: Vec<&'static str>,
 }
+impl Default for DocumentBaseURL {
+    fn default() -> Self {
+        Self {
+            provider: Rc::new(weborigin::URLProvider),
+            revision: 0,
+            has_href: false,
+            base: None,
+            element: None,
+            override_: None,
+            changes: Vec::new(),
+            disallowed_schemes: Vec::new(),
+        }
+    }
+}
+
 impl PersistentDocument {
     /// Element.cc:11644-11657. URL parsing crosses from WTF-16 into the URL
     /// Standard's scalar-value input; the attribute's original UTF-16 owner is

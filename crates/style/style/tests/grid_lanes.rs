@@ -28,7 +28,7 @@ fn style_engine_grid_lanes_exposure_keeps_stable_grid_fields_and_computed_style_
           <div id=legacy style="display:inline-grid; display:inline-grid-lanes"></div>
         </div>"#,
     );
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine
         .UpdateWith(&mut owner, &MediaValuesCachedData::default(), &[])
         .unwrap();

@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+icu_text = { path = "../../../base/icu/icu_text" }
 interaction_input = { path = "../../interaction_input" }
 interaction_output = { path = "../../interaction_output" }
 foundation = { path = "../../../base/foundation" }

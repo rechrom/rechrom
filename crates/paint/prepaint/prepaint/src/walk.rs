@@ -760,7 +760,7 @@ struct VisitResult {
 /// (`style.HasOutline()` with the painter's
 /// `VisitedDependentColor(GetCSSPropertyOutlineColor())`).
 fn HasPaintedOutline(style: &ComputedStyle) -> bool {
-    use layout_style_paint::visited_dependent_color::{VisitedDependentColorFast, ColorLonghand};
+    use layout_style::style::visited_dependent_color::{VisitedDependentColorFast, ColorLonghand};
     style.OutlineStyle() != style_values::EBorderStyle::kNone
         && *style.OutlineWidth() as f64 > 0.0
         && VisitedDependentColorFast(style, ColorLonghand::kOutlineColor).Alpha() > 0.0

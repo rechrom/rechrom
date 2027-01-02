@@ -119,7 +119,7 @@ pub(crate) fn ComputeSerializationValue(
                     css_values::CSSUnparsedDeclarationValue {
                         data: data.clone(),
                         mode: state.GetParserMode(),
-                        base_url: css_values::KURL::Null,
+                        base_url: Default::default(),
                         resource_fetch_restriction:
                             crate::css_resource_fetch_restriction::ResourceFetchRestriction::kNone,
                     },

@@ -7,7 +7,7 @@ use style::{
 #[test]
 fn mutation_rebuilds_current_typed_owner_from_utf16_source() {
     let css = "/* 😀 */ .first{color:red}.last{background:url(icon.svg)}";
-    let mut sheet = ParseCSSWithBase(css, "https://example.test/css/site.css");
+    let mut sheet = ParseCSSWithBase(std::rc::Rc::new(weborigin::URLProvider), css, "https://example.test/css/site.css");
     sheet.SetLinkMetadata(73, false, false, "theme".to_owned(), "screen".to_owned());
 
     let inserted = InsertCSSStyleSheetRule(&sheet, 1, ".middle{width:7px}")
@@ -40,7 +40,7 @@ fn mutation_rebuilds_current_typed_owner_from_utf16_source() {
 
 #[test]
 fn mutation_rejects_non_rule_and_range_errors() {
-    let sheet = ParseCSS(".first{color:red}");
+    let sheet = ParseCSS(std::rc::Rc::new(weborigin::URLProvider), ".first{color:red}");
     assert_eq!(
         InsertCSSStyleSheetRule(&sheet, 2, ".last{color:blue}").unwrap_err(),
         CSSStyleSheetRuleMutationError::IndexSize

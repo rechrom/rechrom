@@ -1,3 +1,4 @@
+use crate::testing::StyleEngineTesting as _;
 use crate::{
     media_queries::MediaValuesCachedData, ParseCSS, ParseUserAgentCSSWithRole, StyleEngine,
 };
@@ -41,7 +42,7 @@ fn svg_hints_survive_production_inheritance_cascade_and_mutation() {
     );
     owner
         .GetDocumentMut()
-        .AppendStyleSheet(ParseCSS("#author { fill:blue; stroke-width:4 }"));
+        .AppendStyleSheet(ParseCSS(std::rc::Rc::new(weborigin::URLProvider), "#author { fill:blue; stroke-width:4 }"));
     let namespaced = node(&owner, "namespaced");
     owner.GetDocumentMut().SetAttribute(
         namespaced,
@@ -66,7 +67,7 @@ fn svg_hints_survive_production_inheritance_cascade_and_mutation() {
         viewport_height: 600.0,
         ..Default::default()
     };
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media, &ua).unwrap();
     assert!(computed_style(&owner, "inherited").FillPaint().IsNone());
     assert!(computed_style(&owner, "inherited")
@@ -159,7 +160,7 @@ fn svg_geometry_hints_reach_computed_style_cascade_without_overriding_css_auto_o
     );
     owner
         .GetDocumentMut()
-        .AppendStyleSheet(crate::ParseCSS("#zero { x:0; y:0; width:0; height:auto }"));
+        .AppendStyleSheet(crate::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), "#zero { x:0; y:0; width:0; height:auto }"));
     let media = crate::media_queries::MediaValuesCachedData {
         media_type: foundation::String::from("screen"),
         viewport_width: 800.,
@@ -167,7 +168,7 @@ fn svg_geometry_hints_reach_computed_style_cascade_without_overriding_css_auto_o
         em_size: 16.,
         ..Default::default()
     };
-    let mut engine = crate::StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = crate::StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media, &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),

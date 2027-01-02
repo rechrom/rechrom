@@ -733,7 +733,7 @@ fn inherited_paint_only_color_change_repaints_existing_text_child() {
             .Succeeded());
         page.AddParsedStyleSheet(
             document_resources::CSSOMMutation {
-                style_sheet: style::ParseCSS(":root { --nested-color:#000000 }"),
+                style_sheet: style::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), ":root { --nested-color:#000000 }"),
                 base_url: "https://page.test/late.css".into(),
             },
         )
@@ -794,7 +794,7 @@ fn hydration_replacement_retires_old_text_fragments_before_late_style() {
             .unwrap()
             .Succeeded());
         page.RunTask().unwrap();
-        let mut late = style::ParseCSS("#parent { color:#000000 }");
+        let mut late = style::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), "#parent { color:#000000 }");
         late.SetLinkMetadata(
             edit_id(&page, "late-style-owner"),
             false,

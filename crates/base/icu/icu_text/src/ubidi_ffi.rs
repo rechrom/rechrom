@@ -267,6 +267,11 @@ pub unsafe fn uscript_getShortName(script: i32) -> *const c_char {
 // ---------------------------------------------------------------------------
 // ustring.h case mapping
 
+pub(crate) fn fold_utf16(source: &[u16]) -> Vec<u16> {
+    let mapper = CaseMapper::new();
+    ustring::map_utf16(source, |run, out| out.push_str(&mapper.fold_string(run)))
+}
+
 /// `u_strFoldCase` with U_FOLD_CASE_DEFAULT (full, locale-independent folding).
 pub unsafe fn u_strFoldCase(
     destination: *mut u16,
@@ -284,8 +289,7 @@ pub unsafe fn u_strFoldCase(
         return 0;
     };
     assert_eq!(options, 0, "only U_FOLD_CASE_DEFAULT is supported");
-    let mapper = CaseMapper::new();
-    let folded = ustring::map_utf16(source, |run, out| out.push_str(&mapper.fold_string(run)));
+    let folded = fold_utf16(source);
     ustring::output(&folded, destination, capacity, status)
 }
 
@@ -334,9 +338,7 @@ pub unsafe fn u_memcasecmp(first: *const u16, second: *const u16, length: i32, o
             std::slice::from_raw_parts(second, length),
         )
     };
-    let mapper = CaseMapper::new();
-    let fold = |text: &[u16]| ustring::map_utf16(text, |run, out| out.push_str(&mapper.fold_string(run)));
-    let (first, second) = (fold(first), fold(second));
+    let (first, second) = (fold_utf16(first), fold_utf16(second));
     let first = ustring::code_points(&first).map(|(_, cp)| cp);
     let second = ustring::code_points(&second).map(|(_, cp)| cp);
     match first.cmp(second) {

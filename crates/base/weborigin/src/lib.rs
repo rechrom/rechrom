@@ -7,6 +7,8 @@ pub mod network_address_space;
 pub mod network_connection_type;
 pub mod network_content_type;
 pub mod referrer_policy;
+mod url_provider;
+pub use url_provider::URLProvider;
 pub mod security;
 pub mod url_escape;
 pub mod user_agent_metadata;

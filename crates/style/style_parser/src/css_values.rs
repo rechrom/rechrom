@@ -1818,7 +1818,7 @@ impl CSSVariableData {
 pub struct CSSUnparsedDeclarationValue {
     pub data: Rc<CSSVariableData>,
     pub mode: crate::css_parser_mode::CSSParserMode,
-    pub base_url: KURL,
+    pub base_url: crate::css_parser_context::CSSURLBase,
     pub resource_fetch_restriction: crate::css_resource_fetch_restriction::ResourceFetchRestriction,
 }
 impl CSSValueSubclass for CSSUnparsedDeclarationValue {
@@ -1866,12 +1866,12 @@ impl CSSValueSubclass for CSSPendingSubstitutionValue {
     }
 }
 pub fn unparsed(data: CSSVariableData, mode: crate::css_parser_mode::CSSParserMode) -> ValueRef {
-    unparsed_with_base(data, mode, KURL::Null)
+    unparsed_with_base(data, mode, Default::default())
 }
 pub fn unparsed_with_base(
     data: CSSVariableData,
     mode: crate::css_parser_mode::CSSParserMode,
-    base_url: KURL,
+    base_url: crate::css_parser_context::CSSURLBase,
 ) -> ValueRef {
     unparsed_with_context(
         data,
@@ -1883,7 +1883,7 @@ pub fn unparsed_with_base(
 pub fn unparsed_with_context(
     data: CSSVariableData,
     mode: crate::css_parser_mode::CSSParserMode,
-    base_url: KURL,
+    base_url: crate::css_parser_context::CSSURLBase,
     resource_fetch_restriction: crate::css_resource_fetch_restriction::ResourceFetchRestriction,
 ) -> ValueRef {
     unparsed_with_context_in(data, mode, base_url, resource_fetch_restriction, &Default::default())
@@ -1892,7 +1892,7 @@ pub fn unparsed_with_context(
 pub fn unparsed_with_context_in(
     data: CSSVariableData,
     mode: crate::css_parser_mode::CSSParserMode,
-    base_url: KURL,
+    base_url: crate::css_parser_context::CSSURLBase,
     resource_fetch_restriction: crate::css_resource_fetch_restriction::ResourceFetchRestriction,
     owner: &MemoryAllocator,
 ) -> ValueRef {

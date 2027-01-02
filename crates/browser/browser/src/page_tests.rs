@@ -1492,7 +1492,7 @@ fn without_javascript(mode: &str) {
             .unwrap();
     } else {
         page.AddParsedStyleSheet(document_resources::CSSOMMutation {
-            style_sheet: style::ParseCSS("body{margin:0;background:white}#box{width:30px;height:10px;background:#2458a6}"),base_url:String::new()
+            style_sheet: style::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), "body{margin:0;background:white}#box{width:30px;height:10px;background:#2458a6}"),base_url:String::new()
         }).unwrap();
         page.ApplyDOMMutation(
             dom::dom_mutation::DOMMutation {

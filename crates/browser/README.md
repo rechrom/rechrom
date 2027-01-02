@@ -1042,7 +1042,7 @@ Implementations still have to supply compatible fragments, cursors and
 other result types. Queries that compute lists can allocate, and mutating
 an artifact shared with an older frame can trigger copy-on-write.
 
-Construct each document with `StyleEngine::new(source, inputs, components, metrics, measurement, tracing)`.
+Construct each document with `StyleEngine::new(source, inputs, components, metrics, measurement, tracing, unicode)`.
 The browser supplies `Some(Rc::new(browser_tracing::TracingProvider))` for
 the main document, its replacements, isolated SVG and staging documents.
 A standalone engine can pass `None` to suppress tracing for its own calls.
@@ -1065,7 +1065,7 @@ fn with_sheets(
         ..StyleComponents::default()
     };
     let source = Rc::downgrade(document.arena());
-    StyleEngine::new(source, inputs, components, None, None, None)
+    StyleEngine::new(source, inputs, components, None, None, None, Rc::new(icu_text::UnicodeProvider))
 }
 ```
 
@@ -1843,6 +1843,7 @@ let style = browser::assemble_style(document.arena(), Rc::new(|owner, bindings| 
         Some(metrics),
         None,
         None,
+        Rc::new(icu_text::UnicodeProvider),
     )))
 }));
 let rendering = browser::PageRendering::new(

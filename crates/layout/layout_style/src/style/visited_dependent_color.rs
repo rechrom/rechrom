@@ -17,10 +17,10 @@
 
 #![allow(non_snake_case)]
 
-use foundation::{Color};
+use foundation::Color;
 use style_values::{EBorderStyle, EInsideLink};
-use layout_style::css::style_color::StyleColor;
-use layout_style::style::computed_style::ComputedStyle;
+use crate::css::style_color::StyleColor;
+use crate::style::computed_style::ComputedStyle;
 
 /// The color longhands whose `ColorIncludingFallback` painters reach through
 /// `ComputedStyle::VisitedDependentColor`. Each unvisited property names its

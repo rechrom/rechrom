@@ -71,6 +71,7 @@ pub mod engine;
 pub use engine as document_style_engine;
 /// Instances and scoped inputs for assembling the built-in StyleEngine.
 pub mod embedder {
+    pub use foundation::{unicode::IUnicodeProvider, url_provider::IURLProvider};
     pub use trace_event::{ITracingProvider, ISpanWriter, Recording, EventData};
     pub use crate::engine::{IStyleEnvironment, StyleEnvironment, StyleEnvironmentDirty, IStyleDocumentObserver};
     pub use layout_style::style::page_style::{IPageStyleResolver, PageMarginSlot, PageMarginsStyle};

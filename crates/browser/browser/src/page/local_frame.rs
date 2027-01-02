@@ -1,6 +1,7 @@
 //! The main LocalFrame owns the Page's hierarchy of nested browsing contexts.
 //! Source frame.cc:520-560,591-641;
 //! web_local_frame_impl.cc:2391-2517; local_frame.cc:425-507.
+use weborigin::referrer_policy::GenerateReferrer as _;
 use super::*;
 use dom::{
     content_frames::{ContentFrameSource, ContentFrameState},

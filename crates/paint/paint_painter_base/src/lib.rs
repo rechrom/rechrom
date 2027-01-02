@@ -57,7 +57,7 @@ pub use painter_registry::PainterRegistry;
 
 /// ComputedStyle::VisitedDependentColor for the color longhands painters
 /// read from `PaintObject::Style()` (core/style/computed_style.cc:2509-2563).
-pub use layout_style_paint::visited_dependent_color;
+pub use layout_style::style::visited_dependent_color;
 
 /// The paint values painters name together (the former
 /// `paint_record::paint_engine` topic).

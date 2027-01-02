@@ -16,6 +16,8 @@ layout_geometry = { path = "../../layout_geometry" }
 layout_style = { path = "../../layout_style" }
 
 [dev-dependencies]
+weborigin = { path = "../../../base/weborigin" }
+icu_text = { path = "../../../base/icu/icu_text" }
 dom = { path = "../../../dom/dom" }
 html_parser = { path = "../../../loader/loading/document/parser/html_parser" }
 cssom = { path = "../../../dom/cssom" }

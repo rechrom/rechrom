@@ -2426,7 +2426,7 @@ impl PersistentDocument {
                         .FindAttribute("accesskey")
                         .is_some_and(|attribute| {
                             foundation::String::from(attribute.value.as_str())
-                                .DeprecatedEqualIgnoringCase(key)
+                                .DeprecatedEqualIgnoringCase(&icu_text::UnicodeProvider, key)
                         })
                     {
                         *result = Some(node);
@@ -11195,7 +11195,8 @@ impl PersistentDocument {
             },
             StyleURLs {
                 document: self.DocumentURL(),
-                base: self.base_url.base.as_deref(),
+                base: self.base_url.base.as_deref().map(|base| base.AsStr()),
+                provider: &self.base_url.provider,
                 revision: self.BaseURLRevision(),
             },
             self.native_execution_context_lifetime.BorrowHandle(),

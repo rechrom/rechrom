@@ -195,6 +195,7 @@ fn traced_style(
         let style = crate::StyleEngine::new(
             source, bindings.environment.clone(), components.clone(),
             metrics, measurement, None,
+            Rc::new(icu_text::UnicodeProvider),
         );
         Rc::new(RefCell::new(Traced(style, calls.clone())))
     }))

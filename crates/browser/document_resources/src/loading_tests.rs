@@ -520,6 +520,7 @@ fn font_fallback_progresses_one_poll_pass_at_a_time_and_keeps_failure_callbacks(
     crate::frame_fetch_context::InstallFrameFetchSecurity(&fetcher, document);
     // Compiled font sources already carry the stylesheet's base URL.
     let sheet = style::ParseCSSWithBase(
+        std::rc::Rc::new(weborigin::URLProvider),
         "@font-face { font-family: X; src: url(a.ttf),url(b.ttf); }",
         "https://fonts.test/",
     );

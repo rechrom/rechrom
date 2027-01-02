@@ -13,4 +13,3 @@ foundation = { path = "../../../base/foundation" }
 gfx = { path = "../../../base/gfx" }
 layout_style = { path = "../../../layout/layout_style" }
 text_properties = { path = "../../../text/text_properties" }
-url = "2"

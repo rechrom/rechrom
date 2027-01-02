@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+foundation = { path = "../../foundation" }
 icu_casemap = "2"
 icu_locale_core = "2"
 # Decomposition queries normalize one UTF-8 scalar.

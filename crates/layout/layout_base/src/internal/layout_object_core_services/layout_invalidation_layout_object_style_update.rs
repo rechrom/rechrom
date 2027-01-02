@@ -223,7 +223,7 @@ impl LayoutObject {
         // view_painter.cc:135-147). The object's own kStyle invalidation
         // alone reaches only the LayoutView client.
         if difference.NeedsNormalPaintInvalidation() && !old_style.is_null() {
-            use layout_style_paint::visited_dependent_color::{
+            use layout_style::style::visited_dependent_color::{
                 ColorLonghand, VisitedDependentColor,
             };
             let old = unsafe { &*old_style };

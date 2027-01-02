@@ -28,7 +28,7 @@ fn computed_style<'a>(owner: &'a dom::DOM, id: &str) -> &'a ComputedStyle {
     }
 }
 fn update(owner: &mut dom::DOM) {
-    let mut engine = StyleEngine::for_document(owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), owner, Default::default(), Default::default());
     engine
         .UpdateWith(owner, &MediaValuesCachedData::default(), &[])
         .unwrap();

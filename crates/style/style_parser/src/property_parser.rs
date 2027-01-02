@@ -323,7 +323,7 @@ pub fn ParsePropertyWithContextIn(
         let value = values::unparsed_with_context_in(
             data,
             mode,
-            context.BaseURL().clone(),
+            context.URLBase().clone(),
             context.ResourceFetchRestriction(),
             owner,
         );
@@ -422,7 +422,7 @@ pub fn ParseCustomPropertyWithContext(
         important,
         context.Mode(),
         false,
-        context.BaseURL().clone(),
+        context.URLBase().clone(),
         context.ResourceFetchRestriction(),
     )
 }
@@ -447,7 +447,7 @@ pub fn ParseCustomPropertyWithArgumentGrammar(
         important,
         mode,
         argument_grammar,
-        values::KURL::Null,
+        Default::default(),
         crate::css_resource_fetch_restriction::ResourceFetchRestriction::kNone,
     )
 }
@@ -458,7 +458,7 @@ fn ParseCustomPropertyWithArgumentGrammarAndBase(
     important: bool,
     mode: CSSParserMode,
     argument_grammar: bool,
-    base_url: values::KURL,
+    base_url: crate::css_parser_context::CSSURLBase,
     restriction: crate::css_resource_fetch_restriction::ResourceFetchRestriction,
 ) -> Result<PropertyValue, PropertyParseError> {
     if !name.starts_with("--") || name.chars().count() < 3 {
@@ -935,7 +935,7 @@ pub fn ParsePropertyTokensWithBase(
     unresolved: CSSPropertyID,
     data: &values::CSSVariableData,
     mode: CSSParserMode,
-    base_url: values::KURL,
+    base_url: crate::css_parser_context::CSSURLBase,
 ) -> Result<Vec<PropertyValue>, PropertyParseError> {
     let context = CSSParserContext::new(
         base_url,

@@ -456,6 +456,7 @@ dependencies = [
  "gfx",
  "html_parser",
  "icu",
+ "icu_text",
  "image_decoders",
  "image_resource",
  "interaction",
@@ -757,9 +758,7 @@ dependencies = [
  "gfx",
  "interpolation",
  "layout_style",
- "layout_style_paint",
  "matching",
- "paint_input_types",
  "style_builder",
  "style_computed",
  "style_contracts",
@@ -1692,6 +1691,7 @@ dependencies = [
  "document",
  "dom",
  "font_engine",
+ "icu_text",
  "layout",
  "memory_allocator",
  "paint_skia",
@@ -1730,6 +1730,7 @@ dependencies = [
  "foundation",
  "gfx",
  "html_parser",
+ "icu_text",
  "image_decoders",
  "image_resource",
  "layout",
@@ -1852,12 +1853,14 @@ dependencies = [
  "foundation",
  "getrandom 0.4.3",
  "html_parser",
+ "icu_text",
  "image_resource",
  "layout",
  "layout_style",
  "style",
  "style_values",
  "text_break",
+ "weborigin",
 ]
 
 [[package]]
@@ -1873,6 +1876,7 @@ dependencies = [
  "font_contracts",
  "foundation",
  "gfx",
+ "icu_text",
  "image_resource",
  "intersection_observer",
  "layout",
@@ -2230,6 +2234,7 @@ version = "0.0.1"
 dependencies = [
  "fileapi",
  "foundation",
+ "icu_text",
  "interaction_output",
 ]
 
@@ -2344,6 +2349,7 @@ name = "font_contracts"
 version = "0.0.1"
 dependencies = [
  "foundation",
+ "icu_text",
  "memory_allocator",
  "text_properties",
 ]
@@ -2457,7 +2463,6 @@ version = "0.0.1"
 dependencies = [
  "base_containers",
  "gfx",
- "icu_text",
  "memory_allocator",
  "smallvec",
  "trace_event",
@@ -3439,6 +3444,7 @@ checksum = "ae293c039020f9ec10710af98d29ce6aa2051486638b49c9a6409f3b4a9e98ad"
 name = "icu_text"
 version = "0.0.1"
 dependencies = [
+ "foundation",
  "icu_casemap",
  "icu_locale_core",
  "icu_normalizer",
@@ -3828,6 +3834,7 @@ dependencies = [
  "font_engine",
  "foundation",
  "gfx",
+ "icu_text",
  "interaction_event_dispatch",
  "interaction_focus",
  "interaction_hit_testing",
@@ -4044,6 +4051,7 @@ dependencies = [
  "fileapi",
  "foundation",
  "gfx",
+ "icu_text",
  "interaction_autoscroll",
  "interaction_cursor",
  "interaction_default",
@@ -4183,6 +4191,7 @@ version = "0.0.1"
 dependencies = [
  "foundation",
  "icu",
+ "icu_text",
  "interaction_input",
  "interaction_output",
 ]
@@ -7182,7 +7191,6 @@ dependencies = [
  "html_parser",
  "icu_break",
  "layout_style",
- "layout_style_paint",
  "matching",
  "memory_allocator",
  "style_builder",
@@ -7689,7 +7697,6 @@ version = "0.0.1"
 dependencies = [
  "cssom",
  "dom_node",
- "dom_values",
  "foundation",
  "html_parser",
  "layout_style",
@@ -7893,6 +7900,7 @@ name = "smart_replace"
 version = "0.0.1"
 dependencies = [
  "foundation",
+ "icu_text",
  "interaction_editing_core",
 ]
 
@@ -8093,13 +8101,13 @@ dependencies = [
  "foundation",
  "gfx",
  "html_parser",
+ "icu_text",
  "image_resource",
  "invalidator",
  "layout",
  "layout_style",
  "layout_style_paint",
  "matching",
- "paint_input_types",
  "recalc",
  "resolver",
  "sheet_update",
@@ -8112,7 +8120,6 @@ dependencies = [
  "style_values",
  "style_variables",
  "trace_event",
- "url",
  "weborigin",
 ]
 
@@ -8129,7 +8136,6 @@ dependencies = [
  "style_parser",
  "style_values",
  "text_properties",
- "url",
 ]
 
 [[package]]
@@ -8176,10 +8182,8 @@ dependencies = [
  "image_resource",
  "layout_style",
  "memory_allocator",
- "paint_input_types",
  "style_parser",
  "style_values",
- "url",
 ]
 
 [[package]]
@@ -8216,7 +8220,6 @@ dependencies = [
  "memory_allocator",
  "style_model",
  "style_values",
- "url",
  "weborigin",
 ]
 
@@ -8226,6 +8229,7 @@ version = "0.0.1"
 dependencies = [
  "cssom",
  "foundation",
+ "icu_text",
  "layout_style",
  "memory_allocator",
  "style_contracts",
@@ -8234,7 +8238,6 @@ dependencies = [
  "style_parser",
  "style_values",
  "trace_event",
- "url",
  "weborigin",
 ]
 
@@ -8518,6 +8521,7 @@ dependencies = [
  "foundation",
  "gfx",
  "html_parser",
+ "icu_text",
  "layout_base",
  "layout_geometry",
  "layout_style",
@@ -8525,6 +8529,7 @@ dependencies = [
  "style_values",
  "table_row",
  "table_section",
+ "weborigin",
 ]
 
 [[package]]
@@ -8653,7 +8658,6 @@ name = "text_properties"
 version = "0.0.1"
 dependencies = [
  "foundation",
- "icu_properties",
 ]
 
 [[package]]
@@ -9683,6 +9687,7 @@ name = "weborigin"
 version = "0.0.1"
 dependencies = [
  "foundation",
+ "icu_text",
  "url",
 ]
 
@@ -9908,6 +9913,7 @@ name = "word_navigation"
 version = "0.0.1"
 dependencies = [
  "foundation",
+ "icu_text",
  "interaction_editing_core",
 ]
 

@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+icu_text = { path = "../../base/icu/icu_text" }
 sha2 = "0.10"
 browser_inspection = { path = "../inspection", optional = true }
 platform = { path = "../../platform/platform" }

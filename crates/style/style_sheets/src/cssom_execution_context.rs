@@ -23,7 +23,7 @@ pub struct DocumentCSSOMSource {
     detached: std::cell::Cell<bool>,
     retained: std::cell::RefCell<Option<DocumentCSSOMOwner>>,
     referrer_policy:
-        std::cell::RefCell<Option<weborigin::referrer_policy::ReferrerPolicyReadHandle>>,
+        std::cell::RefCell<Option<foundation::referrer_policy::ReferrerPolicyReadHandle>>,
 }
 pub struct DocumentCSSOMOwner {
     identity: style_contracts::Node,
@@ -119,7 +119,7 @@ impl DocumentCSSOMContext {
                 "property declaration retains its original ExecutionContext"
             );
         }
-        let context = CSSParserContext::FromMode(
+        let context = CSSParserContext::FromModeWithURLs(
             set.CssParserMode(),
             self.execution
                 .as_ref()
@@ -127,6 +127,7 @@ impl DocumentCSSOMContext {
                     context.GetSecureContextMode()
                 }),
             None,
+            self.ParserContext().URLBase().WithoutBase(),
         );
         CSSParserImpl::ParseValue(
             &mut set,
@@ -177,7 +178,7 @@ impl DocumentCSSOMSource {
     /// or a second copy of the execution-context referrer policy.
     pub fn BindReferrerPolicy(
         &self,
-        policy: weborigin::referrer_policy::ReferrerPolicyReadHandle,
+        policy: foundation::referrer_policy::ReferrerPolicyReadHandle,
     ) {
         assert!(
             !self.detached.get(),
@@ -272,14 +273,19 @@ impl DocumentCSSOMSource {
             let outgoing = if facts.opaque_origin {
                 String::from("")
             } else {
-                StrippedReferrer(urls.document)
+                urls.provider
+                    .StrippedReferrer(urls.document)
+                    .map_or_else(|| String::from(""), |url| String::FromUtf8(url.as_bytes()))
             };
             let snapshot = DocumentSnapshot {
                 document: owner.document.clone(),
-                base_url: SourceURL::Value(String::from_latin1_in(
-                    urls.base.map_or("", |url| url.AsStr()).as_bytes(),
-                    &document.StyleSheets().Allocators().strings,
-                )),
+                base_url: style_parser::css_parser_context::CSSURLBase::new(
+                    SourceURL::Value(String::FromUtf8In(
+                        urls.base.unwrap_or("").as_bytes(),
+                        &document.StyleSheets().Allocators().strings,
+                    )),
+                    urls.provider.clone(),
+                ),
                 in_quirks_mode,
                 is_html_document: document.Query(document.Root()).Has(StyleNodeState::InHTMLDocument),
                 referrer_policy: policy,

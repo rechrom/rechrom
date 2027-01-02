@@ -59,10 +59,10 @@ fn constructed_stylesheet_adoption_has_explicit_document_and_shadow_scope_owners
     document.AppendChild(document.Root(), host);
     let shadow = document.AttachShadowRoot(host, DOMShadowRootMode::kOpen);
 
-    let unattached = style::ParseCSS(".unattached{color:black}");
+    let unattached = style::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), ".unattached{color:black}");
     assert_eq!(document.StyleSheetTreeScope(&unattached), None);
 
-    let constructed = style::ParseCSS("@scope{.item{color:red}}");
+    let constructed = style::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), "@scope{.item{color:red}}");
     let identity = constructed.Identity();
     assert_eq!(
         document.RegisterConstructedStyleSheet(constructed).unwrap(),
@@ -115,7 +115,7 @@ fn constructed_stylesheet_adoption_has_explicit_document_and_shadow_scope_owners
         [identity]
     );
 
-    let ordinary = style::ParseCSS(".ordinary{color:blue}");
+    let ordinary = style::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), ".ordinary{color:blue}");
     let ordinary_identity = ordinary.Identity();
     document.AppendStyleSheet(ordinary);
     assert_eq!(
@@ -155,7 +155,7 @@ mod active_style_sheet_order {
     use dom::persistent_document::PersistentDocument;
 
     fn append_owned_sheet(document: &mut PersistentDocument, node: usize) -> u64 {
-        let mut sheet = style::ParseCSS(".item { color: red }");
+        let mut sheet = style::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), ".item { color: red }");
         sheet.owner_node_id = document.Node(node).Id();
         let identity = sheet.Identity();
         document.AppendStyleSheet(sheet);
@@ -286,18 +286,18 @@ mod active_style_sheet_order {
         document.AppendChild(root, last);
 
         let last_id = append_owned_sheet(document, last);
-        let injected_first = style::ParseCSS(".item { color: blue }");
+        let injected_first = style::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), ".item { color: blue }");
         let injected_first_id = injected_first.Identity();
         document.AppendStyleSheet(injected_first);
         let first_id = append_owned_sheet(document, first);
-        let injected_last = style::ParseCSS(".item { color: green }");
+        let injected_last = style::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), ".item { color: green }");
         let injected_last_id = injected_last.Identity();
         document.AppendStyleSheet(injected_last);
         let adopted_first = document
-            .RegisterConstructedStyleSheet(style::ParseCSS(".item { color: purple }"))
+            .RegisterConstructedStyleSheet(style::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), ".item { color: purple }"))
             .unwrap();
         let adopted_last = document
-            .RegisterConstructedStyleSheet(style::ParseCSS(".item { color: orange }"))
+            .RegisterConstructedStyleSheet(style::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), ".item { color: orange }"))
             .unwrap();
         document
             .SetAdoptedStyleSheets(root, vec![adopted_last, adopted_first, adopted_last])
@@ -344,7 +344,7 @@ mod active_style_sheet_order {
         let last_id = append_owned_sheet(document, last);
         let first_id = append_owned_sheet(document, first);
         let adopted = document
-            .RegisterConstructedStyleSheet(style::ParseCSS(".item { color: blue }"))
+            .RegisterConstructedStyleSheet(style::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), ".item { color: blue }"))
             .unwrap();
         document
             .SetAdoptedStyleSheets(shadow, vec![adopted])

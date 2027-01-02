@@ -273,7 +273,7 @@ impl FontQueryCollector {
                 };
                 *requested == weight
                     && *slant == italic
-                    && font_contracts::matching::EqualFamilyName(family, name)
+                    && font_contracts::matching::EqualFamilyName(&icu_text::UnicodeProvider, family, name)
                     && language == locale.get_or_init(|| description.LocaleOrDefault().Ascii())
                     && ids.iter().all(|id| unavailable_faces.contains(id))
             })

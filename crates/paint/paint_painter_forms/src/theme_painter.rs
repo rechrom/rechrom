@@ -21,7 +21,7 @@ use foundation::PhysicalDirection;
 use layout_style::style::appearance::AppearanceValue;
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style_paint::style_paint_values::ColorValue;
-use layout_style_paint::visited_dependent_color::{ColorLonghand, VisitedDependentColorFast};
+use layout_style::style::visited_dependent_color::{ColorLonghand, VisitedDependentColorFast};
 use paint_input_types::layout_input::{
     BorderLineStyle, FontSmoothing, Offset, PaintPathCommand, PaintPathVerb,
 };

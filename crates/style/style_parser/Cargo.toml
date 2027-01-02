@@ -6,12 +6,11 @@ edition = "2021"
 [dependencies]
 memory_allocator = { path = "../../base/memory_allocator" }
 style_values = { path = "../../base/style_values" }
-weborigin = { path = "../../base/weborigin" }
 gfx = { path = "../../base/gfx" }
 foundation = { path = "../../base/foundation" }
 layout_style = { path = "../../layout/layout_style" }
 style_model = { path = "../style_model" }
-url = "2"
 
 [dev-dependencies]
+weborigin = { path = "../../base/weborigin" }
 layout_base = { path = "../../layout/layout_base" }

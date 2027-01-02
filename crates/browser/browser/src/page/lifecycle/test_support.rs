@@ -305,12 +305,13 @@ pub(crate) fn FixtureStyleEngine(
                 let engine = if let Some(fonts) = fonts() {
                     let cache = Rc::new(std::cell::OnceCell::from(fonts));
                     style::StyleEngine::for_document_with_fonts(
+                        std::rc::Rc::new(icu_text::UnicodeProvider),
                         owner, inputs.clone(),
                         Rc::new(crate::FontMetricsEngine::new(cache.clone())),
                         Rc::new(crate::TextMeasurementEngine::new(cache)),
                     )
                 } else {
-                    style::StyleEngine::for_document(owner, inputs.clone(), Default::default())
+                    style::StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), owner, inputs.clone(), Default::default())
                 };
                 (Rc::new(RefCell::new(engine)), inputs)
             })
@@ -354,7 +355,7 @@ pub(crate) fn CreateStyleBindingsHost(
 ) -> DOMBindingsHost {
     let inputs = Rc::new(style::embedder::StyleEnvironment::default());
     inputs.SetMedia(environment);
-    let engine = style::StyleEngine::for_document(&*document.borrow(), inputs, Default::default());
+    let engine = style::StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &*document.borrow(), inputs, Default::default());
     let engine = RefCell::new(engine);
     DOMBindingsHost {
         update_style: Some(Box::new(move |node: dom::Node| {
@@ -1677,6 +1678,7 @@ mod style_tests {
             "<html><body><style>.old{font-size:20px;padding-left:3px}.new{font-size:30px;padding-left:7px}input:placeholder-shown{font-weight:600}input:not(:placeholder-shown){font-weight:800}</style><div id=box class=old></div><input id=search placeholder=search></body></html>",
         )));
         let sheet = style::ParseCSS(
+            std::rc::Rc::new(weborigin::URLProvider),
             ".old{font-size:20px;padding-left:3px}.new{font-size:30px;padding-left:7px}input:placeholder-shown{font-weight:600}input:not(:placeholder-shown){font-weight:800}",
         );
         document
@@ -1755,7 +1757,7 @@ mod measurement_tests {
         document
             .borrow_mut()
             .GetDocumentMut()
-            .AppendStyleSheet(style::ParseCSS(&CppReference("persistent-measurement.css")));
+            .AppendStyleSheet(style::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), &CppReference("persistent-measurement.css")));
         assert_eq!(
             results.lines().count(),
             36,

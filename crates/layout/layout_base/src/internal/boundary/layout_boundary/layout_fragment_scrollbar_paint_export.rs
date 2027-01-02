@@ -322,9 +322,9 @@ fn CustomScrollbarPartsPaint(scrollbar: &Scrollbar) -> Option<Arc<[crate::bounda
                 height: h,
             },
             background_color: layout_style_paint::style_paint_values::ColorValue(
-                layout_style_paint::visited_dependent_color::VisitedDependentColorFast(
+                layout_style::style::visited_dependent_color::VisitedDependentColorFast(
                     style,
-                    layout_style_paint::visited_dependent_color::ColorLonghand::kBackgroundColor,
+                    layout_style::style::visited_dependent_color::ColorLonghand::kBackgroundColor,
                 ),
             ),
             radii,

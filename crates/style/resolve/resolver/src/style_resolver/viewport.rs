@@ -116,7 +116,7 @@ pub fn PropagateStyleToViewport(
 ) -> Persistent<ComputedStyle> {
     use layout_style::css::style_color::StyleColor;
     use layout_style::style::computed_style_constants::{EFillAttachment, EFillBox};
-    use layout_style_paint::visited_dependent_color::{ColorLonghand, VisitedDependentColor};
+    use layout_style::style::visited_dependent_color::{ColorLonghand, VisitedDependentColor};
     use style_values::EOverflowAnchor;
 
     // `document_element && document_element->GetLayoutObject() ?

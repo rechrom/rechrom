@@ -302,7 +302,7 @@ fn ParseAcceptAttribute(value: &str, predicate: impl Fn(&[u16]) -> bool) -> Vec<
         }
         types.push(
             foundation::String::FromUtf8(part.as_bytes())
-                .DeprecatedLower()
+                .DeprecatedLower(&icu_text::UnicodeProvider)
                 .Utf8(),
         );
     }

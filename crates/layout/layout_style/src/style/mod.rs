@@ -72,6 +72,7 @@ pub mod reference_clip_path_operation;
 pub mod scroll_enums;
 pub mod scroll_marker_group;
 pub mod scroll_snap_data;
+pub mod scrollbar_metrics;
 pub mod scrollbar_style_data;
 pub mod shadow_data;
 pub mod shadow_list;
@@ -134,6 +135,7 @@ pub mod style_mask_source_image;
 
 pub mod html_image_fallback_helper;
 
+pub mod visited_dependent_color;
 pub mod visual_invalidation_diff;
 
 pub mod compositing_reason_facts;

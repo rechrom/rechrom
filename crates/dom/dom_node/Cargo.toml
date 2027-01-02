@@ -9,6 +9,7 @@ edition = "2021"
 # name the real node. The `dom` crate above Layout re-exports it and hosts
 # LayoutTreeBuilder.
 [dependencies]
+icu_text = { path = "../../base/icu/icu_text" }
 style_contracts = { path = "../style_contracts" }
 memory_allocator = { path = "../../base/memory_allocator" }
 dom_values = { path = "../../base/dom_values" }

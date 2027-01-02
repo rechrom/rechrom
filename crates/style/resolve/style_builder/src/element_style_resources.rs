@@ -64,16 +64,9 @@ impl ElementStyleResources<'_> {
     ) -> Result<std::ptr::NonNull<StyleImage>, LonghandApplicationError> {
         use layout_style::style::style_mask_source_image::StyleMaskSourceImage;
         let local = value.url_data.unresolved_url.starts_with('#') || {
-            let parsed = url::Url::parse(value.url_data.resolved_url.as_ref()).ok();
-            let document = url::Url::parse(self.document.StyleSheets().ParserEnvironment().urls.document).ok();
-            match (parsed, document) {
-                (Some(mut a), Some(mut b)) => {
-                    a.set_fragment(None);
-                    b.set_fragment(None);
-                    a == b
-                }
-                _ => false,
-            }
+            let sheets = self.document.StyleSheets();
+            let urls = &sheets.ParserEnvironment().urls;
+            urls.provider.EqualIgnoringFragment(value.url_data.resolved_url.as_ref(), urls.document)
         };
         LoadMaskSourceBranch(
             local,

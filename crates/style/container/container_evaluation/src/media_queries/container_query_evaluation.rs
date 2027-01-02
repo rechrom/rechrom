@@ -625,7 +625,7 @@ fn EvaluateContainerFeature(
                     Rc::new(CSSUnparsedDeclarationValue {
                         data: Rc::new(RestoreContainerVariableData(reference)),
                         mode: style_sheets::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode,
-                        base_url: crate::css_values::KURL::Null,
+                        base_url: Default::default(),
                         resource_fetch_restriction:
                             style_model::css_resource_fetch_restriction::ResourceFetchRestriction::kNone,
                     }),

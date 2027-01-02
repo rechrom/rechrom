@@ -64,7 +64,7 @@ pub fn MimeTypeFromDataURL(url: &str) -> std::string::String {
         return std::string::String::new();
     };
     if index > 5 {
-        foundation::String::from(&url[5..index]).DeprecatedLower().Utf8()
+        foundation::String::from(&url[5..index]).DeprecatedLower(&icu_text::UnicodeProvider).Utf8()
     } else {
         "text/plain".into()
     }

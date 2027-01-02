@@ -66,7 +66,7 @@ fn media_query_diff_invalidates_repeated_selector_buckets_in_both_directions() {
          .c{width:80px}.c{height:10px}}
          </style><div id=a class=a></div><div id=b class=b></div><div id=c class=c></div>",
     );
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     for (viewport, expected) in [(1280., 40.), (600., 80.), (1280., 40.)] {
         let mut environment = media();
         environment.viewport_width = viewport;
@@ -92,7 +92,7 @@ fn html_language_hints_set_inherit_and_reset_the_font_locale() {
         <div lang="" id="reset"></div>
         <div lang="fr" style="-webkit-locale:'ja'" id="override"></div></body></html>"#,
     );
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     for (id, locale) in [
         ("inherited", "de"),
@@ -113,7 +113,7 @@ fn clip_rect_and_page_locale_reach_computed_style_cascade_with_css_wide() {
     let mut owner = html_parser::html_parser::ParseHTML(
         "<div id=p><i id=c></i><i id=r></i><i id=u></i><i id=bad></i></div>",
     );
-    owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#p{clip:rect(-1px, auto, 3em, calc(2px + 4px));page:ChapterCase;-webkit-locale:'fr-CA';object-view-box:none;zoom:0%} #c{clip:inherit;page:inherit;-webkit-locale:inherit;object-view-box:inherit;zoom:inherit} #r{clip:initial;page:initial;-webkit-locale:initial;object-view-box:initial;zoom:initial} #u{clip:unset;page:unset;-webkit-locale:unset;object-view-box:unset;zoom:unset} #bad{clip:rect(1px 2px 3px 4px);clip:rect(1px,2px 3px,4px);page:SavedName;page:default;-webkit-locale:'ja-JP';-webkit-locale:ja;zoom:100%;zoom:-1}"));
+    owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), "#p{clip:rect(-1px, auto, 3em, calc(2px + 4px));page:ChapterCase;-webkit-locale:'fr-CA';object-view-box:none;zoom:0%} #c{clip:inherit;page:inherit;-webkit-locale:inherit;object-view-box:inherit;zoom:inherit} #r{clip:initial;page:initial;-webkit-locale:initial;object-view-box:initial;zoom:initial} #u{clip:unset;page:unset;-webkit-locale:unset;object-view-box:unset;zoom:unset} #bad{clip:rect(1px 2px 3px 4px);clip:rect(1px,2px 3px,4px);page:SavedName;page:default;-webkit-locale:'ja-JP';-webkit-locale:ja;zoom:100%;zoom:-1}"));
     let sheet = style::parsed_style_sheet::ParseStyleSheet(
         &CSSString::from(
             "@page ChapterCase { size: a4 landscape; @top-left { content: open-quote } }",
@@ -127,7 +127,7 @@ fn clip_rect_and_page_locale_reach_computed_style_cascade_with_css_wide() {
     owner.GetDocumentMut().AppendStyleSheet(
         style::style_sheet_projection::ProjectStyleSheet(&sheet),
     );
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),

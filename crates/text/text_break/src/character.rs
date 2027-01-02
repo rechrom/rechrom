@@ -14,7 +14,7 @@ use foundation::{EastAsianSpacingType, HanKerningCharType, String};
 // The declaration and category masks are foundation-owned; the Category
 // implementation is supplied by this package's unicode_category.cc.
 use super::unicode_category::Category;
-use foundation::unicode::{
+use icu_text::unicode::{
     kMark_Enclosing, kMark_NonSpacing, kMark_SpacingCombining, kOther_NotAssigned,
     kOther_PrivateUse,
 };
@@ -71,7 +71,7 @@ impl Character {
 
     // character.h:101-104, character.cc:245-247,283-288.
     pub fn IsCjkIdeographOrSymbolBase(c: i32) -> bool {
-        use foundation::unicode::*;
+        use icu_text::unicode::*;
         Self::IsCjkIdeographOrSymbol(c)
             && Category(c)
                 & (kMark_SpacingCombining

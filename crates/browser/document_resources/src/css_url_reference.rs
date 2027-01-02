@@ -73,6 +73,7 @@ mod tests {
         // Resource-layer storage fixture: this test verifies URL rebasing, while
         // Style owns acceptance and page semantics of the rewritten source.
         let mut sheet = style::ParseCSS(
+            std::rc::Rc::new(weborigin::URLProvider),
             ".x{--image:url(../image.png)}@font-face{font-family:x;src:url(font.woff2)}@keyframes move{from{--image:url(a.png)}}",
         );
         ResolveCSSStyleSheetURLs(&mut sheet, "https://example.test/css/site.css").unwrap();

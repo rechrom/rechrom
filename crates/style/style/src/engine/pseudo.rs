@@ -742,35 +742,25 @@ impl DocumentStyleEngine {
                 )));
             } else if data_ref.IsImage() {
                 let style_image = unsafe { &*(data as *const ImageContentData) }.GetImage();
-                let image = style_image;
-                if let Some(image) = unsafe { image.as_ref() }.and_then(FetchedImage) {
+                let image = unsafe { style_image.as_ref() };
+                if let Some(image) = image.and_then(FetchedImage) {
                     let respect_orientation = computed_style.ImageOrientation();
                     let (natural_width, natural_height) = image
                         .NaturalSize(respect_orientation)
                         .map_or((None, None), |(width, height)| (Some(width), Some(height)));
                     projected_content.push(PseudoContent::Image {
                         resource_id: image.ResourceId(),
-                        shader: None,
                         natural_width,
                         natural_height,
                         resolution_scale: image.ResolutionScale(),
                         known_to_be_opaque: image.StyleImage().KnownToBeOpaque(computed_style),
                         style_image,
                     });
-                } else if let Some(shader) = unsafe { image.as_ref() }.and_then(|image| {
-                    layout_style_paint::style_paint_values::ComputeGeneratedImageShader(
-                        computed_style,
-                        image,
-                    )
-                }) {
-                    projected_content.push(PseudoContent::Image {
-                        resource_id: 0,
-                        shader: Some(shader),
-                        natural_width: None,
-                        natural_height: None,
-                        resolution_scale: 1.0,
-                        known_to_be_opaque: false,
+                } else if let Some(image) = image.filter(|image| image.IsGeneratedImage()) {
+                    projected_content.push(PseudoContent::GeneratedImage {
                         style_image,
+                        current_color: image.DependsOnCurrentColor()
+                            .then(|| computed_style.GetCurrentColor(None)),
                     });
                 }
             }

@@ -172,9 +172,9 @@ fn ShouldKeepAfterKeepAll(previous_previous: u32, previous: u32, current: u32) -
     let base_category = unsafe { icu_api::u_charType(base as i32) } as u32;
     let current_category = unsafe { icu_api::u_charType(current as i32) } as u32;
     ((1_u32 << base_category) & (U_GC_L_MASK | U_GC_N_MASK) != 0)
-        && !foundation::unicode::HasLineBreakingPropertyComplexContext(base as i32)
+        && !icu_text::unicode::HasLineBreakingPropertyComplexContext(base as i32)
         && ((1_u32 << current_category) & (U_GC_L_MASK | U_GC_N_MASK) != 0)
-        && !foundation::unicode::HasLineBreakingPropertyComplexContext(current as i32)
+        && !icu_text::unicode::HasLineBreakingPropertyComplexContext(current as i32)
 }
 
 // cpp: third_party/blink/renderer/platform/text/text_break_iterator.cc:190-194

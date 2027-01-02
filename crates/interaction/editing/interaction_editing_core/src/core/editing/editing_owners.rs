@@ -7,7 +7,7 @@
 use dom::{persistent_document::{DOMNamespace, DOMNode}, Document, DOM};
 use std::cell::RefCell;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use foundation::unicode::WordBoundaryRange;
+use icu_text::unicode::WordBoundaryRange;
 use super::{
     commands::typing_command::{NormalizeTextForInsertionBorrowed, TextCompositionType},
     control_insertion::ControlValue,

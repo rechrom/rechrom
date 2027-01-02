@@ -42,7 +42,7 @@ fn run_matrix(smoke: bool) {
     let mut owner = html_parser::html_parser::ParseHTML(if smoke { &smoke_input } else { input });
     owner
         .GetDocumentMut()
-        .AppendStyleSheet(style::ParseCSS(&CppReference("grid-native-layout.css")));
+        .AppendStyleSheet(style::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), &CppReference("grid-native-layout.css")));
     let mut space = crate::page::lifecycle::test_support::BareFixtureHost(1024.0, 768.0);
     space.fonts.push(FontFace {
         family: "sans-serif".into(),

@@ -12,11 +12,13 @@ pub use crate::document_style_engine::UserAgentStyleSheetInput;
 
 pub trait StyleEngineTesting {
     fn for_document(
+        unicode: std::rc::Rc<dyn foundation::unicode::IUnicodeProvider>,
         owner: &StyleDocument,
         inputs: std::rc::Rc<crate::embedder::StyleEnvironment>,
         components: crate::embedder::StyleComponents,
     ) -> Self where Self: Sized;
     fn for_document_with_fonts(
+        unicode: std::rc::Rc<dyn foundation::unicode::IUnicodeProvider>,
         owner: &StyleDocument,
         inputs: std::rc::Rc<crate::embedder::StyleEnvironment>,
         metrics: std::rc::Rc<dyn crate::embedder::IFontMetricsEngine>,
@@ -62,19 +64,21 @@ pub trait StyleEngineTesting {
 
 impl StyleEngineTesting for DocumentStyleEngine {
     fn for_document(
+        unicode: std::rc::Rc<dyn foundation::unicode::IUnicodeProvider>,
         owner: &StyleDocument,
         inputs: std::rc::Rc<crate::embedder::StyleEnvironment>,
         components: crate::embedder::StyleComponents,
     ) -> Self {
-        Self::for_document(owner, inputs, components)
+        Self::build(owner, inputs, components, None, None, None, unicode)
     }
     fn for_document_with_fonts(
+        unicode: std::rc::Rc<dyn foundation::unicode::IUnicodeProvider>,
         owner: &StyleDocument,
         inputs: std::rc::Rc<crate::embedder::StyleEnvironment>,
         metrics: std::rc::Rc<dyn crate::embedder::IFontMetricsEngine>,
         measurement: std::rc::Rc<dyn crate::embedder::ITextMeasurementEngine>,
     ) -> Self {
-        Self::build(owner, inputs, Default::default(), Some(metrics), Some(measurement), None)
+        Self::build(owner, inputs, Default::default(), Some(metrics), Some(measurement), None, unicode)
     }
     fn RecalcStyleForDocument(
         &mut self,

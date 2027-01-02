@@ -398,7 +398,7 @@ impl DocumentResourceFetcher {
         self.font_queries.borrow().clone()
     }
     pub(crate) fn ParseStyleSheet(&self, css: &str, base: &str) -> CSSStyleSheet {
-        style::mutation::ParseCSSWithBaseIn(css, base, &self.style_sheet_allocators)
+        style::mutation::ParseCSSWithBaseIn(std::rc::Rc::new(weborigin::URLProvider), css, base, &self.style_sheet_allocators)
     }
 
     pub fn WithEngine(

@@ -84,7 +84,7 @@ fn symbolic_alternates_remain_canonical_with_distinct_family_resolution_and_inhe
       #normal {font-variant-alternates: normal}
     </style><div id=parent><span id=child></span><span id=normal></span></div>"#,
     );
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     update(&mut engine, &mut owner, 800.);
     let expected = [
         ("swsh", 3),
@@ -139,7 +139,7 @@ fn symbolic_alternates_remain_canonical_with_distinct_family_resolution_and_inhe
 fn alias_only_sheet_edits_invalidate_fonts_and_preserve_old_computed_style_snapshot() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner=html_parser::html_parser::ParseHTML("<!doctype html><style id=aliases>@font-feature-values Probe{@styleset{readable:2}}</style><style>#target{font-family:Probe;font-variant-alternates:styleset(readable)}</style><span id=target>letters</span>");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     update(&mut engine, &mut owner, 800.);
     let retained = computed_style(&owner, "target");
     assert_eq!(actual(&owner, "target", "Probe"), ss(2));
@@ -174,7 +174,7 @@ fn alias_only_sheet_edits_invalidate_fonts_and_preserve_old_computed_style_snaps
 fn layer_order_source_order_owner_media_and_nested_media_rebuild_aliases() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner=html_parser::html_parser::ParseHTML("<!doctype html><style id=order>@layer early,late;</style><style>@layer late{@font-feature-values Probe{@styleset{readable:3}}}</style><style>@layer early{@font-feature-values Probe{@styleset{readable:2}}}</style><style id=conditional media='(min-width:700px)'>@media(max-width:900px){@font-feature-values Probe{@styleset{readable:4}}}</style><span id=target style='font-family:Probe;font-variant-alternates:styleset(readable)'>x</span>");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     update(&mut engine, &mut owner, 800.);
     assert_eq!(actual(&owner, "target", "Probe"), ss(4));
     update(&mut engine, &mut owner, 1000.);
@@ -205,7 +205,7 @@ fn layer_order_source_order_owner_media_and_nested_media_rebuild_aliases() {
 fn insertion_reordering_and_removal_of_alias_only_sheets_recalculate_unchanged_declarations() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner=html_parser::html_parser::ParseHTML("<!doctype html><style id=first>@font-feature-values Probe{@styleset{readable:2}}</style><style id=second>@font-feature-values Probe{@styleset{readable:3}}</style><span id=target style='font-family:Probe;font-variant-alternates:styleset(readable)'>x</span>");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     update(&mut engine, &mut owner, 800.);
     assert_eq!(actual(&owner, "target", "Probe"), ss(3));
     let first = node(&owner, "first");
@@ -248,7 +248,7 @@ fn document_author_scope_and_unicode_family_folding_keep_alias_names_case_sensit
         },
     );
     owner.GetDocumentMut().AppendChild(shadow, inside);
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     update(&mut engine, &mut owner, 800.);
     assert_eq!(actual(&owner, "outside", "Straße"), ss(2));
     assert_eq!(actual(&owner, "inside", "Straße"), ss(3));

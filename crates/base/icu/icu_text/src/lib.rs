@@ -6,6 +6,8 @@
 pub mod case_map;
 pub mod ubidi_ffi;
 pub mod ustring;
+pub mod unicode;
+pub use unicode::UnicodeProvider;
 
 pub use ustring::code_points;
 

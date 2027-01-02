@@ -182,6 +182,7 @@ const TRACK_CONTAINERS: bool = CSS_REGISTRY.Contains(CSSModule::ContainerQueries
 // Structural errors keep all previously rooted document styles.
 pub struct DocumentStyleEngine {
     tracing: Option<Rc<dyn trace_event::ITracingProvider>>,
+    unicode: Rc<dyn foundation::unicode::IUnicodeProvider>,
     detached: bool,
     pub(crate) cssom_document: Rc<crate::cssom_execution_context::DocumentCSSOMSource>,
     document: style_contracts::Node,
@@ -402,18 +403,14 @@ impl DocumentStyleEngine {
         font_metrics: Option<Rc<dyn IFontMetricsEngine>>,
         text_measurement: Option<Rc<dyn ITextMeasurementEngine>>,
         tracing: Option<Rc<dyn trace_event::ITracingProvider>>,
+        unicode: Rc<dyn foundation::unicode::IUnicodeProvider>,
     ) -> Self {
         let owner = document.upgrade().expect("construct style for a live document");
         let mut engine = trace_event::with_provider(tracing.clone(), || {
-            Self::build(&*owner.borrow(), inputs, components, font_metrics, text_measurement, tracing)
+            Self::build(&*owner.borrow(), inputs, components, font_metrics, text_measurement, tracing, unicode)
         });
         engine.source = Some(document);
         engine
-    }
-
-    /// Fixtures with stack-owned documents use the testing extension.
-    pub(crate) fn for_document(owner: &StyleDocument, inputs: Rc<StyleEnvironment>, components: StyleComponents) -> Self {
-        Self::build(owner, inputs, components, None, None, None)
     }
 
     pub(crate) fn build(
@@ -423,6 +420,7 @@ impl DocumentStyleEngine {
         font_metrics: Option<Rc<dyn IFontMetricsEngine>>,
         text_measurement: Option<Rc<dyn ITextMeasurementEngine>>,
         tracing: Option<Rc<dyn trace_event::ITracingProvider>>,
+        unicode: Rc<dyn foundation::unicode::IUnicodeProvider>,
     ) -> Self {
         let StyleComponents {
             style_sheets,
@@ -438,6 +436,7 @@ impl DocumentStyleEngine {
             document: owner.Query(owner.Root()).DocumentInfo().handle,
             source: None,
             tracing,
+            unicode,
             inputs,
             detached: false,
             resolver_state: ::resolver::style_resolver::DocumentResolverState::new(

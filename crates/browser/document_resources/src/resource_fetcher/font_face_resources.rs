@@ -46,7 +46,7 @@ pub enum FontFaceSourceInput {
 }
 fn ParserContext(base: &str, secure: bool) -> CSSParserContext {
     CSSParserContext::new(
-        values::KURL::FromString(base),
+        style_parser::css_parser_context::CSSURLBase::new(values::KURL::FromString(base), std::rc::Rc::new(weborigin::URLProvider)),
         true,
         None,
         CSSParserMode::kCSSFontFaceRuleMode,

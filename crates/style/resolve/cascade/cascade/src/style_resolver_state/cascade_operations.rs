@@ -861,8 +861,8 @@ impl<'a> StyleResolverState<'a> {
                     mode,
                     base_url: context
                         .as_ref()
-                        .map(|context| context.BaseURL().clone())
-                        .unwrap_or(css_values::KURL::Null),
+                        .map(|context| context.URLBase().clone())
+                        .unwrap_or_default(),
                     resource_fetch_restriction: context.as_ref().map_or(
                         style_model::css_resource_fetch_restriction::ResourceFetchRestriction::kNone,
                         |c| c.ResourceFetchRestriction(),
@@ -2380,16 +2380,14 @@ impl<'a> StyleResolverState<'a> {
         width: EScrollbarWidth,
         writing_mode: WritingMode,
     ) -> gfx::Size {
-        use layout_style_paint::scrollbar_metrics::{
-            ComputeScrollbarWidthsForViewportUnitsFromInputs, StyleBasedScrollbarData,
+        use layout_style::style::scrollbar_metrics::{
+            ComputeScrollbarWidthsForViewportUnitsFromInputs, ScrollbarWidths, StyleBasedScrollbarData,
         };
-        use paint_input_types::layout_input_types::ScrollbarThemeMetrics;
 
-        let theme = ScrollbarThemeMetrics {
+        let theme = ScrollbarWidths {
             auto_thickness: self.media.scrollbar_theme_auto_thickness,
             thin_thickness: self.media.scrollbar_theme_thin_thickness,
             uses_overlay_scrollbars: self.media.scrollbar_theme_uses_overlay_scrollbars,
-            ..Default::default()
         };
         ComputeScrollbarWidthsForViewportUnitsFromInputs(
             StyleBasedScrollbarData {

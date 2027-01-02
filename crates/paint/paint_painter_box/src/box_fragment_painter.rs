@@ -58,7 +58,7 @@ use layout::values::{BackgroundBleedAvoidance, BleedAvoidanceIsClipping};
 use layout::values::{Display, FocusedImageMapArea, ImageMapAreaShape, NodeKind};
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style_paint::style_paint_values as style_values;
-use layout_style_paint::visited_dependent_color::ColorLonghand;
+use layout_style::style::visited_dependent_color::ColorLonghand;
 use paint_artifact::geometry_mapper::SourceToDestinationRect;
 use paint_input_types::layout_input::{
     BorderLineStyle, Edges, Offset, PaintImage, PaintPathCommand, PaintPathVerb, Size,

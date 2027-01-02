@@ -795,13 +795,16 @@ Each new document shares these implementations and starts with fresh
 pending changes and caches. Pass the same StyleComponents to
 `DocumentEngines::default_in` for the initial document and
 `default_page_paint` for isolated SVG image documents.
-Use one `StyleEngine::new(source, environment, components, metrics, measurement, tracing)` for defaults, selected
+Use one `StyleEngine::new(source, environment, components, metrics, measurement, tracing, unicode)` for defaults, selected
 services and successor documents. Bind isolated SVG and staging documents
 through the same weak reference. End document borrows before calling
 `IStyleEngine::RecalcStyle()` and consume its `StyleChangeSet` directly.
 Pass `None` for tracing in a standalone engine, or supply one
 `Rc<dyn ITracingProvider>` for the synchronous pass and on-demand resolution.
 Nested calls restore the previous provider when the call returns.
+Inject an IUnicodeProvider for font-family folding. Style sheets retain
+their IURLProvider with the base URL through CSSOM edits and substitution.
+The browser supplies icu_text::UnicodeProvider and weborigin::URLProvider.
 Reserve the stack-owned fixture helpers for tests.
 Only `StyleComponents::default()` chooses the normal algorithms.
 Inject optional `Rc<dyn IFontMetricsEngine>` and `Rc<dyn ITextMeasurementEngine>`
@@ -1006,14 +1009,14 @@ published to Paint and Interaction through `layout::result`) →
 publication. Invalidation, reuse and publication are base modules
 (`layout_invalidation`, `layout_reuse`, `layout_commit`) over the concrete
 LayoutObject, LayoutBox and LayoutResult, as Blink's are LayoutObject and
-LayoutBox methods; they keep their trace names. Shared roots: `layout_geometry`, `layout_style` (the single
-`ComputedStyle` owner), `paint_input_types` (plain paint values Layout
-publishes: paint-input schema, `PaintResources`, glyph runs, SVG filter
-geometry, sticky and overscroll values; Paint, Raster,
-Compositor and Style name them without depending on Layout), `layout_style_paint`
-(pure ComputedStyle -> paint-value projection and style-based scrollbar
-thickness; Style calls it for SVG paint servers, generated-image content and
-viewport units), `foundation` (shared base types, in `crates/base`).
+LayoutBox methods; they keep their trace names. Shared roots include
+`layout_geometry` and `layout_style`. The latter owns `ComputedStyle`,
+visited-dependent color resolution and viewport-unit scrollbar calculations.
+Style publishes computed values and `StyleUpdateImpact`. Layout and Paint
+use `layout_style_paint` to project those values into `paint_input_types`,
+which also supplies glyph runs, SVG filter geometry, sticky and overscroll
+values to Raster and Compositor. Keep both paint crates out of production
+Style dependencies. `foundation` supplies shared base types in `crates/base`.
 Everything under `crates/layout/` is one engine: its public surface is the
 `layout` facade plus these shared roots; all other `crates/layout` packages are
 internal.

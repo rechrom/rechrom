@@ -473,9 +473,9 @@ impl<'o> PaintContext<'o> {
         // and TextStrokeWidth() (text_fragment_painter.cc paint timing).
         let style = node.Style();
         let color_is_fully_transparent =
-            layout_style_paint::visited_dependent_color::VisitedDependentColorFast(
+            layout_style::style::visited_dependent_color::VisitedDependentColorFast(
                 style,
-                layout_style_paint::visited_dependent_color::ColorLonghand::kColor,
+                layout_style::style::visited_dependent_color::ColorLonghand::kColor,
             )
             .Alpha()
                 <= 0.0;

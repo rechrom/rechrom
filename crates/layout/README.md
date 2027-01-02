@@ -919,7 +919,10 @@ frame can run `Layout()`. Writes by the paint lifecycle use
   effective `ComputedStyle` identity, and Paint borrows that owner. The pure
   `ComputedStyle` -> paint-value conversions Paint applies when it reads the
   style live in `crates/layout/layout_style_paint` (`style_paint_values`, a
-  Layout shared root that Style also names). The document resources paired
+  shared root for Layout and Paint). CSS color resolution and viewport-unit
+  scrollbar calculations live with `ComputedStyle` in `layout_style`.
+  Layout tree attachment projects generated pseudo-element images from the
+  retained `StyleImage`. The document resources paired
   with the style (SVG clip, mask and filter graphs, paint servers, markers)
   are bound when PrePaint reads them (`FragmentPaintData::ClipPath`,
   `FilterOperations`, `MaskLayers`, `DocumentStyleResources`).

@@ -11,7 +11,7 @@
 //     FragmentPaintData::Style() (`&ComputedStyle`, the LayoutObject's own
 //     owner for the fragment's style variant), converted at paint time by
 //     `layout_style_paint::style_paint_values` and
-//     `layout_style_paint::visited_dependent_color`.
+//     `layout_style::style::visited_dependent_color`.
 //   - document resources paired with that style (image resource,
 //     replaced-image shader): FragmentPaintData::DocumentStyleResources().
 //   - SVG resources (paint servers, filter / clip / mask content):
@@ -2527,9 +2527,9 @@ impl<'a> OverflowControlsPaintView<'a> {
         // and background images.
         if let Some(style) = self.area.ScrollCornerPartStyle() {
             return layout_style_paint::style_paint_values::ColorValue(
-                layout_style_paint::visited_dependent_color::VisitedDependentColorFast(
+                layout_style::style::visited_dependent_color::VisitedDependentColorFast(
                     style,
-                    layout_style_paint::visited_dependent_color::ColorLonghand::kBackgroundColor,
+                    layout_style::style::visited_dependent_color::ColorLonghand::kBackgroundColor,
                 ),
             );
         }

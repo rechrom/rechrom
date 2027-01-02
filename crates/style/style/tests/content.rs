@@ -37,9 +37,10 @@ fn content_string_attr_important_and_mutation_use_computed_style_data() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML("<div id=target data-label=one></div>");
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "#target{content:'origin'} #target::before{content:'wrong'} #target::before{content:attr(DATA-LABEL) ' \\41' !important} #target::before{content:'later'} #target::after{content:none}"));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),
@@ -83,9 +84,10 @@ fn content_inherit_is_chromium_noop_and_revert_layer_uses_normal_cascade() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML("<div id=target></div>");
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "@layer base, override; #target{content:'origin'} #target::after{content:'earlier';content:inherit !important} @layer base{#target::before{content:'base'}} @layer override{#target::before{content:'override';content:revert-layer}}"));
     let target = node(&owner, "target");
-    let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), &owner, Default::default(), Default::default());
     engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
     assert!(
         engine.Diagnostics().is_empty(),

@@ -30,7 +30,7 @@ fn body() {
     let mut owner = html_parser::html_parser::ParseHTML(&CppReference("table-native-layout.html"));
     owner
         .GetDocumentMut()
-        .AppendStyleSheet(style::ParseCSS(&CppReference("table-native-layout.css")));
+        .AppendStyleSheet(style::ParseCSS(std::rc::Rc::new(weborigin::URLProvider), &CppReference("table-native-layout.css")));
     let mut space = crate::page::lifecycle::test_support::BareFixtureHost(1024.0, 768.0);
     space.fonts.push(FontFace {
         family: "sans-serif".into(),

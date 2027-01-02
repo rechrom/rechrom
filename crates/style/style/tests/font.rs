@@ -33,7 +33,7 @@ fn computed_style<'a>(owner: &'a dom::DOM, id: &str) -> &'a ComputedStyle {
     }
 }
 fn update(owner: &mut dom::DOM) {
-    let mut engine = StyleEngine::for_document(owner, Default::default(), Default::default());
+    let mut engine = StyleEngine::for_document(std::rc::Rc::new(icu_text::UnicodeProvider), owner, Default::default(), Default::default());
     engine
         .UpdateWith(owner, &MediaValuesCachedData::default(), &[])
         .unwrap();
@@ -130,6 +130,7 @@ fn font_metric_completion_invalidates_only_metric_dependent_styles() {
         "<html><body><div id=ordinary>ordinary</div><div id=metric>metric</div><div id=pseudo></div><div id=retained>retained</div></body></html>",
     );
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
         "body{font-family:MetricFixture}#ordinary{width:20px}#metric{width:16ch}#pseudo::before{content:'x';height:2ex}#retained{height:10px}",
     ));
     // Match the document's CSSFontSelector binding for both style passes.
@@ -147,6 +148,7 @@ fn font_metric_completion_invalidates_only_metric_dependent_styles() {
     use std::{cell::OnceCell, rc::Rc};
     let cache = Rc::new(OnceCell::from(font_engine::FontEngineHandle::new(fonts)));
     let mut engine = StyleEngine::for_document_with_fonts(
+        std::rc::Rc::new(icu_text::UnicodeProvider),
         &owner, inputs,
         Rc::new(font_engine::embedder::FontMetricsEngine::new(cache.clone())),
         Rc::new(font_engine::embedder::TextMeasurementEngine::new(cache)),

@@ -7,3 +7,6 @@ edition = "2021"
 memory_allocator = { path = "../../base/memory_allocator" }
 foundation = { path = "../../base/foundation" }
 text_properties = { path = "../text_properties" }
+
+[dev-dependencies]
+icu_text = { path = "../../base/icu/icu_text" }

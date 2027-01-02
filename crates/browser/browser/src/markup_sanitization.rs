@@ -49,6 +49,7 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
             Some(Rc::new(crate::FontMetricsEngine::new(cache.clone()))),
             Some(Rc::new(crate::TextMeasurementEngine::new(cache))),
             Some(Rc::new(browser_tracing::TracingProvider)),
+            Rc::new(icu_text::UnicodeProvider),
         );
         Box::new(StagingLifecycle {
             document,

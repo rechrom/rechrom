@@ -227,7 +227,7 @@ impl<'d> StyleResolver<'d, '_> {
         let resolved = self.document.StyleSheets().ParserEnvironment().urls.Resolve(url);
         let image = css_values::image_from_url_data(css_values::CSSUrlData::new(
             foundation::String::from(url),
-            css_values::KURL::FromString(resolved.AsStr()),
+            css_values::KURL::FromString(resolved.as_str()),
         ));
         self.SetProperty(properties, CSSPropertyID::kBackgroundImage, &image, false);
     }

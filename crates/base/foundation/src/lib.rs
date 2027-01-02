@@ -160,6 +160,8 @@ pub mod text_offset_map;
 pub mod threading_traits;
 pub mod touch_action;
 pub mod unicode;
+pub mod referrer_policy;
+pub mod url_provider;
 pub mod values_equivalent;
 pub use base_containers::{FlatMap, FlatSet, IdMap, StableSort};
 pub mod vector_ext;

@@ -17,6 +17,7 @@ use crate::execution_context::{
     Referrer,
 };
 use crate::css_values::KURL;
+use foundation::url_provider::IURLProvider;
 use style_values::css_use_counter::{CSSParserFeature, CSSUseCounter};
 use foundation::{String};
 use style_values::{CSSPropertyID};
@@ -115,7 +116,7 @@ pub struct DocumentExecutionContextSnapshot {
 // absence of its execution context. The handle is separately retained weakly.
 pub struct DocumentSnapshot {
     pub document: DocumentHandle,
-    pub base_url: KURL,
+    pub base_url: CSSURLBase,
     pub in_quirks_mode: bool,
     pub is_html_document: bool,
     pub referrer_policy: CSSReferrerPolicy,
@@ -125,41 +126,58 @@ pub struct DocumentSnapshot {
 // local_dom_window_document is populated only for a LocalDOMWindow context;
 // worker contexts pass None, exactly as the source's IsA<LocalDOMWindow> branch.
 pub struct ExecutionContextSnapshot {
-    pub url: KURL,
+    pub url: CSSURLBase,
     pub referrer_policy: CSSReferrerPolicy,
     pub secure_context_mode: SecureContextMode,
     pub world: Option<Rc<DOMWrapperWorld>>,
     pub local_dom_window_document: Option<DocumentHandle>,
 }
 
-/// LocalDOMWindow.cc:583-608, KURL::StrippedForUseAsReferrer. The SecurityOrigin
-/// gate is the caller's Window gate, independent of the mutable URL.
-pub fn StrippedReferrer(value: &str) -> String {
-    let Ok(mut url) = url::Url::parse(value) else {
-        return String::from("");
-    };
-    if !matches!(url.scheme(), "http" | "https") {
-        return String::from("");
-    }
-    let _ = url.set_username("");
-    let _ = url.set_password(None);
-    url.set_fragment(None);
-    String::from(url.as_str())
+/// Keep the URL algorithm with its base across imports, CSSOM edits and
+/// deferred var() substitution. A syntax-only parser has neither.
+#[derive(Clone)]
+pub struct CSSURLBase {
+    url: KURL,
+    provider: Option<Rc<dyn IURLProvider>>,
 }
 
-// KURL(base, relative, encoding). The charset never reaches URL resolution
-// because CSSParserIgnoreCharsetForURLs is enabled (see CSSParserContext::new).
-fn ResolveURL(base: &KURL, input: &String) -> KURL {
+impl Default for CSSURLBase {
+    fn default() -> Self {
+        Self { url: KURL::Null, provider: None }
+    }
+}
+
+impl CSSURLBase {
+    pub fn new(url: KURL, provider: Rc<dyn IURLProvider>) -> Self {
+        Self { url, provider: Some(provider) }
+    }
+
+    fn with_url(&self, url: KURL) -> Self {
+        Self { url, provider: self.provider.clone() }
+    }
+
+    /// Mode-only parsing has no base URL, but still canonicalizes absolute URLs.
+    pub fn WithoutBase(&self) -> Self {
+        self.with_url(KURL::Null)
+    }
+
+    pub fn StrippedReferrer(&self) -> String {
+        self.url.AsString().and_then(|value| {
+            self.provider.as_ref()?.StrippedReferrer(value.as_str())
+        }).map_or_else(|| String::from(""), |value| String::from(value.as_str()))
+    }
+}
+
+fn ResolveURL(base: &CSSURLBase, input: &String) -> KURL {
     if input.empty() {
         return KURL::Value(String::from(""));
     }
     let text = input.as_str();
-    let url = base
-        .AsString()
-        .and_then(|base| url::Url::parse(base.as_str()).ok())
-        .and_then(|base| base.join(text).ok())
-        .or_else(|| url::Url::parse(text).ok());
-    let resolved = url.as_ref().map_or(text, url::Url::as_str);
+    let url = base.provider.as_ref().and_then(|provider| {
+        provider.Resolve(base.url.AsString().map(|url| url.as_str()), text)
+    });
+    let resolved = url.as_deref().unwrap_or(text);
+    let base = &base.url;
     let mut owner = input.allocator();
     if !owner.is_enabled() {
         if let Some(base) = base.AsString() {
@@ -174,7 +192,7 @@ const CSS_PARSER_IGNORE_CHARSET_FOR_URLS_ENABLED: bool = true;
 
 // cpp: css_parser_context.h:153-177
 pub struct CSSParserContext {
-    base_url: KURL,
+    base_url: CSSURLBase,
     world: Option<Rc<DOMWrapperWorld>>,
     origin_clean: bool,
     mode: Cell<CSSParserMode>,
@@ -191,7 +209,7 @@ impl CSSParserContext {
     // cpp: css_parser_context.cc:138-161
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        base_url: KURL,
+        base_url: CSSURLBase,
         origin_clean: bool,
         charset: Option<String>,
         mode: CSSParserMode,
@@ -253,7 +271,7 @@ impl CSSParserContext {
         document: Option<&DocumentHandle>,
     ) -> Self {
         let copy = Self::new(
-            base_url,
+            other.base_url.with_url(base_url),
             origin_clean,
             charset,
             other.Mode(),
@@ -273,8 +291,17 @@ impl CSSParserContext {
         secure: SecureContextMode,
         document: Option<&DocumentHandle>,
     ) -> Self {
+        Self::FromModeWithURLs(mode, secure, document, CSSURLBase::default())
+    }
+
+    pub fn FromModeWithURLs(
+        mode: CSSParserMode,
+        secure: SecureContextMode,
+        document: Option<&DocumentHandle>,
+        urls: CSSURLBase,
+    ) -> Self {
         Self::new(
-            KURL::Null,
+            urls,
             true,
             None,
             mode,
@@ -290,7 +317,7 @@ impl CSSParserContext {
     pub fn FromDocument(document: &DocumentSnapshot) -> Self {
         Self::FromDocumentWithBaseURL(document, document.base_url.clone())
     }
-    pub fn FromDocumentWithBaseURL(document: &DocumentSnapshot, base_url: KURL) -> Self {
+    pub fn FromDocumentWithBaseURL(document: &DocumentSnapshot, base_url: CSSURLBase) -> Self {
         let outgoing = document
             .execution_context
             .as_ref()
@@ -311,7 +338,7 @@ impl CSSParserContext {
     // cpp: css_parser_context.cc:100-121
     pub fn FromDocumentWithOptions(
         document: &DocumentSnapshot,
-        base_url: KURL,
+        base_url: CSSURLBase,
         origin_clean: bool,
         referrer: Referrer,
         charset: Option<String>,
@@ -346,10 +373,7 @@ impl CSSParserContext {
             None,
             CSSParserMode::kHTMLStandardMode,
             Referrer {
-                referrer: context
-                    .url
-                    .AsString()
-                    .map_or_else(String::new, |value| StrippedReferrer(&value.Utf8())),
+                referrer: context.url.StrippedReferrer(),
                 policy: context.referrer_policy,
             },
             true,
@@ -364,6 +388,9 @@ impl CSSParserContext {
         self.mode.get()
     }
     pub fn BaseURL(&self) -> &KURL {
+        &self.base_url.url
+    }
+    pub fn URLBase(&self) -> &CSSURLBase {
         &self.base_url
     }
     pub fn Charset(&self) -> &Option<String> {
@@ -405,7 +432,7 @@ impl CSSParserContext {
         if url.IsNull() {
             return KURL::Null;
         }
-        ResolveURL(self.BaseURL(), url)
+        ResolveURL(&self.base_url, url)
     }
     pub fn CompleteNonEmptyURL(&self, url: &String) -> KURL {
         if url.empty() && !url.IsNull() {
@@ -503,7 +530,7 @@ impl PartialEq for CSSParserContext {
             (Some(a), Some(b)) => Rc::ptr_eq(a, b),
             _ => false,
         };
-        self.base_url == other.base_url
+        self.BaseURL() == other.BaseURL()
             && self.origin_clean == other.origin_clean
             && self.charset == other.charset
             && self.Mode() == other.Mode()

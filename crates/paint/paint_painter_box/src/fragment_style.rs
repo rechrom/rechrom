@@ -1,7 +1,7 @@
 //! Box-specific style reads.
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style_paint::style_paint_values::ShadowValue;
-use layout_style_paint::visited_dependent_color::ColorLonghand;
+use layout_style::style::visited_dependent_color::ColorLonghand;
 use paint_input_types::layout_input::{BorderLineStyle, PaintShadow};
 use paint_input_types::layout_input_types::Color;
 pub(crate) use paint_painter_base::fragment_style::{

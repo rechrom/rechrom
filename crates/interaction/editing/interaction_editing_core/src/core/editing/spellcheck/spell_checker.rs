@@ -83,7 +83,7 @@ pub fn SelectMisspellingAsync(
         let selected_text = PlainText(dom, &start, &end, TextIteratorBehavior::default());
         let strip = |text: &[u16]| {
             let predicate = |c: &u16| {
-                foundation::unicode::IsSpaceOrNewline(*c) || foundation::unicode::IsPunct(*c as i32)
+                foundation::unicode::IsSpaceOrNewline(*c) || icu_text::unicode::IsPunct(*c as i32)
             };
             let first = text
                 .iter()

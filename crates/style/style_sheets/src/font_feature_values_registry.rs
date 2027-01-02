@@ -7,7 +7,7 @@
 
 use crate::cascade_layer_map::CascadeLayerMap;
 use crate::cascade_layered::CascadeLayered;
-use foundation::{AtomicString, String};
+use foundation::{unicode::IUnicodeProvider, AtomicString, String};
 use std::collections::{hash_map::Entry, HashMap};
 use std::rc::Rc;
 use crate::style_rule_font_feature_values::{
@@ -37,6 +37,7 @@ impl Eq for FontFeatureValuesRegistry {}
 impl FontFeatureValuesRegistry {
     pub fn AddRules(
         &mut self,
+        unicode: &dyn IUnicodeProvider,
         rules: &[CascadeLayered<Rc<StyleRuleFontFeatureValues>>],
         layers: Option<&CascadeLayerMap>,
     ) {
@@ -47,7 +48,7 @@ impl FontFeatureValuesRegistry {
                     map.GetLayerOrder(layer)
                 });
             for family in layered.value.GetFamilies() {
-                let key = Self::FamilyKey(family);
+                let key = Self::FamilyKey(unicode, family);
                 match self.storage_.entry(key.clone()) {
                     Entry::Vacant(entry) => {
                         let mut storage = layered.value.Storage().clone();
@@ -73,26 +74,32 @@ impl FontFeatureValuesRegistry {
 
     pub fn FontFeatureValuesForFamily(
         &self,
+        unicode: &dyn IUnicodeProvider,
         family: &AtomicString,
     ) -> Option<&FontFeatureValuesStorage> {
         if self.storage_.is_empty() || family.empty() {
             return None;
         }
-        self.storage_.get(&Self::FamilyKey(family))
+        self.storage_.get(&Self::FamilyKey(unicode, family))
     }
 
     pub fn FontFeatureValuesRulesForFamily(
         &self,
+        unicode: &dyn IUnicodeProvider,
         family: &AtomicString,
     ) -> Option<&Vec<Rc<StyleRuleFontFeatureValues>>> {
         if self.rules_.is_empty() || family.empty() {
             return None;
         }
-        self.rules_.get(&Self::FamilyKey(family))
+        self.rules_.get(&Self::FamilyKey(unicode, family))
     }
 
-    fn FamilyKey(family: &AtomicString) -> String {
-        String::from_utf16(family.utf16_units().unwrap_or_default()).FoldCase()
+    fn FamilyKey(unicode: &dyn IUnicodeProvider, family: &AtomicString) -> String {
+        let units = family.utf16_units().unwrap_or_default();
+        if units.iter().all(|&c| c < 128) {
+            return String::from_utf16(family.ToAsciiLower().utf16_units().unwrap_or_default());
+        }
+        String::from_utf16(&unicode.FoldCase(units))
     }
 }
 
@@ -131,7 +138,7 @@ mod tests {
 
     fn styleset(registry: &FontFeatureValuesRegistry, family: &str, alias: &str) -> Vec<u32> {
         registry
-            .FontFeatureValuesForFamily(&AtomicString::from_str(family))
+            .FontFeatureValuesForFamily(&icu_text::UnicodeProvider, &AtomicString::from_str(family))
             .expect("known family")
             .ResolveStyleset(&AtomicString::from_str(alias))
     }
@@ -141,23 +148,23 @@ mod tests {
         let first = rule(&["Example", "Other"], &[("first", &[1]), ("shared", &[2])]);
         let last = rule(&["Example"], &[("shared", &[3, 4]), ("last", &[5])]);
         let mut registry = FontFeatureValuesRegistry::default();
-        registry.AddRules(&[CascadeLayered::new(first.clone(), None)], None);
-        registry.AddRules(&[CascadeLayered::new(last.clone(), None)], None);
+        registry.AddRules(&icu_text::UnicodeProvider, &[CascadeLayered::new(first.clone(), None)], None);
+        registry.AddRules(&icu_text::UnicodeProvider, &[CascadeLayered::new(last.clone(), None)], None);
         assert_eq!(styleset(&registry, "Example", "first"), [1]);
         assert_eq!(styleset(&registry, "Example", "shared"), [3, 4]);
         assert_eq!(styleset(&registry, "Example", "last"), [5]);
         assert_eq!(styleset(&registry, "Other", "shared"), [2]);
         let retained = registry
-            .FontFeatureValuesRulesForFamily(&AtomicString::from_str("EXAMPLE"))
+            .FontFeatureValuesRulesForFamily(&icu_text::UnicodeProvider, &AtomicString::from_str("EXAMPLE"))
             .unwrap();
         assert_eq!(retained.len(), 2);
         assert!(Rc::ptr_eq(&retained[0], &first));
         assert!(Rc::ptr_eq(&retained[1], &last));
         assert!(registry
-            .FontFeatureValuesForFamily(&AtomicString::from_str("unknown"))
+            .FontFeatureValuesForFamily(&icu_text::UnicodeProvider, &AtomicString::from_str("unknown"))
             .is_none());
         assert!(registry
-            .FontFeatureValuesForFamily(&AtomicString::default())
+            .FontFeatureValuesForFamily(&icu_text::UnicodeProvider, &AtomicString::default())
             .is_none());
     }
 
@@ -165,6 +172,7 @@ mod tests {
     fn unicode_families_fold_fully_but_aliases_are_case_sensitive() {
         let mut registry = FontFeatureValuesRegistry::default();
         registry.AddRules(
+            &icu_text::UnicodeProvider,
             &[
                 CascadeLayered::new(
                     rule(&["Straße", "Σςσ", "İI", "𐐀"], &[("Readable", &[2])]),
@@ -180,7 +188,7 @@ mod tests {
         }
         assert_eq!(styleset(&registry, "straße", "readable"), [3]);
         assert!(registry
-            .FontFeatureValuesForFamily(&AtomicString::from_str("ii"))
+            .FontFeatureValuesForFamily(&icu_text::UnicodeProvider, &AtomicString::from_str("ii"))
             .is_none());
     }
 
@@ -199,6 +207,7 @@ mod tests {
         let layers = CascadeLayerMap::new(&sheets);
         let mut registry = FontFeatureValuesRegistry::default();
         registry.AddRules(
+            &icu_text::UnicodeProvider,
             &[
                 CascadeLayered::new(rule(&["Example"], &[("low", &[1])]), Some(low_a)),
                 CascadeLayered::new(
@@ -213,6 +222,7 @@ mod tests {
             Some(&layers),
         );
         registry.AddRules(
+            &icu_text::UnicodeProvider,
             &[
                 CascadeLayered::new(
                     rule(
@@ -239,6 +249,7 @@ mod tests {
     fn semantic_equality_ignores_allocations_and_overridden_rules_and_clear_keeps_snapshots() {
         let mut registry = FontFeatureValuesRegistry::default();
         registry.AddRules(
+            &icu_text::UnicodeProvider,
             &[
                 CascadeLayered::new(rule(&["Example"], &[("alias", &[1])]), None),
                 CascadeLayered::new(rule(&["Example"], &[("alias", &[2])]), None),
@@ -247,6 +258,7 @@ mod tests {
         );
         let mut rebuilt = FontFeatureValuesRegistry::default();
         rebuilt.AddRules(
+            &icu_text::UnicodeProvider,
             &[CascadeLayered::new(
                 rule(&["EXAMPLE"], &[("alias", &[2])]),
                 None,
@@ -256,6 +268,7 @@ mod tests {
         assert_eq!(registry, rebuilt);
         let previous = registry.clone();
         registry.AddRules(
+            &icu_text::UnicodeProvider,
             &[CascadeLayered::new(
                 rule(&["Example"], &[("alias", &[3])]),
                 None,
@@ -267,7 +280,7 @@ mod tests {
         registry.Clear();
         assert_eq!(registry, FontFeatureValuesRegistry::default());
         assert!(registry
-            .FontFeatureValuesRulesForFamily(&AtomicString::from_str("Example"))
+            .FontFeatureValuesRulesForFamily(&icu_text::UnicodeProvider, &AtomicString::from_str("Example"))
             .is_none());
         assert_eq!(styleset(&previous, "Example", "alias"), [2]);
     }

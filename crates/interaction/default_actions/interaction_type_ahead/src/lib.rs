@@ -85,7 +85,7 @@ impl TypeAhead {
             && !event.ctrl
             && !event.alt
             && !event.meta
-            && foundation::unicode::IsPrintableChar(event.char_code)
+            && icu_text::unicode::IsPrintableChar(event.char_code)
     }
     // Source: type_ahead.cc:66-126. The session holds only the source UTF-16
     // buffer; collection lookups and selected index always read live DOM.
@@ -143,7 +143,7 @@ impl TypeAhead {
                 let text = StripLeadingWhiteSpace(&text);
                 let matches = match settings.as_ref().and_then(|s| s.collation.as_ref()) {
                     Some(collation) => collation.starts_with(locale, text, &prefix),
-                    None => foundation::unicode::StartsWithIgnoringCase(text, &prefix),
+                    None => icu_text::unicode::StartsWithIgnoringCase(text, &prefix),
                 };
                 if matches {
                     return index;

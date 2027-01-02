@@ -437,7 +437,7 @@ impl<'scope> KeyboardEventManager<'scope> {
         // String::DeprecatedLower; foundation's ICU translation keeps
         // expanding/contextual mappings and unpaired UTF-16 surrogates.
         let key = foundation::String::from_utf16(&evt.unmodified_text[..length])
-            .DeprecatedLower()
+            .DeprecatedLower(&icu_text::UnicodeProvider)
             .Span16()
             .unwrap_or_default()
             .to_vec();

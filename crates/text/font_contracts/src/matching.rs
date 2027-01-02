@@ -5,18 +5,18 @@ use foundation::AtomicString;
 
 // CSS family matching uses Unicode default case folding, like the Style-owned
 // feature-values registry. Keep the common ASCII comparison allocation-free.
-pub fn EqualFamilyName(left: &str, right: &str) -> bool {
+pub fn EqualFamilyName(unicode: &dyn foundation::unicode::IUnicodeProvider, left: &str, right: &str) -> bool {
     if left.is_ascii() && right.is_ascii() {
         return left.eq_ignore_ascii_case(right);
     }
     // String's char* constructor is Latin-1; the host boundary here is UTF-8.
-    foundation::String::FromUtf8(left.as_bytes()).FoldCase()
-        == foundation::String::FromUtf8(right.as_bytes()).FoldCase()
+    foundation::String::FromUtf8(left.as_bytes()).FoldCase(unicode)
+        == foundation::String::FromUtf8(right.as_bytes()).FoldCase(unicode)
 }
 
 /// Compare a DOM family without allocating a UTF-8 string for ASCII names.
 /// A non-ASCII name can fold to ASCII, for example the ligature ﬃ.
-pub fn EqualAtomicFamilyName(left: &AtomicString, right: &str) -> bool {
+pub fn EqualAtomicFamilyName(unicode: &dyn foundation::unicode::IUnicodeProvider, left: &AtomicString, right: &str) -> bool {
     if right.is_ascii()
         && left
             .utf16_units()
@@ -26,7 +26,7 @@ pub fn EqualAtomicFamilyName(left: &AtomicString, right: &str) -> bool {
     {
         return left.EqualsUtf8IgnoringAsciiCase(right);
     }
-    EqualFamilyName(&left.Utf8(), right)
+    EqualFamilyName(unicode, &left.Utf8(), right)
 }
 
 /// Blink compares width, slope, then weight (font_selection_algorithm.cc). Keep scalar
@@ -141,10 +141,10 @@ mod tests {
 
     #[test]
     fn family_matching_uses_default_unicode_case_folding() {
-        assert!(EqualFamilyName("ﬃ", "FFI"));
-        assert!(EqualFamilyName("𐐀", "𐐨"));
+        assert!(EqualFamilyName(&icu_text::UnicodeProvider, "ﬃ", "FFI"));
+        assert!(EqualFamilyName(&icu_text::UnicodeProvider, "𐐀", "𐐨"));
         assert!(
-            !EqualFamilyName("İ", "i"),
+            !EqualFamilyName(&icu_text::UnicodeProvider, "İ", "i"),
             "default case folding does not use Turkish locale rules"
         );
         for (name, request) in [
@@ -156,8 +156,8 @@ mod tests {
         ] {
             let atom = AtomicString::FromUtf8(name.as_bytes());
             assert_eq!(
-                EqualAtomicFamilyName(&atom, request),
-                EqualFamilyName(name, request)
+                EqualAtomicFamilyName(&icu_text::UnicodeProvider, &atom, request),
+                EqualFamilyName(&icu_text::UnicodeProvider, name, request)
             );
         }
     }

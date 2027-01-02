@@ -1,7 +1,8 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Inputs for CSSOM context creation and ElementStyleResources. Borrowing
 //! a resource does not retain it. Only a fetched style image keeps its owner.
-use crate::{document_base_url::DocumentURLValue, ImageResourceMetadata};
+use crate::ImageResourceMetadata;
+use foundation::url_provider::IURLProvider;
 use memory_allocator::MemoryAllocator;
 use std::rc::Rc;
 
@@ -44,15 +45,13 @@ pub struct StylePolicy {
 
 pub struct StyleURLs<'a> {
     pub document: &'a str,
-    pub base: Option<&'a DocumentURLValue>,
+    pub base: Option<&'a str>,
+    pub provider: &'a Rc<dyn IURLProvider>,
     pub revision: u64,
 }
 impl StyleURLs<'_> {
-    pub fn Resolve(&self, value: &str) -> Rc<DocumentURLValue> {
-        match self.base {
-            Some(base) => DocumentURLValue::Resolve(base, value),
-            None => DocumentURLValue::Absolute(value),
-        }
+    pub fn Resolve(&self, value: &str) -> String {
+        self.provider.Resolve(self.base, value).unwrap_or_else(|| value.to_owned())
     }
 }
 

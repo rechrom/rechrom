@@ -648,7 +648,7 @@ impl FontEngine {
         for rule in &self.rules {
             if families
                 .iter()
-                .any(|(name, _)| EqualFamilyName(name, &rule.family))
+                .any(|(name, _)| EqualFamilyName(&icu_text::UnicodeProvider, name, &rule.family))
             {
                 if let FontFaceState::Loading { resource_id } = rule.state {
                     pending.resource_ids.push(resource_id);
@@ -666,7 +666,7 @@ impl FontEngine {
             let mut font_group_families = families.clone();
             if !font_group_families
                 .iter()
-                .any(|(name, _)| EqualFamilyName(name, crate::resolver::STANDARD_FONT_FAMILY))
+                .any(|(name, _)| EqualFamilyName(&icu_text::UnicodeProvider, name, crate::resolver::STANDARD_FONT_FAMILY))
             {
                 font_group_families.push((crate::resolver::STANDARD_FONT_FAMILY.to_owned(), true));
             }
@@ -674,9 +674,9 @@ impl FontEngine {
                 if self
                     .faces
                     .iter()
-                    .any(|f| EqualFamilyName(&f.family, family))
+                    .any(|f| EqualFamilyName(&icu_text::UnicodeProvider, &f.family, family))
                     || self.rules.iter().any(|r| {
-                        EqualFamilyName(&r.family, family)
+                        EqualFamilyName(&icu_text::UnicodeProvider, &r.family, family)
                             && matches!(r.state, FontFaceState::Ready(_))
                     })
                 {

@@ -19,7 +19,7 @@ fn main() {
     let mut rules = 0;
     for _ in 0..runs + 1 {
         let start = Instant::now();
-        let sheet = style::ParseCSSWithBase(&css, "https://www.baidu.com/");
+        let sheet = style::ParseCSSWithBase(std::rc::Rc::new(weborigin::URLProvider), &css, "https://www.baidu.com/");
         let elapsed = start.elapsed().as_secs_f64() * 1000.0;
         // Check the complete public projection, not just the accepted rule count.
         let mut hash = std::collections::hash_map::DefaultHasher::new();

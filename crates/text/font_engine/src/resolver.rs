@@ -103,7 +103,7 @@ impl SegmentedFacesByFamily {
         if family.is_ascii() {
             family.to_ascii_lowercase()
         } else {
-            foundation::String::FromUtf8(family.as_bytes()).FoldCase().Utf8()
+            foundation::String::FromUtf8(family.as_bytes()).FoldCase(&icu_text::UnicodeProvider).Utf8()
         }
     }
 
@@ -1057,7 +1057,7 @@ fn ResolvedFeaturesForSelection(
                 .ResolvedFontFeaturesForFamilies()
                 .iter()
                 .find(|(requested, _)| {
-                    requested == family || EqualFamilyName(&requested.Utf8(), &family.Utf8())
+                    requested == family || EqualFamilyName(&icu_text::UnicodeProvider, &requested.Utf8(), &family.Utf8())
                 })
         {
             features.clone()

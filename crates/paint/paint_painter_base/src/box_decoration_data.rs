@@ -5,7 +5,7 @@ use paint_input_types::layout_input::BorderLineStyle;
 use layout_style::style::appearance::AppearanceValue;
 
 use crate::box_painter_base::BackgroundRadii;
-use layout_style_paint::visited_dependent_color::{ColorLonghand, VisitedDependentColorFast};
+use layout_style::style::visited_dependent_color::{ColorLonghand, VisitedDependentColorFast};
 use prepaint::contoured_border_geometry::IncludedBorderEdges;
 use crate::paint_info::PaintInfo;
 use crate::paint_object::PaintObject;

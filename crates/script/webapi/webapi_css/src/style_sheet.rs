@@ -211,7 +211,7 @@ pub fn Call(
             drop(owner);
             let mut owner = document_owner.borrow_mut();
             let document = owner.GetDocumentMut();
-            let sheet = style::mutation::ParseCSSIn("", document.StyleSheetAllocators());
+            let sheet = style::mutation::ParseCSSIn(std::rc::Rc::new(weborigin::URLProvider), "", document.StyleSheetAllocators());
             let identity = match document.RegisterConstructedStyleSheet(sheet) {
                 Ok(identity) => identity,
                 Err(_) => return type_error("Could not construct CSSStyleSheet"),
@@ -230,6 +230,7 @@ pub fn Call(
                 return type_error("Invalid constructed stylesheet identity");
             }
             let (replacement, _) = rules::ParseConstructedStyleSheetIn(
+                std::rc::Rc::new(weborigin::URLProvider),
                 text, owner.GetDocument().StyleSheetAllocators(),
             );
             drop(owner);
@@ -620,6 +621,7 @@ pub fn ReplaceSync(
     };
     // replaceSync drops @import rules (kDisallowImportRules).
     let (sheet, _dropped_imports) = rules::ParseConstructedStyleSheetIn(
+        std::rc::Rc::new(weborigin::URLProvider),
         text, document_owner.borrow().GetDocument().StyleSheetAllocators(),
     );
     ReplaceConstructed(document_owner, identity, sheet, doors)
@@ -640,7 +642,7 @@ pub fn Construct(
             "CSSStyleSheet constructor requires a Document".into(),
         ));
     }
-    let mut sheet = style::mutation::ParseCSSIn("", owner.GetDocument().StyleSheetAllocators());
+    let mut sheet = style::mutation::ParseCSSIn(std::rc::Rc::new(weborigin::URLProvider), "", owner.GetDocument().StyleSheetAllocators());
     sheet.alternate = alternate;
     sheet.disabled = disabled;
     owner

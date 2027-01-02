@@ -14,7 +14,7 @@ use crate::{
 use crate::{
     css_parser_mode::CSSParserMode,
     css_value::CSSValuePayload,
-    css_values::{CSSVariableData, KURL, PropertyValue, Value},
+    css_values::{CSSVariableData, PropertyValue, Value},
     property_parser::{
         ParseProperty, ParsePropertyTokensWithBase, VariableArguments, VariableBlockEnd,
     },
@@ -152,7 +152,7 @@ impl SVGUnparsedLength {
             style_values::CSSPropertyID::kX,
             &data,
             mode,
-            KURL::Null,
+            Default::default(),
         )
         .ok()
         .and_then(TakePropertyValue)

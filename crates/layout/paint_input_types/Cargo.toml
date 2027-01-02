@@ -4,7 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 # Plain retained paint values shared by Layout (producer), Paint, Raster,
-# Compositor and Style. Only lower value crates may be named here: never
+# and Compositor. Only lower value crates may be named here: never
 # layout_base or a layout_* package.
 [dependencies]
 style_values = { path = "../../base/style_values" }

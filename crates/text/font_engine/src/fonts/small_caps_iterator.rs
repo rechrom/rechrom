@@ -46,7 +46,7 @@ impl Iterator for SmallCapsIterator<'_> {
             self.previous_small_caps_behavior_ = self.current_small_caps_behavior_;
             let scalar = self.next_u_char32_ as u32;
             // A nonzero combining class stays with the base character.
-            if foundation::unicode::CombiningClass(scalar) == 0 {
+            if icu_text::unicode::CombiningClass(scalar) == 0 {
                 self.current_small_caps_behavior_ = if changes.contains32(scalar) {
                     kSmallCapsUppercaseNeeded
                 } else {
