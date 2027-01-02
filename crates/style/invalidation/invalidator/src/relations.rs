@@ -48,12 +48,11 @@ impl StyleInvalidationEngine {
     // PendingInvalidations -> StyleInvalidator. DOM supplies changed keys,
     // RuleSet supplies retained subject sets. HTML state/presentation and
     // cross-tree changes keep the existing conservative route.
-    pub(super) fn InvalidateAttributeRelations(
-        &self,
+    pub(super) fn ScheduleAttributeInvalidations(
+        pending: &mut Option<PendingInvalidations>,
         document: &StyleDocument,
         index: usize,
         rule_sets: Option<&[RetainedRuleSet]>,
-        candidates: &mut HashSet<usize>,
     ) -> bool {
         use style_invalidation::invalidation_set::InvalidationLists;
         use style_sheets::rule_feature_set::AttributeInvalidationKey as Key;
@@ -171,8 +170,7 @@ impl StyleInvalidationEngine {
         if work.is_empty() {
             return true;
         }
-        let mut pending =
-            style_invalidation::pending_invalidations::PendingInvalidations::default();
+        let pending = pending.get_or_insert_default();
         for (root, set) in work {
             pending.ScheduleInvalidationSetsForNode(
                 &InvalidationLists {
@@ -183,7 +181,6 @@ impl StyleInvalidationEngine {
                 document,
             );
         }
-        self.InvalidatePending(document, pending, candidates);
         true
     }
 
@@ -236,7 +233,7 @@ impl StyleInvalidationEngine {
     }
 
     pub(super) fn InvalidateRelations(
-        &self,
+        pending: &mut Option<PendingInvalidations>,
         context: &StyleInvalidationRequest<'_>,
         index: usize,
         dependencies: &SelectorDependencies,
@@ -280,7 +277,7 @@ impl StyleInvalidationEngine {
             );
         }
         if dependencies.has {
-            self.InvalidateHasForAttribute(context, index, candidates);
+            Self::InvalidateHasForAttribute(pending, context, index, candidates);
         }
     }
 
@@ -288,24 +285,23 @@ impl StyleInvalidationEngine {
     // and StyleEngine::InvalidateAncestorsOrSiblingsAffectedByHas (1580-1606,
     // 1708-1752). SelectorChecker retains the same ancestor and sibling flags.
     pub(super) fn InvalidateHasForAttribute(
-        &self,
+        pending: &mut Option<PendingInvalidations>,
         context: &StyleInvalidationRequest<'_>,
         changed: usize,
         candidates: &mut HashSet<usize>,
     ) {
-        self.InvalidateHasForAttributeInto(context, changed, candidates, None, false);
+        Self::InvalidateHasForAttributeInto(pending, context, changed, candidates, None, false);
     }
 
-    /// InvalidateHasForAttribute writing the elements Chromium marks for
-    /// recalc (InvalidateElementAffectedByHas and the :has() invalidation
-    /// sets) into 	argets, and the Rechrom-only document-wide fallback of
-    /// InvalidateNonSubjectHas into allback when given.
+    /// Mark subject anchors immediately. Schedule non-subject sets in the
+    /// same batch as the triggering attribute. Keep conservative fallbacks
+    /// separate for callers that account for them independently.
     /// `pseudo_only` is PseudoHasInvalidationTraversalContext::
     /// SetForElementAffectedByPseudoInHas: StyleEngine::
     /// InvalidateElementAffectedByHas skips every element without the
     /// AffectedByPseudoInHas flag (style_engine.cc:1511-1517).
     fn InvalidateHasForAttributeInto(
-        &self,
+        pending: &mut Option<PendingInvalidations>,
         context: &StyleInvalidationRequest<'_>,
         changed: usize,
         candidates: &mut HashSet<usize>,
@@ -314,7 +310,6 @@ impl StyleInvalidationEngine {
     ) {
         let document = context.document;
         use matching::selector_checker::ElementInvalidationFlag as F;
-        // Release each selector borrow before invoking a supplied traversal.
         let flag = |index, flag| {
             context
                 .selectors
@@ -347,7 +342,7 @@ impl StyleInvalidationEngine {
                 shadow_host = None;
             }
         }
-        let invalidate =
+        let mut invalidate =
             |index, candidates: &mut HashSet<usize>, fallback: Option<&mut HashSet<usize>>| {
                 if pseudo_only && !flag(index, F::AffectedByPseudoInHas) {
                     return;
@@ -356,7 +351,7 @@ impl StyleInvalidationEngine {
                     candidates.insert(index);
                 }
                 if flag(index, F::AffectedByNonSubjectHas) {
-                    self.InvalidateNonSubjectHasInto(context, index, candidates, fallback);
+                    Self::ScheduleNonSubjectHas(pending, context, index, fallback.unwrap_or(candidates));
                 }
             };
         if flag(changed, F::AffectedByLogicalCombinationsInHas) {
@@ -387,15 +382,12 @@ impl StyleInvalidationEngine {
         }
     }
 
-    /// 	argets receives the elements Chromium's :has() insertion /
-    /// removal invalidation marks for recalc (they go straight to recalc, as
-    /// SetNeedsStyleRecalc does); allback receives the Rechrom-only
-    /// document-wide fallback of InvalidateNonSubjectHas, counted apart
-    /// because it is broader than Chromium's sets.
+    /// Mark subject anchors affected by insertion or removal in `targets`.
+    /// Only the document-wide fallback goes directly into `fallback`.
     /// `pseudo_only` restricts the walk to AffectedByPseudoInHas elements
     /// (PseudoHasInvalidationTraversalContext::SetForElementAffectedByPseudoInHas).
     pub(super) fn InvalidateHasAncestors(
-        &self,
+        pending: &mut Option<PendingInvalidations>,
         context: &StyleInvalidationRequest<'_>,
         index: usize,
         pseudo_only: bool,
@@ -439,9 +431,10 @@ impl StyleInvalidationEngine {
             targets.insert(index);
         }
         if non_subject {
-            self.InvalidateNonSubjectHasInto(context, index, targets, Some(&mut *fallback));
+            Self::ScheduleNonSubjectHas(pending, context, index, fallback);
         }
-        self.InvalidateHasForAttributeInto(
+        Self::InvalidateHasForAttributeInto(
+            pending,
             context,
             index,
             targets,
@@ -449,7 +442,8 @@ impl StyleInvalidationEngine {
             pseudo_only,
         );
         for child in sibling_sources {
-            self.InvalidateHasForAttributeInto(
+            Self::InvalidateHasForAttributeInto(
+                pending,
                 context,
                 child,
                 targets,
@@ -661,12 +655,11 @@ impl StyleInvalidationEngine {
     // descendant and sibling sets on the affected anchor, rather than
     // promoting the complete document to style recalc.
     // Write document-wide fallbacks separately when requested.
-    fn InvalidateNonSubjectHasInto(
-        &self,
+    fn ScheduleNonSubjectHas(
+        pending: &mut Option<PendingInvalidations>,
         context: &StyleInvalidationRequest<'_>,
         anchor: usize,
-        candidates: &mut HashSet<usize>,
-        fallback: Option<&mut HashSet<usize>>,
+        fallback: &mut HashSet<usize>,
     ) {
         let document = context.document;
         use style_invalidation::invalidation_set::InvalidationLists;
@@ -683,7 +676,7 @@ impl StyleInvalidationEngine {
                         ("reason", 1.0),
                     ],
                 );
-                AddSubtree(document, document.Root(), fallback.unwrap_or(candidates));
+                AddSubtree(document, document.Root(), fallback);
                 return;
             };
             let features = rules.Features();
@@ -708,7 +701,7 @@ impl StyleInvalidationEngine {
                         ),
                     ],
                 );
-                AddSubtree(document, document.Root(), fallback.unwrap_or(candidates));
+                AddSubtree(document, document.Root(), fallback);
                 return;
             }
             if let Some(set) = features
@@ -728,8 +721,7 @@ impl StyleInvalidationEngine {
         if descendants.is_empty() && siblings.is_empty() {
             return;
         }
-        let mut pending =
-            style_invalidation::pending_invalidations::PendingInvalidations::default();
+        let pending = pending.get_or_insert_default();
         pending.ScheduleInvalidationSetsForNode(
             &InvalidationLists {
                 descendants,
@@ -738,7 +730,6 @@ impl StyleInvalidationEngine {
             anchor,
             document,
         );
-        self.InvalidatePending(document, pending, candidates);
     }
 }
 
