@@ -3,7 +3,7 @@
 use crate::{
     algorithm::GridLanesLayoutAlgorithm,
     geometry::GridLanesGeometry,
-    iteration::LaneOrder,
+    iteration::{ItemBreak, LaneOrder, LaneProgress},
     lane_data::{LaneEntry, NestedLanes},
     sizing::SizedTracks,
 };
@@ -44,20 +44,12 @@ impl Traceable for Placement {
     }
 }
 
-// grid_lanes_item_iterator.cc:60-116. Columns may advance independently.
-// Rows start as a unit, so a single index identifies the unstarted suffix.
-enum LaneProgress {
-    Columns(Vec<u32>),
-    Rows(u32),
-}
-
 // A retry copies only progress and shares the immutable placement.
 #[repr(C)]
 pub(super) struct GridLanesBreakTokenData {
     base: BreakTokenAlgorithmData,
     placement: Member<Placement>,
-    next: LaneProgress,
-    pending: Vec<u32>,
+    progress: LaneProgress,
     // Chromium 156 grid_lanes_break_token_data.h:14-43. Static positions
     // beyond this fragment belong to a later attempt in the sequence.
     positioned: Vec<BlockNode>,
@@ -124,11 +116,6 @@ impl FragmentPlacement {
         let reverse =
             self.axis == kForColumns && algorithm.base.Style().IsReverseGridLanesFillDirection();
         let lanes = LaneOrder::new(self.spans, reverse, self.nested);
-        let next = if self.axis == kForColumns {
-            LaneProgress::Columns(Vec::new())
-        } else {
-            LaneProgress::Rows(0)
-        };
         let placement = MakeGarbageCollected(Placement {
             geometry: GridLanesGeometry::new(sized),
             items,
@@ -136,7 +123,13 @@ impl FragmentPlacement {
             lanes,
             intrinsic,
         });
-        LayoutFragment(algorithm, placement, stacking_size, &next, &[], positioned)
+        LayoutFragment(
+            algorithm,
+            placement,
+            stacking_size,
+            &LaneProgress::Start(self.axis),
+            positioned,
+        )
     }
 }
 
@@ -152,8 +145,7 @@ impl GridLanesBreakTokenData {
             // Lines 245-256,714-725. Only initial placement measures
             // the stacking axis. A resumed pass starts with zero extent.
             LayoutUnit::default(),
-            &self.next,
-            &self.pending,
+            &self.progress,
             self.positioned.clone(),
         )
     }
@@ -163,8 +155,7 @@ fn LayoutFragment(
     algorithm: &mut GridLanesLayoutAlgorithm,
     placement: *mut Placement,
     stacking_size: LayoutUnit,
-    next: &LaneProgress,
-    previous: &[u32],
+    previous: &LaneProgress,
     mut positioned: Vec<BlockNode>,
 ) -> *const LayoutResult {
     let base = &mut algorithm.base;
@@ -182,73 +173,46 @@ fn LayoutFragment(
         LayoutUnit::default()
     };
     let mut intrinsic = edges.block_start;
-    let mut pending = Vec::new();
-
-    // Lines 890-985. Resume interrupted items before starting new siblings.
-    // Chromium 156 grid_lanes_layout_algorithm.cc:566-589,928-947,1055-1065
-    // propagates a break across the child's entire column span.
-    let mut place = |index: u32, token: *const BlockBreakToken| {
-        let item = plan.items.AtConst(index);
-        let mut offset = plan.offsets[index as usize];
-        if IsBreakInside(token) {
-            offset.block_offset = edges.block_start;
-        } else {
-            offset.block_offset -= adjustment;
-        }
-        let space =
-            crate::space::ForFragment(base, sizes.available, item, tracks, offset.block_offset);
-        let result = unsafe { &*item.node.Layout(&space, token, null(), null()) };
-        debug_assert_eq!(result.Status(), EStatus::kSuccess);
-        let physical = unsafe { &*To::<PhysicalBoxFragment>(result.GetPhysicalFragment()) };
-        let fragment =
-            LogicalBoxFragment::new(base.GetConstraintSpace().GetWritingDirection(), physical);
-        if columns {
-            intrinsic = intrinsic.max(offset.block_offset + fragment.BlockSize());
-        }
-        base.container_builder_
-            .AddResult(result, offset, None, None, null());
-        if let Some(token) = unsafe { physical.GetBreakToken().as_ref() } {
-            pending.push(index);
-            return !token.IsAtBlockEnd();
-        }
-        false
-    };
-
-    let mut interrupted = previous.iter();
-    let continuing = parent
-        .into_iter()
-        .flat_map(BlockBreakToken::ChildBreakTokens)
-        .filter_map(|child| {
-            let child = To::<BlockBreakToken>(child.Get());
-            let node = unsafe { &*child }.InputNode();
-            if node.IsOutOfFlowPositioned() {
-                return None;
+    let progress = plan.lanes.WalkFragment(
+        previous,
+        parent,
+        &plan.items,
+        tracks,
+        adjustment,
+        space_left,
+        |index, token| {
+            let item = plan.items.AtConst(index);
+            let mut offset = plan.offsets[index as usize];
+            if IsBreakInside(token) {
+                offset.block_offset = edges.block_start;
+            } else {
+                offset.block_offset -= adjustment;
             }
-            let index = *interrupted.next().expect("missing Grid Lanes item");
-            assert!(plan.items.AtConst(index).node == node);
-            place(index, child).then_some(index)
-        });
-    let next = match next {
-        LaneProgress::Columns(next) => {
-            let mut cursor = plan.lanes.WalkColumns(next);
-            continuing.for_each(|index| cursor.Block(index));
-            cursor.PlaceColumns(|index| place(index, null()));
-            LaneProgress::Columns(cursor.Finish(&pending))
-        }
-        LaneProgress::Rows(next) => {
-            let mut cursor = plan.lanes.WalkRows(*next);
-            continuing.for_each(|index| cursor.Block(index));
-            let next = cursor.PlaceRows(&plan.items, tracks, adjustment, space_left, |index| {
-                place(index, null())
-            });
-            intrinsic = intrinsic.max(plan.intrinsic - edges.block_end - adjustment);
-            if space_left != kIndefiniteSize {
-                intrinsic = intrinsic.min(space_left);
+            let space =
+                crate::space::ForFragment(base, sizes.available, item, tracks, offset.block_offset);
+            let result = unsafe { &*item.node.Layout(&space, token, null(), null()) };
+            debug_assert_eq!(result.Status(), EStatus::kSuccess);
+            let physical = unsafe { &*To::<PhysicalBoxFragment>(result.GetPhysicalFragment()) };
+            let fragment =
+                LogicalBoxFragment::new(base.GetConstraintSpace().GetWritingDirection(), physical);
+            if columns {
+                intrinsic = intrinsic.max(offset.block_offset + fragment.BlockSize());
             }
-            LaneProgress::Rows(next)
+            base.container_builder_
+                .AddResult(result, offset, None, None, null());
+            match unsafe { physical.GetBreakToken().as_ref() } {
+                None => ItemBreak::Complete,
+                Some(token) if token.IsAtBlockEnd() => ItemBreak::AtBlockEnd,
+                Some(_) => ItemBreak::Inside,
+            }
+        },
+    );
+    if !columns {
+        intrinsic = intrinsic.max(plan.intrinsic - edges.block_end - adjustment);
+        if space_left != kIndefiniteSize {
+            intrinsic = intrinsic.min(space_left);
         }
-    };
-    debug_assert!(interrupted.next().is_none());
+    }
 
     if !base.container_builder_.HasInflowChildBreakInside() {
         base.container_builder_.SetHasSeenAllChildren();
@@ -276,8 +240,7 @@ fn LayoutFragment(
     let snapshot = GridLanesBreakTokenData {
         base: BreakTokenAlgorithmData::new(BreakTokenAlgorithmDataType::kGridLanesData),
         placement: Member::from_ptr(placement),
-        next,
-        pending,
+        progress,
         positioned,
     };
     builder.SetBreakTokenData(MakeGarbageCollected(snapshot).cast());

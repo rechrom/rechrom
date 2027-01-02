@@ -1005,14 +1005,48 @@ list in placement order or in reverse fill order. A row item belongs to
 its starting row. Items packed into earlier openings keep an offset for
 alignment and do not add starts to this walk.
 
-`LaneOrder` belongs to the immutable placement. Each column attempt
-gets a `ColumnCursor` with its own blocked flags and a copy of the
-incoming positions. Only the positions survive in the next token. An interrupted
-spanner blocks every interval it occupies. Each unfinished group uses
-its incoming cursor as the earliest position to reconsider. Only the
-group containing the start of a shared item can revisit that item.
-This follows the start and wrapper distinction in Chromium 156
-`grid_lanes_item_iterator.cc:61-116,136-176,200-289`.
+The [fragment algorithm](../../../crates/layout/grid_lanes_layout/src/fragmentation.rs)
+computes child spaces, places results and reports whether each child
+finished, reached its block end with a token, or broke inside.
+`LaneOrder::WalkFragment` pairs the incoming in-flow tokens with their
+item indices, then visits new starts. Positioned children resume
+separately. `LaneProgress` keeps the outgoing indices in builder order
+together with the next row or the independent column cursors. Each
+attempt reads the same immutable placement and input progress.
+
+For each occupied column group the iterator records two decisions
+in one byte for this attempt. A child token advances every wrapper in
+its span. A break inside also prevents further starts in that span.
+Recording both decisions during the visit avoids a second traversal
+of the outgoing children and their spans.
+
+| Column state | Can start another item | Has an outgoing token |
+|---|---|---|
+| Open | Yes | No |
+| AtBlockEnd | Yes | Yes |
+| Deferred | No | No |
+| Interrupted | No | Yes |
+
+At the end of the walk, an unfinished group without a token restarts
+at its incoming cursor. This applies even to an open group. The walk
+can leave it to visit an earlier item in another column and stop
+there before reaching the shared item. For example, in reverse fill
+order with zero-based half-open spans `[0,2) [1,3) [2,3) [0,1)`,
+the last item completes and the third breaks inside. The next
+positions are `[0,0,1]`. Looking only at deferred groups would save
+`[1,0,1]` and skip the first group's rewind. See Chromium 156
+`grid_lanes_item_iterator.cc:61-116,136-176,200-289` and
+`grid_lanes_layout_algorithm.cc:914-947,1055-1090`.
+
+A standalone comparison with `1fd1ba24a` supplied the same synthetic
+child outcomes to both walks. It enumerated one to four items across
+four tracks with both column fill orders and one row order. It also
+interleaved positioned tokens on resumption. All 1,675,860 column
+cases and 22,620 row cases agreed on visits, pending indices and next
+positions across 6,620,758 attempts. Repeating each new walk from
+the same input produced the same result. These checks compare the
+two Rust implementations. The browser comparison below exercises
+real child layout.
 
 At the earlier column and row grouping milestone on Linux x86-64,
 a temporary observer measured the following storage
@@ -1049,7 +1083,7 @@ counts. Neither capture added a child visit.
 Chromium 156 `grid_lanes_item_iterator.cc:86-105` advances to the
 next row after the final child token. Every sibling in a row starts in
 the same fragment. The started rows therefore form a prefix, even if
-some siblings still need several fragments. `LaneProgress::Rows`
+some siblings still need several fragments. `NextStart::Rows`
 stores its length as a single `u32`. The token still retains the exact
 pending children. A retry can restore this position without copying a
 vector or revisiting earlier rows.
@@ -1351,7 +1385,7 @@ for a later **start** in the column. The wrapper in another column
 cannot finish it. The iterator at lines 61–116 and 136–176 advances
 past child tokens, then traverses the remaining unfinished columns.
 
-[`ColumnCursor::Finish`](../../../crates/layout/grid_lanes_layout/src/iteration.rs)
+[`ColumnCursor::RewindUnfinished`](../../../crates/layout/grid_lanes_layout/src/iteration.rs)
 uses the saved position of each unfinished group with no pending
 token. It no longer needs a physical span width from `GridItems`.
 `LaneOrder` retains the fill direction so the cursor can compare two
@@ -1487,6 +1521,41 @@ timing and the overlay theme, 575 and 214 images matched respectively.
 The initial frames of `balanced` and `bridge_8` differed in that run.
 Both matched on a separate retry with both load modes. That retry
 cannot recover the timing of the initial mismatch.
+
+##### Replaying the delivery boundaries and scrollbar settings
+
+A later control captured the partial document before releasing the
+second write. The native Page supplied the same prefix through its byte
+budget. The comparison used the committed children to identify the
+matching native frame. It queried CSSOM only after delivery completed
+and after subsequent edits. Reading geometry during partial delivery
+could itself force layout.
+
+| Scrollbars | Delivery schedules | Full-frame matches | Of which partial frames | Matching CSSOM rectangles |
+|---|---:|---:|---:|---:|
+| Both hidden, four original examples | 19 | 86 / 86 | 15 | 1,209 |
+| Both hidden, row and positioned controls | 10 | 39 / 39 | 5 | 668 |
+| Native overlay, Chromium classic | 12 | 61 / 73 | 9 | 1,048 |
+| Both classic, same 12 schedules | 12 | 65 / 73 | 9 | 1,048 |
+
+The archived `balanced` native image matches the Chromium frame after
+a split following child two. It differs from single-batch Chromium
+by 2,352 pixels. In `bridge_8` each split after one, two or three
+children reproduces the archived image and the 1,144-pixel difference
+from single-batch Chromium. Multiple schedules can produce identical
+images. The original timing remains unknown.
+
+In `clip`, after the fourth column disappears, the native overlay
+theme reproduces the archived 2,940-pixel difference under all four
+schedules. Selecting non-overlay scrollbars on the native Page makes
+that frame match. The Linux Chromium build reserved 15 px for a
+visible horizontal scrollbar even when launched with the overlay
+feature flag. The native classic bar occupies 16 px. The remaining
+eight frames differ only within the bottom 16 rows, by 2,379 pixels
+each. The table counts those as full-frame differences. Across all
+198 original comparisons, the two Rust versions matched one another
+on every image and all 2,925 rectangles. The extra classic control
+uses the new version only.
 
 #### Browser comparisons
 
