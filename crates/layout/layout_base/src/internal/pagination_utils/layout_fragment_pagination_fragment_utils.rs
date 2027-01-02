@@ -22,6 +22,75 @@ pub struct PrintPageDescription {
     pub page_size_type: PageSizeType,
 }
 
+/// One accepted page's content in the document and on the target sheet.
+/// Both rectangles are physical CSS pixels. Clip in sheet space after
+/// mapping a point as target.origin + scale * (point - stitched.origin).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PrintPageContent {
+    pub stitched: PhysicalRect,
+    pub target: PhysicalRect,
+    pub scale: f32,
+}
+
+/// Borrow the accepted page links from either LayoutView or a paint
+/// lease. Ordinary screen children never represent pages.
+/// Blink core/layout/pagination_utils.cc:338-368,397-454.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PrintPages<'a>(&'a [PhysicalFragmentLink]);
+
+impl<'a> PrintPages<'a> {
+    pub(crate) fn FromRoot(root: &'a PhysicalBoxFragment) -> Self {
+        if root.IsPaginatedRoot() {
+            Self(root.Children())
+        } else {
+            Self::default()
+        }
+    }
+
+    pub(crate) fn Count(self) -> usize {
+        self.0.len()
+    }
+
+    pub(crate) fn Container(self, index: usize) -> Option<&'a PhysicalBoxFragment> {
+        let link = self.0.get(index)?;
+        if link.GetBoxType() != BoxType::kPageContainer {
+            return None;
+        }
+        // Page containers are box fragments retained by this view's root.
+        unsafe { link.get().cast::<PhysicalBoxFragment>().as_ref() }
+    }
+
+    pub(crate) fn Content(self, index: usize) -> Option<PrintPageContent> {
+        let container = self.Container(index)?;
+        let (border, offset) = GetPageBorderBoxWithOffset(container);
+        let stitched = self.StitchedAreaRect(index, GetPageArea(border))?;
+        let scale = container.PageTargetScale();
+        // Blink core/frame/pagination_state.cc:73-122. The link is already
+        // in paper coordinates. Header margins may be suppressed by margin
+        // boxes, so PrintPageDescription::margins cannot supply this offset.
+        let mut target = border.ContentRect();
+        if scale != 1. {
+            target.offset.Scale(scale);
+            target.size.ScaleFloat(scale);
+        }
+        target.offset += offset;
+        Some(PrintPageContent { stitched, target, scale })
+    }
+
+    fn StitchedAreaRect(self, index: usize, area: &PhysicalBoxFragment) -> Option<PhysicalRect> {
+        if index == 0 {
+            return Some(area.LocalRect());
+        }
+        let first = GetPageArea(GetPageBorderBox(self.Container(0)?));
+        let previous = if index == 1 {
+            first
+        } else {
+            GetPageArea(GetPageBorderBox(self.Container(index - 1)?))
+        };
+        Some(StitchedPageContentRect(area, first, previous.GetBreakToken()))
+    }
+}
+
 // Blink core/layout/pagination_utils.cc:490-544 (6c1d401fcca5).
 // Only the border box size needs scaling. Its offset is already snapped
 // in the target coordinate system.

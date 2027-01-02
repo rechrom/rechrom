@@ -151,6 +151,211 @@ fn cloned_root_decorations_contribute_to_the_continuous_page_background() {
     });
 }
 
+fn printable_document(context: &crate::BrowserContext, html: &str) -> Page {
+    let mut rendering = layout_engines();
+    rendering.paint = Some(std::rc::Rc::new(std::cell::RefCell::new(
+        paint::PaintEngine::default(),
+    )));
+    let mut page = Page::new(PageConfig::new(context, 320., 200., rendering)).unwrap();
+    page.ParseDocumentSource(html).unwrap();
+    page.SetPrintPageArea(Some(Size {
+        width: 320.,
+        height: 200.,
+    }))
+    .unwrap();
+    page
+}
+
+#[test]
+fn print_page_uses_one_sheet_and_keeps_previous_recordings() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = printable_document(
+            &context,
+            r#"<!doctype html><style>
+            html { print-color-adjust:exact }
+            body { margin:0 }
+            @page { margin:20px 24px; background:#ffeecc }
+            @page :left { background:#ccffff }
+            div { width:80px; height:160px; background:red }
+            div+div { width:60px; background:lime }
+            div+div+div { width:40px; background:blue }
+        </style><div></div><div></div><div></div>"#,
+        );
+        page.Lifecycle().UpdateFrameIfNeeded().unwrap();
+        let screen = Arc::clone(&page.CurrentPaintArtifact().unwrap());
+        let layout_count = main_document(&page.state).full_layout_lifecycles.get();
+        let raster = |record: &paint::artifact::PaintArtifact| {
+            crate::paint_artifact_raster::RasterizePaintArtifact(record, 320, 200)
+        };
+        let mut saved = Vec::new();
+        let original = raster(&screen);
+        for index in [2, 0, 1, 2] {
+            let record = page.PrintPage(index).unwrap();
+            let image = raster(&record);
+            let pixel = |x: usize, y: usize| {
+                let i = 4 * (320 * y + x);
+                &image[i..i + 4]
+            };
+            let paper = if index == 1 {
+                [204, 255, 255, 255]
+            } else {
+                [255, 238, 204, 255]
+            };
+            let color = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]][index];
+            let end = 24 + [80, 60, 40][index];
+            assert_eq!(pixel(2, 2), paper);
+            assert_eq!(pixel(24, 20), color);
+            assert_eq!(pixel(end - 1, 179), color);
+            assert_eq!(pixel(end, 100), paper);
+            assert_eq!(pixel(28, 180), paper);
+            saved.push((record, image));
+        }
+        assert!(page.PrintPage(usize::MAX).is_err());
+        assert!(Arc::ptr_eq(&screen, &page.CurrentPaintArtifact().unwrap()));
+        assert_eq!(
+            main_document(&page.state).full_layout_lifecycles.get(),
+            layout_count
+        );
+        foundation::CollectLayoutHeapForTesting();
+        assert!(raster(&screen) == original);
+        for (record, image) in saved {
+            assert!(raster(&record) == image);
+        }
+        page.SetPrintPageArea(None).unwrap();
+        assert!(page.PrintPage(0).is_err());
+    });
+}
+
+fn sheet_pixels(page: &mut Page, index: usize) -> impl Fn(usize, usize) -> [u8; 4] {
+    let record = page.PrintPage(index).unwrap();
+    let pixels = crate::paint_artifact_raster::RasterizePaintArtifact(&record, 320, 200);
+    move |x, y| {
+        let i = 4 * (320 * y + x);
+        pixels[i..i + 4].try_into().unwrap()
+    }
+}
+
+#[test]
+fn print_page_clips_overflow_from_adjacent_areas_and_repeats_fixed_content() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = printable_document(
+            &context,
+            r#"<!doctype html><style>
+            html { print-color-adjust:exact }
+            body { margin:0 }
+            @page { margin:20px 24px }
+            div { position:relative; top:140px; height:40px; width:50px; background:blue }
+            main { height:310px }
+            aside { position:fixed; right:8px; top:17px; width:12px; height:24px; background:red }
+            </style><div></div><main></main><aside></aside>"#,
+        );
+        let blue = [0, 0, 255, 255];
+        let white = [255; 4];
+        let first = sheet_pixels(&mut page, 0);
+        let next = sheet_pixels(&mut page, 1);
+        assert_eq!(first(24, 159), white);
+        assert_eq!(first(24, 160), blue);
+        assert_eq!(first(24, 179), blue);
+        assert_eq!(first(24, 180), white);
+        assert_eq!(next(24, 19), white);
+        assert_eq!(next(24, 20), blue);
+        assert_eq!(next(24, 39), blue);
+        assert_eq!(next(24, 40), white);
+        for pixel in [first, next, sheet_pixels(&mut page, 2)] {
+            assert_eq!(pixel(252, 17), white);
+            assert_eq!(pixel(276, 37), [255, 0, 0, 255]);
+            assert_eq!(pixel(287, 60), [255, 0, 0, 255]);
+            assert_eq!(pixel(288, 60), white);
+        }
+    });
+}
+
+#[test]
+fn print_page_origin_is_local_even_when_positioning_appends_sheets() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = printable_document(
+            &context,
+            r#"<!doctype html><style>
+            html { print-color-adjust:exact }
+            body { margin:0 }
+            @page { margin:20px 24px; background:lime }
+            @page :left { background:blue }
+            div { position:absolute; left:40px; top:350px; width:88px; height:30px; background:red }
+            </style><div></div>"#,
+        );
+        let second = sheet_pixels(&mut page, 1);
+        let third = sheet_pixels(&mut page, 2);
+        assert_eq!(second(0, 0), [0, 0, 255, 255]);
+        assert_eq!(second(64, 50), [0, 0, 255, 255]);
+        assert_eq!(third(0, 0), [0, 255, 0, 255]);
+        assert_eq!(third(64, 50), [255, 0, 0, 255]);
+        assert_eq!(third(319, 199), [0, 255, 0, 255]);
+    });
+}
+
+#[test]
+fn print_page_keeps_sheet_decorations_outside_the_scaled_content_clip() {
+    use layout::values::{PrintParams, PrintScalingOption};
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = printable_document(
+            &context,
+            r#"<!doctype html><style>
+            html { print-color-adjust:exact }
+            body { margin:0 }
+            @page { size:640px 400px; margin:40px 48px; border:8px solid blue;
+                    padding:16px 24px; background:lime }
+            div { position:absolute; width:32px; height:16px; background:red }
+            </style><div></div>"#,
+        );
+        let mut print = PrintParams::new(Size { width: 320., height: 200. });
+        print.print_scaling_option = PrintScalingOption::kCenterShrinkToFitPaper;
+        page.SetPrintParams(Some(print)).unwrap();
+        let pixel = sheet_pixels(&mut page, 0);
+        let paper = [0, 255, 0, 255];
+        assert_eq!(pixel(0, 0), paper);
+        assert_eq!(pixel(24, 20), [0, 0, 255, 255]);
+        assert_eq!(pixel(295, 179), [0, 0, 255, 255]);
+        assert_eq!(pixel(296, 180), paper);
+        assert_eq!(pixel(39, 32), paper);
+        assert_eq!(pixel(40, 32), [255, 0, 0, 255]);
+        assert_eq!(pixel(55, 39), [255, 0, 0, 255]);
+        assert_eq!(pixel(56, 40), paper);
+    });
+}
+
+#[test]
+fn print_page_orders_overlapping_margin_and_border_boxes_by_z_index() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let red = [255, 0, 0, 255];
+        let blue = [0, 0, 255, 255];
+        for (z, overlap) in [(-1, blue), (0, red), (1, red)] {
+            let mut page = printable_document(
+                &context,
+                &format!(
+                    r#"<!doctype html><style>
+                    html {{ print-color-adjust:exact }}
+                    body {{ margin:0 }}
+                    @page {{ margin:20px 24px; border:4px solid blue;
+                        @top-left {{ content:""; width:60px; height:24px;
+                            margin:0 0 -4px; background:red; z-index:{z} }}
+                    }}
+                    </style>"#,
+                ),
+            );
+            let pixel = sheet_pixels(&mut page, 0);
+            assert_eq!(pixel(24, 19), red);
+            assert_eq!(pixel(24, 20), overlap, "margin box z-index {z}");
+            assert_eq!(pixel(83, 23), overlap);
+            assert_eq!(pixel(84, 23), blue);
+        }
+    });
+}
+
 #[test]
 fn the_page_print_policy_controls_the_propagated_canvas_color() {
     crate::test_thread::run(|| {
@@ -159,25 +364,17 @@ fn the_page_print_policy_controls_the_propagated_canvas_color() {
             ("economy", [255, 255, 255, 255]),
             ("exact", [53, 122, 73, 255]),
         ] {
-            let mut rendering = layout_engines();
-            rendering.paint = Some(std::rc::Rc::new(std::cell::RefCell::new(
-                paint::PaintEngine::default(),
-            )));
-            let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
-            page.ParseDocumentSource(&format!(
-                r#"<!doctype html><style>
-                @page {{ margin:20px 24px }}
-                html {{ print-color-adjust:{policy} }}
-                body {{ margin:0; background:#357a49 }}
-                div {{ width:20px; height:20px; background:red; print-color-adjust:exact }}
-            </style><div></div>"#
-            ))
-            .unwrap();
-            page.SetPrintPageArea(Some(Size {
-                width: 320.,
-                height: 200.,
-            }))
-            .unwrap();
+            let mut page = printable_document(
+                &context,
+                &format!(
+                    r#"<!doctype html><style>
+                    @page {{ margin:20px 24px }}
+                    html {{ print-color-adjust:{policy} }}
+                    body {{ margin:0; background:#357a49 }}
+                    div {{ width:20px; height:20px; background:red; print-color-adjust:exact }}
+                </style><div></div>"#,
+                ),
+            );
             page.Lifecycle().UpdateFrameIfNeeded().unwrap();
             let pixels = crate::paint_artifact_raster::RasterizePaintArtifact(
                 &page.CurrentPaintArtifact().unwrap(),
@@ -1990,8 +2187,16 @@ fn print_descriptions(page: &Page) -> Vec<layout::result::PrintPageDescription> 
     let output = layout.Query().Output().unwrap();
     assert_eq!(output.GetPageDescription(output.PageCount()), None);
     assert_eq!(output.GetPageDescription(usize::MAX), None);
+    assert_eq!(output.GetPageContent(output.PageCount()), None);
+    assert_eq!(output.GetPageContent(usize::MAX), None);
     (0..output.PageCount())
-        .map(|i| output.GetPageDescription(i).unwrap())
+        .map(|i| {
+            let description = output.GetPageDescription(i).unwrap();
+            let content = output.GetPageContent(i).unwrap();
+            assert_eq!(content.scale, description.target_scale);
+            assert_eq!(Some(content.stitched), output.StitchedPageContentRect(i));
+            description
+        })
         .collect()
 }
 

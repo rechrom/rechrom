@@ -2831,8 +2831,12 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             &[]
         };
         let base_background_color = BaseBackgroundColor(fragment, self.DocumentResources());
-        let background_renderable = page_geometry.positioning_size.width > 0.0
-            && page_geometry.positioning_size.height > 0.0;
+        // Blink view_painter.cc:318-354. A zero-height document still
+        // has a root box and the sheet itself has a non-empty paint rect.
+        let background_renderable = self.node.SourceCursor().map_or_else(
+            || page_geometry.positioning_size.width > 0.0 && page_geometry.positioning_size.height > 0.0,
+            |cursor| cursor.DocumentElementStyle().is_some(),
+        );
         if !background_renderable && base_background_color.is_none() {
             return;
         }

@@ -1865,9 +1865,15 @@ Passing `None` restores the screen viewport.
 Each page container has one border box and one page area. The content
 continues across page areas. An element's CSS `page` value can force a
 break and name the following page. After layout, borrow `Query().Output()`
-to read `PageCount()`, `NamedPageAtIndex(index)`, `GetPageDescription(index)` or
-`StitchedPageContentRect(index)` from the current fragments. Indices start
-at zero. Screen layout has zero pages.
+to read `PageCount()`, `NamedPageAtIndex(index)`, `GetPageDescription(index)`,
+`StitchedPageContentRect(index)` and `GetPageContent(index)` from the current
+fragments. Indices start at zero. Screen layout has zero pages.
+
+With Paint installed, [Page::PrintPage(index)](../../docs/logs/architecture/layout-paged-layout.md#recording-one-page)
+records one sheet as a separate paint artifact. The selected sheet supplies
+the decorations and the clip. Document layers stay in continuous coordinates
+so overflow from an adjacent fragment can reach this sheet. Keep earlier
+artifacts for replay or request pages in any order.
 
 To [fit CSS pages to paper](../../docs/logs/architecture/layout-page-boxes.md#fitting-pages-to-paper),
 set `PrintParams::print_scaling_option` to

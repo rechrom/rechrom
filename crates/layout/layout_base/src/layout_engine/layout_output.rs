@@ -2540,6 +2540,12 @@ impl<'a> LayoutOutput<'a> {
         self.PageView()?.GetPageDescription(index)
     }
 
+    /// The current result's content transform and clip for a zero-based
+    /// page. This includes the accepted page style and paper fitting.
+    pub fn GetPageContent(self, index: usize) -> Option<PrintPageContent> {
+        self.PageView()?.GetPageContent(index)
+    }
+
     /// Blink core/layout/layout_view.cc:784-801. Zero-based page number.
     /// The null atom represents an unnamed or absent page.
     pub fn NamedPageAtIndex(self, index: usize) -> foundation::AtomicString {

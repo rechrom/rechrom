@@ -302,7 +302,7 @@ pub mod result {
         LayoutFocusNavigationFacts, LayoutMetric, LayoutNode, LayoutOutput, LayoutPaintOutput,
         LayoutRect, NativeIntersectionFrames, NativeIntersectionRoot,
         PaintFragmentCursor, PaintFragmentLease, PaintFragmentView, PaintLayoutObjectIdentity,
-        PrintPageDescription, TableFocusgroupCursor,
+        PrintPageContent, PrintPageDescription, TableFocusgroupCursor,
     };
     // Fragment views and fragment-local Paint sidecars. Read by browser,
     // paint, paint_walk, prepaint, the painter families and rechrom_app.

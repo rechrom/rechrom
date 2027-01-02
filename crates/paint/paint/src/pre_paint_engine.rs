@@ -54,7 +54,12 @@ pub type SpecialPaintRecorder<'a> = dyn for<'n> FnMut(
 pub trait IPrePaintEngine: LocalFrameRoots {
     /// Drop document leases and cached walk state while retaining the selected engine.
     fn ResetForDocument(&mut self, owner: MemoryAllocator);
-    fn Walk(&mut self, root: PaintFragmentSource<'_>, source_lease: PaintFragmentLease);
+    fn Walk(
+        &mut self,
+        root: PaintFragmentSource<'_>,
+        source_lease: PaintFragmentLease,
+        page: Option<layout::result::PrintPageContent>,
+    );
     /// Query the same cull policy used for a full walk before admitting a scroll-only update.
     fn HasScrolledEnough(
         &self,
@@ -142,8 +147,13 @@ impl IPrePaintEngine for PrePaintEngine {
     fn ResetForDocument(&mut self, owner: MemoryAllocator) {
         PrePaintEngine::ResetForDocument(self, owner);
     }
-    fn Walk(&mut self, root: PaintFragmentSource<'_>, source_lease: PaintFragmentLease) {
-        PrePaintEngine::Walk(self, root, source_lease)
+    fn Walk(
+        &mut self,
+        root: PaintFragmentSource<'_>,
+        source_lease: PaintFragmentLease,
+        page: Option<layout::result::PrintPageContent>,
+    ) {
+        PrePaintEngine::Walk(self, root, source_lease, page)
     }
     fn HasScrolledEnough(
         &self,

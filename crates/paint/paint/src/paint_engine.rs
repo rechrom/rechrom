@@ -7,6 +7,7 @@ use layout::lifecycle::PaintInputScope as _;
 use std::sync::Arc;
 pub(crate) mod engine_lifecycle;
 pub mod drag_image;
+mod printing;
 
 // Immutable resource catalog retained by compositor PaintRecord leases.
 pub use paint_input_types::PaintResources;
@@ -371,13 +372,14 @@ fn WalkPrePaint(
     pre_paint: &mut dyn IPrePaintEngine,
     fragments: PaintFragmentSource<'_>,
     source_lease: layout::result::PaintFragmentLease,
+    page: Option<layout::result::PrintPageContent>,
 ) {
     // Chromium refreshes PaintLayer descendant-dependent flags immediately
     // before PrePaint. Doing this at Layout publication alone is too early:
     // later lifecycle work may dirty the layer tree before this walk.
     fragments.Cursor().UpdateRootLayerDescendantDependentFlags();
     let mut trace = browser_tracing::span("prepaint", "PrePaint.Walk");
-    pre_paint.Walk(fragments, source_lease);
+    pre_paint.Walk(fragments, source_lease, page);
     let stats = pre_paint.Stats();
     trace.set("computed_nodes", stats.computed_nodes as f64);
     trace.set("skipped_subtrees", stats.skipped_subtrees as f64);
@@ -799,7 +801,7 @@ fn RecordPaint(
         if let Some(lifecycle) = lifecycle {
             lifecycle.AdvanceTo(PaintLifecyclePhase::InPrePaint);
         }
-        WalkPrePaint(pre_paint, fragments, source_lease);
+        WalkPrePaint(pre_paint, fragments, source_lease, layout_output.GetPageContent(0));
         if let Some(lifecycle) = lifecycle {
             lifecycle.SetIntersectionObservationState(pre_paint.IntersectionObservationState());
             lifecycle.AdvanceTo(PaintLifecyclePhase::PrePaintClean);
@@ -1373,6 +1375,9 @@ pub enum Until {
     /// records. A one-call Update(Until::Paint) cannot hand values out
     /// before its commit, so it leaves the pending set alone.
     PaintRecorded,
+    /// Record one sheet with a transient controller, leaving the frame's
+    /// persistent artifact and its subsequence cache in place.
+    PrintPage(usize),
     /// DocumentLifecycle::kPaintClean: PrePaint, PaintTree and the end of
     /// the PaintController cycle (RunPaintLifecyclePhase,
     /// local_frame_view.cc:3220-3241; PaintController::~PaintController and
@@ -1406,6 +1411,8 @@ pub struct PaintUpdateInput<'a, 'f> {
 /// What one `PaintEngine::Update` produced.
 #[derive(Default)]
 pub struct PaintUpdateResult {
+    /// Output of PrintPage, before the print backend applies orientation.
+    pub printed_page: Option<Arc<PaintArtifact>>,
     /// The committed output of Until::Paint; `None` when no commit ran (a
     /// lower target, or a scroll-only frame updated directly).
     pub output: Option<PaintOutput>,
@@ -1558,6 +1565,20 @@ impl PaintEngine {
                 .collect::<Vec<_>>()
         });
         let mut result = PaintUpdateResult::default();
+        if let Until::PrintPage(index) = until {
+            let Some(page) = layout.GetPageContent(index) else {
+                return result;
+            };
+            // Page selection changes PrePaint's property ancestry. A walk
+            // held open for screen painting can no longer be resumed. Leave
+            // pending scroll updates for that frame's own recording.
+            self.document.retained_pre_paint = None;
+            self.RunPrePaintLifecyclePhase(
+                layout, frames, lifecycle, false, Some(page), &mut result,
+            );
+            result.printed_page = Some(self.RecordPrintPage(layout, index, lifecycle, document));
+            return result;
+        }
         // Only the Update that immediately continues a rendering update
         // stopped after ExecuteAllPendingUpdates, on the same Layout lease,
         // may continue its PrePaint; any other call discards it.
@@ -1567,13 +1588,17 @@ impl PaintEngine {
             .filter(|prepared| prepared.source.PtrEq(&layout.PaintLease()));
         let scroll_offset_changed = std::mem::take(&mut self.document.scroll_offset_changed);
         let compositor_scrollers = std::mem::take(&mut self.document.compositor_scrollers);
-        match until {
-            Until::PrePaint => {
-                // A read barrier: the walk is not retained for a Paint.
-                let _ = self.RunPrePaintLifecyclePhase(layout, frames, lifecycle, false, &mut result);
-            }
-            Until::PaintRecorded => {
-                self.RunPaintLifecyclePhase(
+        if matches!(until, Until::PrePaint) {
+            // A read barrier: the walk is not retained for a Paint.
+            self.RunPrePaintLifecyclePhase(
+                layout, frames, lifecycle, false, layout.GetPageContent(0), &mut result,
+            );
+        } else {
+            // A recording held open by Update(Until::PaintRecorded) only
+            // commits on Paint. Otherwise run PrePaint and PaintTree first.
+            let record_only = matches!(until, Until::PaintRecorded);
+            let painted = (!record_only && self.document.recorded_since_commit)
+                || self.RunPaintLifecyclePhase(
                     layout,
                     frames,
                     editing,
@@ -1582,29 +1607,11 @@ impl PaintEngine {
                     retained,
                     scroll_offset_changed,
                     &compositor_scrollers,
-                    true,
+                    record_only,
                     &mut result,
                 );
-            }
-            Until::Paint => {
-                // A recording held open by Update(Until::PaintRecorded) only
-                // commits; otherwise run PrePaint and PaintTree first.
-                let painted = self.document.recorded_since_commit
-                    || self.RunPaintLifecyclePhase(
-                        layout,
-                        frames,
-                        editing,
-                        lifecycle,
-                        document,
-                        retained,
-                        scroll_offset_changed,
-                        &compositor_scrollers,
-                        false,
-                        &mut result,
-                    );
-                if painted {
-                    result.output = Some(self.CommitPaint(layout, frames));
-                }
+            if !record_only && painted {
+                result.output = Some(self.CommitPaint(layout, frames));
             }
         }
         result.layout_shift = self.pre_paint.TakeLayoutShift();
@@ -1635,6 +1642,7 @@ impl PaintEngine {
         frames: Option<&[LocalFrameViewPaintInput<'_>]>,
         lifecycle: Option<&dyn PaintLifecycleObserver>,
         execute_pending_updates: bool,
+        page: Option<layout::result::PrintPageContent>,
         result: &mut PaintUpdateResult,
     ) -> Option<PreparedPrePaint> {
         if let Some(views) = frames {
@@ -1646,7 +1654,7 @@ impl PaintEngine {
             result.composited_animation_update = update;
             prepared
         } else {
-            Some(self.WalkPrePaintPhase(layout, lifecycle))
+            Some(self.WalkPrePaintPhase(layout, lifecycle, page))
         };
         // Only children actually reached by the resident PrePaint walk become
         // clean. A display-locked frame owner must retain its dirty lifecycle.
@@ -1730,7 +1738,7 @@ impl PaintEngine {
             self.document.pending_updates_executed = true;
             // No child view takes part (ShouldExecutePendingUpdates); the
             // phase publishes and advances none.
-            let prepared = self.RunPrePaintLifecyclePhase(layout, None, lifecycle, true, result);
+            let prepared = self.RunPrePaintLifecyclePhase(layout, None, lifecycle, true, None, result);
             if result.composited_animation_update.is_some() {
                 // PaintArtifactCompositor::DirectlyUpdate* belongs to the
                 // embedder: stop before recording and keep the walk (if one
@@ -1741,14 +1749,16 @@ impl PaintEngine {
             match (prepared, frames) {
                 (Some(prepared), _) => Some(prepared),
                 // Every pending update ran directly; no walk yet.
-                (None, Some(_)) => {
-                    self.RunPrePaintLifecyclePhase(layout, frames, lifecycle, false, result)
-                }
+                (None, Some(_)) => self.RunPrePaintLifecyclePhase(
+                    layout, frames, lifecycle, false, layout.GetPageContent(0), result,
+                ),
                 (None, None) => None,
             }
         } else {
             match frames {
-                Some(_) => self.RunPrePaintLifecyclePhase(layout, frames, lifecycle, false, result),
+                Some(_) => self.RunPrePaintLifecyclePhase(
+                    layout, frames, lifecycle, false, layout.GetPageContent(0), result,
+                ),
                 None => None,
             }
         };
@@ -1789,6 +1799,7 @@ impl PaintEngine {
         &mut self,
         layout: &layout::result::LayoutPaintOutput<'_>,
         lifecycle: Option<&dyn PaintLifecycleObserver>,
+        page: Option<layout::result::PrintPageContent>,
     ) -> PreparedPrePaint {
         if let Some(lifecycle) = lifecycle {
             lifecycle.AdvanceTo(PaintLifecyclePhase::InPrePaint);
@@ -1797,6 +1808,7 @@ impl PaintEngine {
             self.pre_paint.as_mut(),
             PaintFragmentSource::FromCursor(layout.PaintCursor()),
             layout.PaintLease(),
+            page,
         );
         self.pre_paint.CommitWalk();
         if let Some(lifecycle) = lifecycle {
@@ -1849,6 +1861,7 @@ impl PaintEngine {
             self.pre_paint.as_mut(),
             PaintFragmentSource::FromCursor(layout.PaintCursor()),
             layout.PaintLease(),
+            layout.GetPageContent(0),
         );
         let update = CollectCompositedAnimationPropertyUpdate(
             self.pre_paint.as_ref(),

@@ -6,11 +6,8 @@
 
 use super::*;
 use crate::internal::pagination_utils::{
-    GetPageArea, GetPageBorderBox, GetPageDescriptionFromLayout, PrintPageDescription,
-    StitchedPageContentRect,
+    GetPageDescriptionFromLayout, PrintPageContent, PrintPageDescription, PrintPages,
 };
-use crate::physical_box_fragment::PhysicalBoxFragment;
-use crate::physical_fragment::BoxType;
 
 impl LayoutView {
     // cpp: layoutng/internal/layout_view_layout.cc:107-111
@@ -60,40 +57,30 @@ impl LayoutView {
 
     // Blink core/layout/pagination_utils.cc:338-358. A screen root's
     // ordinary children must never be exposed as a list of printed pages.
-    fn PageContainers(&self) -> &[crate::physical_fragment_link::PhysicalFragmentLink] {
+    fn PageContainers(&self) -> PrintPages<'_> {
         if !self.ShouldUsePaginatedLayout() || self.PhysicalFragmentCount() == 0 {
-            return &[];
+            return PrintPages::default();
         }
         debug_assert_eq!(self.PhysicalFragmentCount(), 1);
-        let root = unsafe { &*self.GetPhysicalFragment(0) };
-        if !root.IsPaginatedRoot() {
-            return &[];
-        }
-        root.Children()
+        PrintPages::FromRoot(unsafe { &*self.GetPhysicalFragment(0) })
     }
 
     pub fn PageCount(&self) -> usize {
-        self.PageContainers().len()
-    }
-
-    fn PageContainerAtIndex(&self, index: usize) -> Option<&PhysicalBoxFragment> {
-        let link = self.PageContainers().get(index)?;
-        if link.GetBoxType() != BoxType::kPageContainer {
-            return None;
-        }
-        // Page containers are box fragments retained by this view's root.
-        unsafe { link.get().cast::<PhysicalBoxFragment>().as_ref() }
+        self.PageContainers().Count()
     }
 
     pub(crate) fn GetPageDescription(&self, index: usize) -> Option<PrintPageDescription> {
-        self.PageContainerAtIndex(index)
-            .map(GetPageDescriptionFromLayout)
+        self.PageContainers().Container(index).map(GetPageDescriptionFromLayout)
+    }
+
+    pub(crate) fn GetPageContent(&self, index: usize) -> Option<PrintPageContent> {
+        self.PageContainers().Content(index)
     }
 
     // Blink core/layout/layout_view.cc:784-801. Read the actual name
     // propagated from the first in-flow content of this page.
     pub fn NamedPageAtIndex(&self, page_index: usize) -> AtomicString {
-        self.PageContainerAtIndex(page_index)
+        self.PageContainers().Container(page_index)
             .map(|page| page.PropagatedPageName())
             .unwrap_or_default()
     }
@@ -101,15 +88,6 @@ impl LayoutView {
     // Blink core/layout/pagination_utils.cc:360-368,397-454. The caller
     // already has the page index, so use it to find the previous token.
     pub fn StitchedPageContentRect(&self, index: usize) -> Option<PhysicalRect> {
-        let area = |n| {
-            self.PageContainerAtIndex(n)
-                .map(|page| GetPageArea(GetPageBorderBox(page)))
-        };
-        let page = area(index)?;
-        if index == 0 {
-            return Some(page.LocalRect());
-        }
-        let previous = area(index - 1)?.GetBreakToken();
-        Some(StitchedPageContentRect(page, area(0)?, previous))
+        Some(self.GetPageContent(index)?.stitched)
     }
 }

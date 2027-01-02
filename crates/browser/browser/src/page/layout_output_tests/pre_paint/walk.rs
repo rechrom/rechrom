@@ -21,9 +21,14 @@ impl IPrePaintEngine for Probe<Box<dyn IPrePaintEngine>> {
         self.reset();
         self.1.ResetForDocument(owner);
     }
-    fn Walk(&mut self, root: PaintFragmentSource<'_>, source_lease: PaintFragmentLease) {
+    fn Walk(
+        &mut self,
+        root: PaintFragmentSource<'_>,
+        source_lease: PaintFragmentLease,
+        page: Option<layout::result::PrintPageContent>,
+    ) {
         self.update();
-        self.1.Walk(root, source_lease)
+        self.1.Walk(root, source_lease, page)
     }
     fn HasScrolledEnough(
         &self,

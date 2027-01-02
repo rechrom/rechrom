@@ -49,7 +49,7 @@ pub use self::engine::scroll::scroll_anchor_suppression::SuppressScrollAnchorSco
 pub use self::engine::selection::document_markers::DocumentMarkerInvalidationType;
 
 mod layout_output;
-pub use crate::internal::pagination_utils::PrintPageDescription;
+pub use crate::internal::pagination_utils::{PrintPageContent, PrintPageDescription};
 #[cfg(feature = "translation_in_progress")]
 pub use layout_output::EditingBidiRangeAdjustment;
 pub use layout_output::EditingInlineContentsBlockIdentity;
@@ -403,6 +403,15 @@ impl<'a> LayoutPaintOutput<'a> {
 
     pub fn PaintCursor(&self) -> PaintFragmentCursor<'a> {
         PaintFragmentCursor::FromHandle(self.fragments)
+    }
+
+    /// Sheet mapping for this paint lease. Never consult a page object
+    /// outside the published fragment tree.
+    pub fn GetPageContent(&self, index: usize) -> Option<PrintPageContent> {
+        use crate::internal::pagination_utils::PrintPages;
+        use crate::physical_box_fragment::PhysicalBoxFragment;
+        let root = foundation::DynamicTo::<PhysicalBoxFragment>(self.FragmentRoot() as *const _);
+        PrintPages::FromRoot(unsafe { root.as_ref() }?).Content(index)
     }
 
     pub fn PaintLease(&self) -> PaintFragmentLease {

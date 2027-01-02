@@ -234,6 +234,8 @@ impl Drop for ScopedTextPaintAggregation<'_, '_, '_, '_> {
 /// and the painter registry). Dereferences to the GraphicsContext, so the
 /// recorders and PaintController-facing calls go straight to it.
 pub struct PaintContext<'o> {
+    /// Zero-based sheet for this recording only (LocalFrameView::PrintPage).
+    pub page_index: usize,
     graphics: GraphicsContext<'o>,
     /// Multiple paint phases and decorations for one FragmentItem share the
     /// single payload built from ShapeResult during this recording.
@@ -298,6 +300,7 @@ impl<'o> PaintContext<'o> {
     fn FromGraphicsContext(graphics: GraphicsContext<'o>, editing: crate::EditingPaintState) -> Self {
         Self {
             graphics,
+            page_index: 0,
             text_runs: HashMap::default(),
             walk_metrics: Default::default(),
             caret: editing.caret,

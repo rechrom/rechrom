@@ -248,6 +248,15 @@ pub(crate) fn InitializePhysicalFragmentPaintData(
         return;
     }
     let box_fragment = unsafe { &*To::<PhysicalBoxFragment>(fragment as *const PhysicalFragment) };
+    // Anonymous page boxes have no DOM attachment. Their border, unlike
+    // the document canvas, uses the page box's own live style (Blink
+    // core/paint/box_fragment_painter.cc:1721-1737,1782-1797).
+    use crate::physical_fragment::BoxType;
+    if !kept && matches!(fragment.GetBoxType(), BoxType::kPageBorderBox | BoxType::kPageMargin) {
+        output.paint.BindStyleVariant(Some(variant));
+        output.paint.BindSourceStyle(fragment.Style());
+        output.paint.BindLiveStyleFacts(true);
+    }
     // Geometry projected solely from an unchanged immutable fragment (and
     // the unchanged style and resources proven above) is still current.
     if !(kept && same_owner) {

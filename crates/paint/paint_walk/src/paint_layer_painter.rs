@@ -1025,11 +1025,25 @@ impl<'a, 'c, 'o> LayerWalk<'a, 'c, 'o> {
         // The children are the fragment cursor's, in fragment order
         // (PhysicalBoxFragment::Children() / the FragmentItems), read lazily.
         let blocked = fragment.paint.ChildPaintBlockedByDisplayLock();
+        // Blink box_fragment_painter.cc:1100-1152. Only the selected
+        // sheet paints its decorations. Document layers are traversed
+        // independently with the page content transform and clip.
         let mut children = object
             .SourceCursor()
             .filter(|_| !blocked)
             .into_iter()
-            .flat_map(|cursor| cursor.Children())
+            .flat_map(|cursor| cursor.Children());
+        let mut page_boxes = Vec::new();
+        if fragment.IsPageContainer() {
+            // Border and margin boxes with equal z-index keep source order.
+            page_boxes.extend(children.by_ref());
+            page_boxes.sort_by_key(|child| child.PaintData().Style().unwrap().ZIndex());
+        }
+        let page = fragment.IsPaginatedRoot().then(|| self.context.borrow().page_index);
+        let mut children = children
+            .skip(page.unwrap_or(0))
+            .take(if page.is_some() { 1 } else { usize::MAX })
+            .chain(page_boxes)
             .peekable();
         let frame_root = self
             .frames

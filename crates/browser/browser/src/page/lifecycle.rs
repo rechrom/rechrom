@@ -283,6 +283,26 @@ pub(super) struct PageLifecycle<'a> {
 }
 
 impl Page {
+    /// Record one zero-based page after SetPrintParams or SetPrintPageArea.
+    /// Blink core/frame/local_frame_view.cc:4303-4325. The recording is
+    /// independent of the artifact presented by the compositor.
+    pub fn PrintPage(&mut self, index: usize) -> io::Result<Arc<paint::artifact::PaintArtifact>> {
+        if !self.HasPaint() || self.state.MainFrame().View().print_params.get().is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "printing requires a paginated Page with Paint",
+            ));
+        }
+        let mut heap = foundation::LayoutHeapScope::new();
+        heap.DeferCollection();
+        self.UpdateLayout(LayoutUpdateKind::Paint)?;
+        let frames = self.state.PrepareFramesForPaint()?;
+        self.state
+            .UpdatePaintWithChildFrames(&frames, paint::Until::PrintPage(index))
+            .printed_page
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "print page outside document"))
+    }
+
     pub(super) fn Lifecycle(&mut self) -> PageLifecycle<'_> {
         PageLifecycle {
             state: &self.state,
@@ -1155,7 +1175,7 @@ impl PageState {
         child_paint: &[LocalFramePaint],
         until: paint::Until,
     ) -> paint::PaintUpdateResult {
-        let records = matches!(until, paint::Until::PaintRecorded);
+        let records = matches!(until, paint::Until::PaintRecorded | paint::Until::PrintPage(_));
         if !records && browser_tracing::enabled() {
             if let Some(tree) = self.widget.LayerTree() { tree.TraceLayerTree(); }
         }

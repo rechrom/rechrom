@@ -183,6 +183,42 @@ and the white margins just beyond the bottom right corner. This catches a
 clip ending at (272, 160) even when the background query correctly describes
 a rectangle extending to (296, 180).
 
+## Recording one page
+
+`Page::PrintPage(index)` updates dirty layout, then requests a transient
+recording through `PaintEngine::Update(Until::PrintPage(index))`. This path
+requires print settings and Paint. The index is zero-based. A missing sheet
+returns an input error. Ordinary paint of the paginated document defaults
+to the first sheet. Selecting another sheet keeps the compositor's artifact
+and pending scroll updates in place.
+
+`PrintPages` borrows the paginated root's children. The layout query and
+the paint lease both use `GetPageContent(index)` to read the accepted
+container, its border link and the previous area's break token. The result
+describes two rectangles in CSS pixels.
+
+| Field | Coordinates |
+|---|---|
+| `stitched` | Continuous document space. In vertical writing the previous break advances along the physical x axis. |
+| `target` | Paper space. Scale the border's local content rectangle, then add the border link's offset. Header and footer reservations can differ from this offset. |
+
+PrePaint inserts one transform and clip between the paginated root and the
+page areas. Each area starts at its own offset in the continuous flow.
+The shared transform maps a point `p` to
+`target.origin + scale * (p - stitched.origin)`. The clip is `target`.
+Changing the selection rebuilds this property ancestry so a recording held
+by the caller can still be replayed. Repeated fixed-position fragments
+stay with their areas. Sheet decorations and margin boxes remain outside
+this clip. The border scales around its link offset.
+
+The layer walk selects one page container for decorations and visits
+document layers across the continuous flow. A 40 px box shifted down
+140 px in a 160 px area contributes 20 px to each of two pages. Restricting
+the document walk to the selected container would lose the second strip.
+The browser tests also paint a half-scale sheet and select pages in the
+order 2, 0, 1, 2 without another full layout. They replay held artifacts
+after layout heap collection.
+
 ## Scope
 
 The default sheet has zero margins. [Named pages](layout-named-pages.md),
@@ -202,6 +238,9 @@ measurement but skip intrinsic measurement of the printed root.
 Revision `6c1d401fcca5e1b0030563a90c2f2bba168e0c15` under
 `third_party/blink/renderer/core`.
 
+- `frame/local_frame_view.cc:4303-4344` records a page outside the ordinary paint cycle.
+- `frame/pagination_state.cc:73-122` and `paint/pre_paint_tree_walk.cc:1060-1107` place the continuous contents in the selected window.
+- `paint/paint_property_tree_builder.cc:4771-4801` fits the border. `paint/box_fragment_painter.cc:1100-1152` selects the page container.
 - `frame/local_frame.cc:2645-2660` and `paint/paint_property_tree_builder.cc:2946-2952` omit the frame clip for paginated layout.
 - `paint/box_fragment_painter.cc:1782-1797,2205-2217` and `paint/box_painter_base.cc:620-650` select the canvas style and the page border's print policy.
 - `paint/box_background_paint_context.cc:92-114,134-154,176-200` and `paint/view_painter.cc:345-354` select the positioning box, stitched size, edges and image origins.

@@ -350,6 +350,8 @@ pub struct PrePaintTreeWalk {
 }
 
 pub(crate) struct PrePaintDocument {
+    page: Option<layout::result::PrintPageContent>,
+    page_properties: Option<crate::pagination::PageProperties>,
     pub next_property_id: u64,
     pub property_node_store: PaintPropertyNodeStore,
     visual_viewport_state: Option<paint_artifact::PaintVisualViewportState>,
@@ -544,6 +546,8 @@ impl PrePaintTreeWalk {
 impl PrePaintDocument {
     fn new_in(owner: MemoryAllocator) -> Self {
         Self {
+            page: None,
+            page_properties: None,
             next_property_id: 1,
             property_node_store: PaintPropertyNodeStore::new_in(owner.clone()),
             visual_viewport_state: None,
@@ -3327,6 +3331,16 @@ impl PrePaintTreeWalk {
         }
         let t_loop = checkpoint();
         self.document.stats.profile_children_setup_ns += ProfileNs(t_setup, t_loop);
+        if let Some(page) = self.document.page {
+            if fragment.IsPaginatedRoot() {
+                crate::pagination::PageProperties::Ensure(
+                    &mut self.document.page_properties,
+                    &mut self.document.property_node_store,
+                    &base.properties,
+                    page,
+                );
+            }
+        }
         let mut recursion_ns = 0;
         for (child, is_local_frame) in OrdinaryPaintSourceChildren(fragment)
             .map(|child| (child, false))
@@ -3387,7 +3401,7 @@ impl PrePaintTreeWalk {
                     continue;
                 }
             }
-            let child_inherited = if is_local_frame {
+            let mut child_inherited = if is_local_frame {
                 self.ContextForFrame(
                     &fragment,
                     owner_local_paint_offset,
@@ -3397,6 +3411,35 @@ impl PrePaintTreeWalk {
             } else {
                 self.ContextForChild(&child, base)
             };
+            // Blink pre_paint_tree_walk.cc:1060-1107. Every page area
+            // contributes to the same stitched flow. A neighbouring area's
+            // overflow can be visible through the selected sheet's clip.
+            if let Some(page) = self.document.page {
+                if fragment.IsPaginatedRoot() {
+                    // out_of_flow_layout_part.cc:2877-2893 advances links
+                    // for appended pages. Decorations always paint at the
+                    // sheet origin, including on these continuations.
+                    let link = child.Cursor().ViewOffsetInContainer();
+                    child_inherited.paint_offset.x -= link.x;
+                    child_inherited.paint_offset.y -= link.y;
+                } else if fragment.IsPageBorderBox() {
+                    let area = child.ResidentBoxFragment().expect("page border child is a page area");
+                    let offset = area.OffsetFromRootFragmentationContext();
+                    child_inherited.paint_offset = Offset {
+                        x: offset.left.ToDouble(),
+                        y: offset.top.ToDouble(),
+                    };
+                    child_inherited.properties = self.document.page_properties.as_ref()
+                        .expect("paginated root precedes page areas").content.clone();
+                } else if page.scale != 1. && child.IsPageBorderBox() {
+                    crate::pagination::FitBorder(
+                        &mut self.document.property_node_store,
+                        &mut child_inherited.properties,
+                        child.Cursor().ViewOffsetInContainer(),
+                        page.scale,
+                    );
+                }
+            }
             let child_context = WalkContext {
                 inherited: child_inherited,
                 invalidation: invalidation_context,
@@ -3693,7 +3736,12 @@ impl PrePaintTreeWalk {
                 flex_or_grid_item: false,
             };
         }
-        if crate::compositing_reason_finder::IsFixedToView(child) && child.ViewEstablishesPaintState() {
+        // Paginated layout already repeats fixed descendants in their
+        // respective page areas. Keep each occurrence in stitched space.
+        let printed_root = self.document.page.is_some() && self.document.local_frame_depth == 0;
+        if !printed_root && crate::compositing_reason_finder::IsFixedToView(child)
+            && child.ViewEstablishesPaintState()
+        {
             // Blink switches fixed-to-view descendants to the LayoutView's
             // fixed-position context. Its transform is above document scroll,
             // but its clip still excludes classic root scrollbar gutters.
@@ -3883,12 +3931,27 @@ impl PrePaintTreeWalk {
     /// 5498-5525) have their Transform node updated in place before the
     /// walk (DirectlyUpdateTransformMatrix); one the direct path cannot
     /// update is built by the walk from the current style.
-    pub fn Walk(&mut self, root: PaintFragmentSource<'_>, source_lease: PaintFragmentLease) {
+    pub fn Walk(
+        &mut self,
+        root: PaintFragmentSource<'_>,
+        source_lease: PaintFragmentLease,
+        page: Option<layout::result::PrintPageContent>,
+    ) {
         let _resident_sources = layout::result::ResidentPaintSourceScope::new();
-        self.WalkTree(root, source_lease);
+        self.WalkTree(root, source_lease, page);
     }
 
-    fn WalkTree(&mut self, root: PaintFragmentSource<'_>, source_lease: PaintFragmentLease) {
+    fn WalkTree(
+        &mut self,
+        root: PaintFragmentSource<'_>,
+        source_lease: PaintFragmentLease,
+        page: Option<layout::result::PrintPageContent>,
+    ) {
+        let page_changed = self.document.page != page;
+        if page_changed {
+            self.document.page = page;
+            self.document.page_properties = None;
+        }
         // Property changes up to here are not the walk's own (see
         // root_context_changed below).
         let walk_start_epoch = paint_artifact::property_cell::PropertyChangeEpoch();
@@ -4098,7 +4161,8 @@ impl PrePaintTreeWalk {
         // need a builder, just a cull update, or no visit. Adding/removing
         // the viewport clip changes the ancestry of the entire subtree.
         self.document.full_walk =
-            !self.document.walked_once || source_owner_changed || viewport_clip_changed || resources_changed;
+            !self.document.walked_once || source_owner_changed || viewport_clip_changed || resources_changed
+                || page_changed;
         self.document.root_context_changed = viewport_changed
             || paint_artifact::property_cell::PropertyChangeEpoch() != walk_start_epoch;
         // The viewport was updated by this walk. Its new bounds propagate
