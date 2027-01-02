@@ -5626,9 +5626,13 @@ impl PersistentDocument {
     // separate active stylesheet collection. ShadowRoot is connected through
     // its host edge, never through Parent().
     pub fn IsConnectedToDocument(&self, node: usize) -> bool {
+        self.IsConnectedToDocumentNode(node, self.root)
+    }
+
+    pub fn IsConnectedToDocumentNode(&self, node: usize, document: usize) -> bool {
         let mut root = self.TreeRoot(node);
         loop {
-            if root == self.root {
+            if root == document {
                 return true;
             }
             let Some(host) = self.ShadowHost(root) else {

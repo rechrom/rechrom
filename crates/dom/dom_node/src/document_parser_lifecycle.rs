@@ -207,7 +207,7 @@ pub struct PendingJavaScriptURL {
     pub world: Option<u64>,
 }
 #[derive(Default)]
-pub(crate) struct DocumentNavigationLifecycle {
+pub struct DocumentNavigationLifecycle {
     write_recursion_depth: Cell<u32>,
     /// Document::write_recursion_is_too_deep_ (document.h).
     write_recursion_is_too_deep: Cell<bool>,
@@ -313,6 +313,65 @@ fn cancel_task(task: &RefCell<Option<Rc<dyn DocumentCancellableTask>>>) {
         }
     }
 }
+
+// A DOMImplementation or DOMParser Document shares the arena with the
+// frame, but owns its parser, write guards and ready state (document.cc:
+// 3773-3820, 4074-4100, 4814-4889). Allocate those fields on first use.
+impl crate::supplementable::Supplement<crate::document_metadata::DocumentMetadata>
+    for DocumentNavigationLifecycle {}
+
+impl PersistentDocument {
+    pub fn NavigationLifecycleFor(&self, target: crate::Node) -> Rc<DocumentNavigationLifecycle> {
+        if target == self.RootHandle() {
+            return self.navigation_lifecycle.clone();
+        }
+        assert_eq!(target.ArenaId(), self.RootHandle().ArenaId());
+        self.document_metadata.get(&target.Id()).expect("live document").supplements.Ensure()
+    }
+}
+
+impl DocumentNavigationLifecycle {
+    pub fn EnterDocumentWrite(self: &Rc<Self>) -> DocumentWriteScope {
+        let depth = &self.write_recursion_depth;
+        depth.set(depth.get().checked_add(1).expect("Document write nesting"));
+        DocumentWriteScope(self.clone())
+    }
+    pub fn UpdateWriteRecursionIsTooDeep(&self) -> bool {
+        // kCMaxWriteRecursionDepth (document.cc).
+        const K_C_MAX_WRITE_RECURSION_DEPTH: u32 = 21;
+        let depth = self.write_recursion_depth.get();
+        let too_deep = (depth > 1) && self.write_recursion_is_too_deep.get();
+        let too_deep = (depth > K_C_MAX_WRITE_RECURSION_DEPTH) || too_deep;
+        self.write_recursion_is_too_deep.set(too_deep);
+        too_deep
+    }
+    pub fn IgnoreDestructiveWrite(&self) -> bool {
+        self.ignore_destructive_write_count.get() != 0
+    }
+    pub fn IgnoreOpensDuringUnload(&self) -> bool {
+        self.ignore_opens_during_unload.get() != 0
+    }
+    pub fn GetDocumentParser(&self) -> Option<Rc<DocumentParserLifecycle>> {
+        self.parser.borrow().clone()
+    }
+    pub fn GetScriptableDocumentParser(&self) -> Option<Rc<DocumentParserLifecycle>> {
+        self.GetDocumentParser()
+            .filter(|parser| parser.IsScriptable())
+    }
+    pub fn IgnoreOpensAndWritesForAbort(&self) -> bool {
+        self.ignore_opens_and_writes_for_abort.get()
+    }
+    pub fn ReadyState(&self) -> DocumentReadyState {
+        self.ready.get()
+    }
+    pub fn SetReadyState(&self, state: DocumentReadyState) -> bool {
+        self.ready.replace(state) != state
+    }
+    pub fn CancelPendingJavaScriptUrls(&self) {
+        cancel_task(&self.javascript_task);
+        self.javascript_urls.borrow_mut().clear();
+    }
+}
 impl PersistentDocument {
     /// Document.h:1690; Document::write cc:4847 uses a synchronous nesting
     /// scope. This reads the original Document state, not a parser snapshot.
@@ -320,25 +379,16 @@ impl PersistentDocument {
         self.navigation_lifecycle.write_recursion_depth.get() != 0
     }
     pub fn EnterDocumentWrite(&self) -> DocumentWriteScope {
-        let depth = &self.navigation_lifecycle.write_recursion_depth;
-        depth.set(depth.get().checked_add(1).expect("Document write nesting"));
-        DocumentWriteScope(self.navigation_lifecycle.clone())
+        self.navigation_lifecycle.EnterDocumentWrite()
     }
     /// Document::write's recursion guard, inside its NestingLevelIncrementer
     /// (document.cc:4849-4856): true when this write must return.
     pub fn UpdateWriteRecursionIsTooDeep(&self) -> bool {
-        // kCMaxWriteRecursionDepth (document.cc).
-        const K_C_MAX_WRITE_RECURSION_DEPTH: u32 = 21;
-        let lifecycle = &self.navigation_lifecycle;
-        let depth = lifecycle.write_recursion_depth.get();
-        let too_deep = (depth > 1) && lifecycle.write_recursion_is_too_deep.get();
-        let too_deep = (depth > K_C_MAX_WRITE_RECURSION_DEPTH) || too_deep;
-        lifecycle.write_recursion_is_too_deep.set(too_deep);
-        too_deep
+        self.navigation_lifecycle.UpdateWriteRecursionIsTooDeep()
     }
     /// Document::ignore_destructive_write_count_ > 0 (document.cc:4861).
     pub fn IgnoreDestructiveWrite(&self) -> bool {
-        self.navigation_lifecycle.ignore_destructive_write_count.get() != 0
+        self.navigation_lifecycle.IgnoreDestructiveWrite()
     }
     /// IgnoreDestructiveWriteCountIncrementer
     /// (core/script/ignore_destructive_write_count_incrementer.h): held while
@@ -351,30 +401,19 @@ impl PersistentDocument {
     }
     /// Document::ignore_opens_during_unload_count_ > 0 (document.cc:3815,4871).
     pub fn IgnoreOpensDuringUnload(&self) -> bool {
-        self.navigation_lifecycle.ignore_opens_during_unload.get() != 0
+        self.navigation_lifecycle.IgnoreOpensDuringUnload()
     }
     pub fn InstallDocumentParser(&self, parser: Rc<DocumentParserLifecycle>) {
-        assert_eq!(parser.Document(), Some(self.RootHandle()));
-        if let Some(old) = self
-            .navigation_lifecycle
-            .parser
-            .borrow_mut()
-            .replace(parser)
-        {
+        let lifecycle = self.NavigationLifecycleFor(parser.Document().expect("parser document"));
+        if let Some(old) = lifecycle.parser.borrow_mut().replace(parser) {
             old.Detach();
         }
-        self.navigation_lifecycle
-            .parsing
-            .set(DocumentParsingState::Parsing);
-        self.navigation_lifecycle
-            .ready
-            .set(DocumentReadyState::Loading);
-        self.navigation_lifecycle
-            .load
-            .set(DocumentLoadEventProgress::NotRun);
+        lifecycle.parsing.set(DocumentParsingState::Parsing);
+        lifecycle.ready.set(DocumentReadyState::Loading);
+        lifecycle.load.set(DocumentLoadEventProgress::NotRun);
     }
     pub fn GetDocumentParser(&self) -> Option<Rc<DocumentParserLifecycle>> {
-        self.navigation_lifecycle.parser.borrow().clone()
+        self.navigation_lifecycle.GetDocumentParser()
     }
     /// Document.cc4757-4776: reads the same load lifecycle progress owner.
     pub fn PageDismissalEventBeingDispatched(&self) -> PageDismissalType {
@@ -395,8 +434,7 @@ impl PersistentDocument {
         }
     }
     pub fn GetScriptableDocumentParser(&self) -> Option<Rc<DocumentParserLifecycle>> {
-        self.GetDocumentParser()
-            .filter(|parser| parser.IsScriptable())
+        self.navigation_lifecycle.GetScriptableDocumentParser()
     }
     pub fn DetachParser(&self) {
         if let Some(parser) = self.navigation_lifecycle.parser.borrow_mut().take() {
@@ -412,15 +450,13 @@ impl PersistentDocument {
         }
     }
     pub fn IgnoreOpensAndWritesForAbort(&self) -> bool {
-        self.navigation_lifecycle
-            .ignore_opens_and_writes_for_abort
-            .get()
+        self.navigation_lifecycle.IgnoreOpensAndWritesForAbort()
     }
     pub fn ReadyState(&self) -> DocumentReadyState {
-        self.navigation_lifecycle.ready.get()
+        self.navigation_lifecycle.ReadyState()
     }
     pub fn SetReadyState(&self, state: DocumentReadyState) -> bool {
-        self.navigation_lifecycle.ready.replace(state) != state
+        self.navigation_lifecycle.SetReadyState(state)
     }
     pub fn ParsingState(&self) -> DocumentParsingState {
         self.navigation_lifecycle.parsing.get()
@@ -433,6 +469,15 @@ impl PersistentDocument {
             .borrow_mut()
             .drain(..)
             .collect()
+    }
+    // HTMLDocumentParser::end -> Document::FinishedParsing. Only the
+    // frame Document notifies the frame and the form controller.
+    pub fn SetParsingStateFor(&self, target: crate::Node, state: DocumentParsingState) {
+        if target == self.RootHandle() {
+            self.SetParsingState(state);
+        } else {
+            self.NavigationLifecycleFor(target).parsing.set(state);
+        }
     }
     pub fn SetParsingState(&self, state: DocumentParsingState) {
         let previous = self.ParsingState();
@@ -461,11 +506,7 @@ impl PersistentDocument {
         }
     }
     pub fn CancelPendingJavaScriptUrls(&self) {
-        cancel_task(&self.navigation_lifecycle.javascript_task);
-        self.navigation_lifecycle
-            .javascript_urls
-            .borrow_mut()
-            .clear();
+        self.navigation_lifecycle.CancelPendingJavaScriptUrls()
     }
     pub fn HasPendingJavaScriptUrls(&self) -> bool {
         !self

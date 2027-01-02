@@ -611,21 +611,22 @@ pub struct HTMLConstructionSite<'a> {
 }
 
 impl<'a> HTMLConstructionSite<'a> {
-    pub(crate) fn IntoOpenElements(self) -> (Vec<usize>, ParserContentPolicy) {
-        (self.open_elements_, self.content_policy_)
+    pub(crate) fn IntoOpenElements(self) -> (Vec<usize>, ParserContentPolicy, Option<usize>) {
+        (self.open_elements_, self.content_policy_, self.document_node_)
     }
     pub(crate) fn Resume(
         document: &'a mut PersistentDocument,
         host: &'a mut dyn HTMLParserHost,
         open_elements: Vec<usize>,
         content_policy: ParserContentPolicy,
+        document_node: Option<usize>,
     ) -> Self {
         Self {
             document_: document,
             host_: Some(host),
             open_elements_: open_elements,
             content_policy_: content_policy,
-            document_node_: None,
+            document_node_: document_node,
         }
     }
 

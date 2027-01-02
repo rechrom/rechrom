@@ -2277,7 +2277,8 @@ impl DocumentImpl for NodeBinding<'_> {
     }
 
     fn readyState(&self) -> IDLResult<DocumentReadyState> {
-        Ok(match self.document.ReadyState().Name() {
+        let target = self.document.NodeHandle(self.index);
+        Ok(match self.document.NavigationLifecycleFor(target).ReadyState().Name() {
             "loading" => DocumentReadyState::Loading,
             "interactive" => DocumentReadyState::Interactive,
             _ => DocumentReadyState::Complete,

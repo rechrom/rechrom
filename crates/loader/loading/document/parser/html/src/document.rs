@@ -626,6 +626,8 @@ struct DocumentTreeBuilderState {
 
 struct SuspendedTreeBuilder {
     document: dom::Node,
+    // Keep the construction site's target across script-created writes.
+    document_node: Option<usize>,
     open_elements: Vec<usize>,
     content_policy: ParserContentPolicy,
     state: DocumentTreeBuilderState,
@@ -643,6 +645,7 @@ impl SuspendedTreeBuilder {
                 host,
                 self.open_elements,
                 self.content_policy,
+                self.document_node,
             ),
             state_: self.state,
         }
@@ -685,9 +688,10 @@ impl<'a> DocumentTreeBuilder<'a> {
 
     fn Suspend(self) -> SuspendedTreeBuilder {
         let document = self.site_.OwnerDocument().RootHandle();
-        let (open_elements, content_policy) = self.site_.IntoOpenElements();
+        let (open_elements, content_policy, document_node) = self.site_.IntoOpenElements();
         SuspendedTreeBuilder {
             document,
+            document_node,
             open_elements,
             content_policy,
             state: self.state_,
@@ -2446,6 +2450,23 @@ impl HTMLDocumentParserState {
     /// AppendBytes uses the incremental decoder at the parser input boundary.
     pub fn new(document: &mut PersistentDocument, host: &mut dyn HTMLParserHost) -> Self {
         Self::FromParser(HTMLDocumentParser::new(document, host))
+    }
+    /// Document::ImplicitOpen (document.cc:4074-4100) on an HTML
+    /// document without a browsing context. Use the same construction site
+    /// as DOMParser, with a resident tokenizer until explicit EOF.
+    pub fn ForDocument(
+        document: &mut PersistentDocument,
+        host: &mut dyn HTMLParserHost,
+        target: dom::Node,
+    ) -> Self {
+        if target == document.RootHandle() {
+            return Self::new(document, host);
+        }
+        let index = target.Index(document).expect("live parser document");
+        let parser = HTMLDocumentParser::WithDocumentNode(document, host, None, Some(index));
+        let state = Self::FromParser(parser);
+        document.InstallDocumentParser(state.Lifecycle());
+        state
     }
     pub fn new_fragment(
         document: &mut PersistentDocument,

@@ -366,7 +366,7 @@ fn RunDocumentParserRequest(
 ) -> HostResult {
     use webapi_dom::node_binding::NodeRequest;
     let mut emit = |mutation: &DOMMutation| (emitter.borrow_mut())(mutation);
-    let mut remove_listeners = || RemoveAllEventListenersRecursively(owner, listeners);
+    let mut remove_listeners = || RemoveAllEventListenersRecursively(owner, listeners, document);
     match request {
         NodeRequest::Write { text, newline } => webapi_dom::document::DocumentWrite(
             owner,
@@ -403,21 +403,28 @@ fn RunDocumentParserRequest(
 /// on every shadow-including inclusive descendant of the Document, then on
 /// its LocalDOMWindow. A node without a listener target has no listeners,
 /// so the walk visits the retained targets of connected nodes.
-fn RemoveAllEventListenersRecursively(owner: &Rc<RefCell<DOM>>, listeners: &ListenerTargets) {
+fn RemoveAllEventListenersRecursively(
+    owner: &Rc<RefCell<DOM>>,
+    listeners: &ListenerTargets,
+    document: HostObjectId,
+) {
     let targets: Vec<_> = {
         let owner = owner.borrow();
         let d = owner.GetDocument();
+        let Some(root) = d.FindNodeById(document) else { return };
         let listeners = listeners.borrow();
         let mut nodes: Vec<_> = listeners
             .iter()
             .filter(|entry| {
                 let id = *entry.0;
-                id != 0 && d.FindNodeById(id).is_some_and(|index| d.IsConnectedToDocument(index))
+                id != 0 && d.FindNodeById(id).is_some_and(|index| d.IsConnectedToDocumentNode(index, root))
             })
             .map(|(_, target)| target.clone())
             .collect();
         // The Window's listeners after the Document's (document.cc:4000-4002).
-        nodes.extend(listeners.get(&0).cloned());
+        if root == d.Root() {
+            nodes.extend(listeners.get(&0).cloned());
+        }
         nodes
     };
     for target in targets {

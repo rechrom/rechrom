@@ -55,10 +55,9 @@ struct DocumentParserSlot {
     document: Rc<RefCell<DOM>>,
     running: Rc<Cell<bool>>,
     written_markup: Rc<RefCell<String>>,
-    script_created: Option<HTMLDocumentParserState>,
-    /// Document::close inserted the explicit EOF (the insertion point is
-    /// undefined afterwards).
-    input_finished: bool,
+    // Document::parser_ is per receiver. Closed parsers release their
+    // tokenizer and construction site at the explicit EOF.
+    script_created: std::collections::HashMap<dom::Node, HTMLDocumentParserState>,
 }
 
 /// The script-created parser's host. The parser-inserted element events
@@ -74,14 +73,11 @@ impl DocumentParserSlot {
     /// script-created parser (html_document_parser.cc): parse everything
     /// available; at EOF end the parse (HTMLDocumentParser::end ->
     /// Document::FinishedParsing state).
-    fn Pump(&mut self) {
-        let Some(parser) = self.script_created.as_mut() else {
-            return;
-        };
+    fn Pump(owner: &RefCell<DOM>, parser: &mut HTMLDocumentParserState) {
         let mut host = ScriptCreatedParserHost;
         loop {
             let result = {
-                let mut owner = self.document.borrow_mut();
+                let mut owner = owner.borrow_mut();
                 parser.Pump(owner.GetDocumentMut(), &mut host, usize::MAX)
             };
             match result.status {
@@ -105,11 +101,12 @@ impl DocumentParserSlot {
                     // ScriptScheduler does for the Loader's parser. The
                     // readystatechange and DOMContentLoaded events are not
                     // dispatched for a script-created parser yet.
-                    let owner = self.document.borrow();
+                    let owner = owner.borrow();
                     let document = owner.GetDocument();
-                    document.SetReadyState(DocumentReadyState::Interactive);
-                    document.SetParsingState(DocumentParsingState::InDOMContentLoaded);
-                    document.SetParsingState(DocumentParsingState::Finished);
+                    let target = lifecycle.Document().expect("live parser");
+                    document.NavigationLifecycleFor(target).SetReadyState(DocumentReadyState::Interactive);
+                    document.SetParsingStateFor(target, DocumentParsingState::InDOMContentLoaded);
+                    document.SetParsingStateFor(target, DocumentParsingState::Finished);
                     lifecycle.StopParsing();
                     return;
                 }
@@ -119,58 +116,50 @@ impl DocumentParserSlot {
 }
 
 impl webapi::dom_bindings::DocumentParserDoor for DocumentParserSlot {
-    fn HasInsertionPoint(&self) -> bool {
-        if self.running.get() {
+    fn HasInsertionPoint(&self, target: dom::Node) -> bool {
+        if self.running.get() && target == self.document.borrow().GetDocument().RootHandle() {
             return true;
         }
-        !self.input_finished
-            && self
-                .script_created
-                .as_ref()
-                .is_some_and(|parser| parser.Lifecycle().IsParsing())
+        self.script_created.get(&target).is_some_and(|p| p.Lifecycle().IsParsing())
     }
-    fn Insert(&mut self, text: &str) {
-        if self.running.get() {
+    fn Insert(&mut self, target: dom::Node, text: &str) {
+        if self.running.get() && target == self.document.borrow().GetDocument().RootHandle() {
             self.written_markup.borrow_mut().push_str(text);
             return;
         }
         // HTMLDocumentParser::insert (html_document_parser.cc): a
         // script-created parser's insertion point is the end of its input,
         // which the synchronous pump has consumed.
-        let Some(parser) = self.script_created.as_mut() else {
+        let Some(parser) = self.script_created.get_mut(&target) else {
             return;
         };
         parser.Append(text);
-        self.Pump();
+        Self::Pump(&self.document, parser);
     }
-    fn ImplicitOpen(&mut self) {
+    fn ImplicitOpen(&mut self, target: dom::Node) {
         // document.cc:4079-4099 after RemoveChildren.
         let mut owner = self.document.borrow_mut();
         let document = owner.GetDocumentMut();
-        document.SetCompatibilityMode(dom::persistent_document::CompatibilityMode::kNoQuirks);
+        if target == document.RootHandle() {
+            document.SetCompatibilityMode(dom::persistent_document::CompatibilityMode::kNoQuirks);
+        }
         // CreateParser: HTMLDocumentParser's construction installs it as
         // the Document's parser (DetachParser of the previous one,
         // SetParsingState(kParsing), SetReadyState(kLoading)).
         let mut host = ScriptCreatedParserHost;
-        let mut parser = HTMLDocumentParserState::new(document, &mut host);
+        let mut parser = HTMLDocumentParserState::ForDocument(document, &mut host, target);
         parser.SetSynchronizationPolicy(ParserSynchronizationPolicy::ForceSynchronousParsing);
         // document.cc:4010-4012.
         parser.Lifecycle().SetWasCreatedByScript(true);
-        self.script_created = Some(parser);
-        self.input_finished = false;
+        self.script_created.insert(target, parser);
     }
-    fn Finish(&mut self) {
-        // HTMLDocumentParser::Finish (html_document_parser.cc): mark the
-        // end of input, then AttemptToEnd.
-        if self.input_finished {
-            return;
-        }
-        let Some(parser) = self.script_created.as_mut() else {
+    fn Finish(&mut self, target: dom::Node) {
+        // Document::close (document.cc:4299-4312) inserts explicit EOF.
+        let Some(mut parser) = self.script_created.remove(&target) else {
             return;
         };
         parser.FinishInput();
-        self.input_finished = true;
-        self.Pump();
+        Self::Pump(&self.document, &mut parser);
     }
 }
 
@@ -184,8 +173,7 @@ impl ParserScriptTasks {
                 document: document.clone(),
                 running: running.clone(),
                 written_markup: written_markup.clone(),
-                script_created: None,
-                input_finished: false,
+                script_created: Default::default(),
             }));
         Self {
             document,

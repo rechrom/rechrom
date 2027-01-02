@@ -633,7 +633,23 @@ fn blocking_script() {
         .unwrap()
         .Succeeded());
     *resources.borrow().get("https://stream.test/slow.js").unwrap().borrow_mut() = Some(URLResponse {
-        body: b"document.write('<b id=written>Written</b>');if(document.getElementById('late'))throw Error('parsed past script')".to_vec(), ..Default::default()
+        body: br#"
+            const a = document.implementation.createHTMLDocument('');
+            const b = document.implementation.createHTMLDocument('');
+            if (a.readyState !== 'complete' || a.open() !== a) throw Error('detached open');
+            a.write('<p>a');
+            const first = a.body.firstChild;
+            b.write('<p>b');
+            a.write('1</p>');
+            b.close();
+            if (a.readyState !== 'loading' || b.readyState !== 'complete') throw Error('shared parser');
+            a.close();
+            if (first !== a.body.firstChild || first.ownerDocument !== a ||
+                first.textContent !== 'a1' || b.body.textContent !== 'b') throw Error('wrong document');
+            document.write('<b id=written>Written</b>');
+            if (document.getElementById('late')) throw Error('parsed past script');
+        "#.to_vec(),
+        ..Default::default()
     });
     finish(&mut page);
     assert!(has_id(&page, "written"));

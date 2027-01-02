@@ -142,20 +142,22 @@ pub trait ObserverTargets {
 /// `DocumentParserLifecycle`, never through the door.
 // Kept: ScriptableDocumentParser (Document::parser_), impl in script_runner
 pub trait DocumentParserDoor {
+    // The target is the receiver Document, including documents without
+    // browsing contexts sharing the same arena and JavaScript realm.
     /// `parser_ && parser_->HasInsertionPoint()` (document.cc:4858).
-    fn HasInsertionPoint(&self) -> bool;
+    fn HasInsertionPoint(&self, target: dom::Node) -> bool;
     /// `parser_->insert(text)` (document.cc:4889): input at the insertion
     /// point, parsed synchronously by a script-created parser.
-    fn Insert(&mut self, text: &str);
+    fn Insert(&mut self, target: dom::Node, text: &str);
     /// Document::ImplicitOpen(kForceSynchronousParsing) after its
     /// RemoveChildren (document.cc:4079-4099: SetCompatibilityMode,
     /// DetachParser, CreateParser, SetParsingState(kParsing),
     /// SetReadyState(kLoading)), then SetWasCreatedByScript(true)
     /// (document.cc:4010-4012).
-    fn ImplicitOpen(&mut self);
+    fn ImplicitOpen(&mut self, target: dom::Node);
     /// Document::close's `parser_->Finish()` (document.cc:4306-4308):
     /// insert the explicit EOF and run the parser to its end.
-    fn Finish(&mut self);
+    fn Finish(&mut self, target: dom::Node);
 }
 
 /// Element::setPointerCapture / releasePointerCapture / hasPointerCapture
