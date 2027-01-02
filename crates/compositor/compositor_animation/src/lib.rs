@@ -11,6 +11,11 @@ pub enum ElementListType {
     PENDING,
 }
 
+// Animation and tree consumers share one element identity and one set of
+// target properties. Sampling curves needs no property trees or regions.
+pub use scroll_snap::ElementId;
+pub mod target_property;
+
 pub mod animation;
 pub mod animation_events;
 pub mod animation_timeline;

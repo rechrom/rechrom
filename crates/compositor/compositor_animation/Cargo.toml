@@ -8,4 +8,4 @@ publish = false
 gfx = { path = "../../base/gfx" }
 scroll_animation = { path = "../scroll_animation" }
 browser_tracing = { path = "../../base/tracing" }
-compositor_tree = { path = "../compositor_tree" }
+scroll_snap = { path = "../scroll_snap" }

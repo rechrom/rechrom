@@ -3,7 +3,7 @@ use crate::{
     keyframe_model::CompositorAnimationCurve,
 };
 use scroll_animation::{TimeDelta, TimeTicks};
-use compositor_tree::ElementId;
+use crate::ElementId;
 
 /// Blink CompositorAnimation -> cc AnimationHost command. Curves are already
 /// property-resolved; no CSS or Style value crosses into the compositor.

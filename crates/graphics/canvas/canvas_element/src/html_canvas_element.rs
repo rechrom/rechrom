@@ -254,8 +254,8 @@ impl HTMLCanvasElementState {
             let image = frame.image;
             let origin_clean = origin_clean && self.origin_clean && image.origin_clean;
             let pixels = match image.alpha {
-                crate::canvas_pattern::Canvas2DImageAlpha::Premultiplied => image.pixels,
-                crate::canvas_pattern::Canvas2DImageAlpha::Unpremultiplied => {
+                canvas_resource::Canvas2DImageAlpha::Premultiplied => image.pixels,
+                canvas_resource::Canvas2DImageAlpha::Unpremultiplied => {
                     std::sync::Arc::new(PremultipliedPixels(&image.pixels).into())
                 }
             };
@@ -307,19 +307,19 @@ impl HTMLCanvasElementState {
 
     /// html_canvas_element.cc:1300-1328, canvas_rendering_context_host.cc:128-154.
     /// Export snapshots include transparent black even before getContext().
-    pub fn SnapshotForEncoding(&mut self) -> Option<crate::canvas_pattern::Canvas2DImage> {
+    pub fn SnapshotForEncoding(&mut self) -> Option<canvas_resource::Canvas2DImage> {
         let (w, h) = (self.width, self.height);
         if w == 0 || h == 0 || w > 65535 || h > 65535 || w * h > 32768 * 8192 {
             return None;
         }
-        self.SnapshotImage().or_else(|| crate::image_bitmap::MakeBlankImage(w, h))
+        self.SnapshotImage().or_else(|| canvas_resource::MakeBlankImage(w, h))
     }
 
     /// HTMLCanvasElement::GetSourceImageForCanvas: the canvas's current
     /// frame as a drawImage / createPattern source (premultiplied RGBA8).
     /// None for a zero-sized canvas or one without a context.
-    pub fn SnapshotImage(&mut self) -> Option<crate::canvas_pattern::Canvas2DImage> {
-        use crate::canvas_pattern::{Canvas2DImage, Canvas2DImageAlpha};
+    pub fn SnapshotImage(&mut self) -> Option<canvas_resource::Canvas2DImage> {
+        use canvas_resource::{Canvas2DImage, Canvas2DImageAlpha};
         // A placeholder canvas's source image is its OffscreenCanvas's
         // pushed frame (HTMLCanvasElement::GetSourceImageForCanvas ->
         // OffscreenCanvasFrame).
@@ -344,17 +344,9 @@ impl HTMLCanvasElementState {
         Canvas2DImage::new(width, height, pixels, Canvas2DImageAlpha::Premultiplied, origin_clean)
     }
 
-    /// The canvas's 2D context, when it has one (the script object Blink's
-    /// getContext('2d') returns).
-    pub fn RenderingContext2D(&self) -> Option<crate::canvas_2d::CanvasRenderingContext2D> {
-        self.context.as_ref()?.AsCanvasRenderingContext2D().cloned()
-    }
-
-    /// The canvas's bitmaprenderer context, when it has one.
-    pub fn BitmapRenderingContext(
-        &self,
-    ) -> Option<crate::image_bitmap_rendering_context::ImageBitmapRenderingContext> {
-        self.context.as_ref()?.AsImageBitmapRenderingContext().cloned()
+    /// Borrow the selected context and recover its shared script handle.
+    pub fn ContextHandle<T: crate::CanvasContextHandle>(&self) -> Option<T> {
+        T::FromContext(self.context.as_deref()?)
     }
 
     /// Equivalent to Blink's context-family arbitration in

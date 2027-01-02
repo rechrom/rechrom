@@ -79,23 +79,11 @@ pub fn GetContextBitmapRenderer<S: Path2DStore + ?Sized>(
 ) -> HostResult {
     let null = || webapi_bindings::host_result::value(HostValue::Null(JavaScriptNull));
     let owner = document.CanvasElementState(index);
-    let existing = owner.borrow().ContextType();
-    let context = match existing {
-        Some(canvas::CanvasContextType::BitmapRenderer) => owner.borrow().BitmapRenderingContext(),
-        Some(_) => return null(),
-        None => {
-            let mut factory = ImageBitmapRenderingContextFactory::default();
-            let created = owner
-                .borrow_mut()
-                .GetCanvasRenderingContext(&mut factory, "bitmaprenderer", attributes)
-                .is_some();
-            if !created {
-                return null();
-            }
-            factory.TakeCreated()
-        }
-    };
-    let Some(context) = context else {
+    let context = owner
+        .borrow_mut()
+        .GetCanvasRenderingContext(&mut ImageBitmapRenderingContextFactory, "bitmaprenderer", attributes)
+        .and_then(|context| canvas::CanvasContextHandle::FromContext(context));
+    let Some(context): Option<ImageBitmapRenderingContext> = context else {
         return null();
     };
     if let Some(did_draw) = did_draw {

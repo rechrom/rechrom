@@ -10,7 +10,6 @@ edition = "2021"
 style_values = { path = "../../base/style_values" }
 dom_node = { path = "../dom_node" }
 browser_tracing = { path = "../../base/tracing" }
-canvas = { path = "../../graphics/canvas/canvas" }
 cssom = { path = "../cssom" }
 layout = { path = "../../layout/layout" }
 font_engine = { path = "../../text/font_engine" }

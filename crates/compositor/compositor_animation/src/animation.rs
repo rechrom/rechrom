@@ -20,7 +20,8 @@ use super::{
 };
 use crate::gfx_keyframe_model as gfx_model;
 use scroll_animation::{TimeDelta, TimeTicks};
-use compositor_tree::{geometry::PointF, target_property::Type as TargetProperty, ElementId};
+use crate::{target_property::Type as TargetProperty, ElementId};
+use gfx::geometry::PointF;
 use std::sync::{Arc, Mutex};
 
 // Source dependency: source raw pointers are represented by non-owning stable

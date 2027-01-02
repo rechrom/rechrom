@@ -1029,3 +1029,14 @@ impl CanvasPath {
         self.roundRect(double_x, double_y, double_width, double_height, &[radius])
     }
 }
+
+impl From<CanvasPathException> for crate::CanvasException {
+    fn from(exception: CanvasPathException) -> Self {
+        match exception {
+            CanvasPathException::IndexSizeError(message) => {
+                Self::IndexSizeError(message)
+            }
+            CanvasPathException::RangeError(message) => Self::RangeError(message),
+        }
+    }
+}

@@ -47,7 +47,7 @@ use compositor_animation::{
         ScrollOffsetAnimationsContext, ScrollOffsetAnimationsImpl, ScrollTimelineRef,
     },
 };
-use compositor_tree::target_property::Type as TargetProperty;
+use compositor_animation::target_property::Type as TargetProperty;
 use compositor_values::layer_tree_mutator::LayerTreeMutator;
 use scroll_animation::{TimeDelta, TimeTicks};
 

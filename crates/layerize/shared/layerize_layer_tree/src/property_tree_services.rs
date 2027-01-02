@@ -138,4 +138,4 @@ pub trait PropertyTreeMutatorHost {
     fn ScrollOffsetAnimationWasInterrupted(&self, id: super::input_types::ElementId) -> bool;
 }
 
-pub use compositor_tree::target_property::TargetProperties;
+pub use compositor_animation::target_property::TargetProperties;

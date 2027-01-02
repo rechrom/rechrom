@@ -703,14 +703,14 @@ name = "canvas"
 version = "0.0.1"
 dependencies = [
  "canvas_2d",
- "canvas_record",
+ "canvas_element",
 ]
 
 [[package]]
 name = "canvas_2d"
 version = "0.0.1"
 dependencies = [
- "canvas_record",
+ "canvas_element",
  "canvas_resource",
  "css_parser",
  "font_contracts",
@@ -718,6 +718,15 @@ dependencies = [
  "gfx",
  "image_resource",
  "skia",
+]
+
+[[package]]
+name = "canvas_element"
+version = "0.0.1"
+dependencies = [
+ "canvas_record",
+ "canvas_resource",
+ "gfx",
 ]
 
 [[package]]
@@ -977,9 +986,9 @@ name = "compositor_animation"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "compositor_tree",
  "gfx",
  "scroll_animation",
+ "scroll_snap",
 ]
 
 [[package]]
@@ -1040,7 +1049,6 @@ dependencies = [
  "animation_data",
  "browser_tracing",
  "compositor_animation",
- "compositor_tree",
  "foundation",
  "scroll_animation",
 ]
@@ -1823,7 +1831,6 @@ name = "dom"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "canvas",
  "cssom",
  "dom_node",
  "font_engine",
@@ -1843,7 +1850,7 @@ version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
  "browser_tracing",
- "canvas",
+ "canvas_element",
  "css_parser",
  "cssom",
  "dom_values",
@@ -2649,7 +2656,7 @@ dependencies = [
 name = "gpu_webgl"
 version = "0.0.1"
 dependencies = [
- "canvas",
+ "canvas_resource",
 ]
 
 [[package]]
@@ -9554,7 +9561,7 @@ dependencies = [
 name = "webgl"
 version = "0.0.1"
 dependencies = [
- "canvas",
+ "canvas_element",
  "gpu_webgl",
 ]
 

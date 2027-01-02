@@ -37,7 +37,7 @@ impl CanvasContextType {
 /// Rendering contexts own their API state and backend resources. DOM bindings
 /// hold only this interface, preserving the Blink package boundary between
 /// `HTMLCanvasElement` and modules/webgl.
-pub trait CanvasRenderingContext {
+pub trait CanvasRenderingContext: std::any::Any {
     fn GetContextType(&self) -> CanvasContextType;
     /// Source canvas_rendering_context.h:330-332. This is the context's
     /// accepted creation dictionary, after provider capability admission.
@@ -55,40 +55,34 @@ pub trait CanvasRenderingContext {
     fn OriginClean(&self) -> bool {
         true
     }
-    /// The 2D context behind this rendering context
-    /// (HTMLCanvasElement::RenderingContext2D... the element's context is
-    /// the CanvasRenderingContext2D script object itself in Blink).
-    fn AsCanvasRenderingContext2D(&self) -> Option<&crate::canvas_2d::CanvasRenderingContext2D> {
-        None
-    }
-    /// The ImageBitmapRenderingContext behind this rendering context
-    /// (getContext('bitmaprenderer')'s script object).
-    fn AsImageBitmapRenderingContext(
-        &self,
-    ) -> Option<&crate::image_bitmap_rendering_context::ImageBitmapRenderingContext> {
-        None
-    }
     /// CanvasRenderingContext::GetImage: the context's current frame as an
     /// immutable image (premultiplied unless the context keeps another
     /// representation), or None when it has none.
-    fn GetImage(&mut self) -> Option<crate::canvas_pattern::Canvas2DImage> {
+    fn GetImage(&mut self) -> Option<canvas_resource::Canvas2DImage> {
         let snapshot = self.PaintRenderingResultsToCanvas()?;
         let (width, height) = (snapshot.width, snapshot.height);
         let pixels = snapshot.IntoTightlyPackedPixels()?;
-        crate::canvas_pattern::Canvas2DImage::new(
+        canvas_resource::Canvas2DImage::new(
             width,
             height,
             pixels,
-            crate::canvas_pattern::Canvas2DImageAlpha::Premultiplied,
+            canvas_resource::Canvas2DImageAlpha::Premultiplied,
             self.OriginClean(),
         )
     }
     /// CanvasRenderingContext::TransferToImageBitmap (an OffscreenCanvas
     /// context): the current frame, after which the context's bitmap is
     /// transparent black again. None for a context that cannot transfer.
-    fn TransferToImageBitmap(&mut self) -> Option<crate::canvas_pattern::Canvas2DImage> {
+    fn TransferToImageBitmap(&mut self) -> Option<canvas_resource::Canvas2DImage> {
         None
     }
+}
+
+/// A script handle to an existing context. Each implementation recognizes
+/// its own owner and shares the existing state across repeated getContext
+/// calls on HTMLCanvasElement and OffscreenCanvas.
+pub trait CanvasContextHandle: Sized {
+    fn FromContext(context: &dyn CanvasRenderingContext) -> Option<Self>;
 }
 
 /// Injection point implemented by Canvas2D/WebGL packages. Returning `None`

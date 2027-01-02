@@ -1694,7 +1694,7 @@ new adapter name or module fails it.
 - `compositor` is the Page-facing facade of the impl side. The cc shared
   roots `scroll_snap`, `scroll_animation`, `compositor_tree` (cc property
   trees and their nodes), `compositor_animation` (cc/animation: animations,
-  timelines, keyframe models and scroll-offset animations) and
+  timelines, keyframe models, target properties and scroll-offset animations) and
   `compositor_values` (cc input, settings, viz and gfx values named by both
   sides, including `gfx::Transform`, `gfx::ColorSpace` and the
   `InputToImpl` input-queue messages) and `cc_paint` (cc/paint: PaintRecord,
@@ -2539,6 +2539,9 @@ host. No GPU playback backend exists yet.
   via GetFontDescription(). BoundFont() borrows IStyleFont for metrics and
   adjusted descriptions. Keep the concrete Font and its checked recovery
   inside native Layout. The layout_style crate uses only font_contracts.
+  Keep production Style free of concrete drawing backends. CSS animation
+  planning uses compositor_animation's target properties and element IDs.
+  Keep property trees and SkRegion on the compositor side.
   Style resolves `font-size: math` from the parent's description and
   `IFontMetricsEngine::MathScriptScales`. Layout binds that resolved size
   once, preserving inherited and author-specified sizes at every math depth.
@@ -2615,10 +2618,11 @@ host. No GPU playback backend exists yet.
   supplies elapsed time. Never owns Renderer, Page, a timer or an OS thread.
 - **`canvas`**: facade over `canvas_resource` (canvas frames:
   `CanvasPixelSnapshot`, `CanvasPaintResource`) → `canvas_record` (child
-  paint-record leases and publication) → `canvas_2d` (core/html/canvas
-  context ownership, Canvas2D context and drawElementImage recorder). Input
-  is element state plus injected context factories, hosts and backends;
-  output is immutable frames and child records shared by `Arc`. Names no
+  paint-record leases and publication) → `canvas_element` (HTML and offscreen
+  context ownership) → `canvas_2d` (2D and bitmaprenderer implementations).
+  DOM and WebGL depend on `canvas_element`. Inject context factories, hosts
+  and backends. Recover script handles from the selected context through
+  `CanvasContextHandle`. Frames and child records are shared by `Arc`. Names no
   other engine (never `webapi` or `javascript`); see
   `crates/graphics/canvas/README.md`.
 - **`webaudio`** (`crates/media/webaudio`): Blink modules/webaudio and

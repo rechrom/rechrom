@@ -7,6 +7,5 @@ edition = "2021"
 animation_data = { path = "../../animation_data" }
 browser_tracing = { path = "../../../base/tracing" }
 compositor_animation = { path = "../../../compositor/compositor_animation" }
-compositor_tree = { path = "../../../compositor/compositor_tree" }
 foundation = { path = "../../../base/foundation" }
 scroll_animation = { path = "../../../compositor/scroll_animation" }

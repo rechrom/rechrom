@@ -194,13 +194,12 @@ impl WebGLContexts {
                 value(HostValue::Null(JavaScriptNull))
             };
         }
-        let mut factory = webgl::WebGLContextFactory::default();
         let canvas_owner = canvas_owner();
-        let created = canvas_owner
+        let context = canvas_owner
             .borrow_mut()
-            .GetCanvasRenderingContext(&mut factory, context_id, attributes)
-            .is_some();
-        let Some(context) = created.then(|| factory.TakeCreated()).flatten() else {
+            .GetCanvasRenderingContext(&mut webgl::WebGLContextFactory, context_id, attributes)
+            .and_then(|context| canvas::CanvasContextHandle::FromContext(context));
+        let Some(context) = context else {
             return value(HostValue::Null(JavaScriptNull));
         };
         self.canvas_elements

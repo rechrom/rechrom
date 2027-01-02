@@ -17,8 +17,8 @@ use compositor_animation::keyframe_model::{CompositorAnimationCurve, Direction, 
 use compositor_animation::keyframed_animation_curve::{
     KeyframedFloatAnimationCurve, KeyframedTransformAnimationCurve, TimingFunction,
 };
-use compositor_tree::target_property::Type as TargetProperty;
-use compositor_tree::ElementId;
+use compositor_animation::target_property::Type as TargetProperty;
+use compositor_animation::ElementId;
 use foundation::LayoutSize;
 use scroll_animation::{cubic_bezier::CubicBezier, TimeDelta, TimeTicks};
 use std::collections::{BTreeMap, BTreeSet};

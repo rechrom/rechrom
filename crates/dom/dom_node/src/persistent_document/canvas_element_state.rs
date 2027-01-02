@@ -6,8 +6,8 @@ use super::*;
 /// Snapshotting visits only canvases that have acquired a paint owner.
 #[derive(Default)]
 struct CanvasDocument {
-    elements: RefCell<TrustedIdMap<u64, Rc<RefCell<canvas::HTMLCanvasElementState>>>>,
-    child_records: RefCell<Option<std::sync::Arc<canvas::CanvasChildRecordPublication>>>,
+    elements: RefCell<TrustedIdMap<u64, Rc<RefCell<canvas_element::HTMLCanvasElementState>>>>,
+    child_records: RefCell<Option<std::sync::Arc<canvas_element::CanvasChildRecordPublication>>>,
 }
 impl crate::supplementable::Supplement<crate::document_metadata::DocumentMetadata> for CanvasDocument {}
 
@@ -36,15 +36,15 @@ impl DOMCanvasDrawElementGeometry {
         })
     }
 }
-impl canvas::draw_element_image::DrawElementImageGeometryHost for DOMCanvasDrawElementGeometry {
-    fn CanvasIdentity(&self) -> canvas::CanvasElementIdentity {
-        canvas::CanvasElementIdentity(self.canvas.Identity())
+impl canvas_element::DrawElementImageGeometryHost for DOMCanvasDrawElementGeometry {
+    fn CanvasIdentity(&self) -> canvas_element::CanvasElementIdentity {
+        canvas_element::CanvasElementIdentity(self.canvas.Identity())
     }
     fn VerifyElementEligibility(
         &self,
-        element: canvas::CanvasElementIdentity,
-    ) -> Result<(), canvas::draw_element_image::DrawElementImageError> {
-        use canvas::draw_element_image::DrawElementImageError as Error;
+        element: canvas_element::CanvasElementIdentity,
+    ) -> Result<(), canvas_element::DrawElementImageError> {
+        use canvas_element::DrawElementImageError as Error;
         let owner = self.owner.upgrade().ok_or(Error::NearestAncestorCanvas)?;
         let owner = owner.borrow();
         let document = owner.GetDocument();
@@ -63,7 +63,7 @@ impl canvas::draw_element_image::DrawElementImageGeometryHost for DOMCanvasDrawE
     }
     fn UpdateDrawnElementGeometry(
         &self,
-        element: canvas::CanvasElementIdentity,
+        element: canvas_element::CanvasElementIdentity,
         transform: gfx::Transform,
         update_hit_test_order: bool,
     ) {
@@ -101,8 +101,8 @@ impl PersistentDocument {
         &self,
         id: u32,
         attached: bool,
-    ) -> canvas::child_paint_record::CanvasSnapshotReplacement {
-        use canvas::child_paint_record::CanvasSnapshotReplacement as R;
+    ) -> canvas_element::child_paint_record::CanvasSnapshotReplacement {
+        use canvas_element::child_paint_record::CanvasSnapshotReplacement as R;
         let Some(node) = self.FindNodeById(u64::from(id)) else {
             return R::NotCanvas;
         };
@@ -119,12 +119,12 @@ impl PersistentDocument {
             .map_or(R::EmptyCanvas, R::Bitmap)
     }
 
-    pub fn CanvasDocumentIdentity(&self) -> canvas::CanvasDocumentIdentity {
-        canvas::CanvasDocumentIdentity(self.arena_id)
+    pub fn CanvasDocumentIdentity(&self) -> canvas_element::CanvasDocumentIdentity {
+        canvas_element::CanvasDocumentIdentity(self.arena_id)
     }
     pub fn PublishCanvasChildRecords(
         &self,
-        publication: std::sync::Arc<canvas::CanvasChildRecordPublication>,
+        publication: std::sync::Arc<canvas_element::CanvasChildRecordPublication>,
     ) {
         if publication.document != self.CanvasDocumentIdentity() {
             return;
@@ -141,8 +141,8 @@ impl PersistentDocument {
     }
     pub fn CanvasChildPaintRecord(
         &self,
-        element: canvas::CanvasElementIdentity,
-    ) -> Option<canvas::PublishedCanvasChildRecord> {
+        element: canvas_element::CanvasElementIdentity,
+    ) -> Option<canvas_element::PublishedCanvasChildRecord> {
         self.RootDocumentSupplements()
             .Get::<CanvasDocument>()?
             .child_records
@@ -154,7 +154,7 @@ impl PersistentDocument {
     /// Rendering-opportunity front buffers come from the canonical canvas
     /// contexts, including typed non-script callers. This visits canvas owners,
     /// never the DOM tree or a WebAPI-only context registry.
-    pub fn SnapshotCanvasPaintResources(&self) -> Vec<canvas::CanvasPaintResource> {
+    pub fn SnapshotCanvasPaintResources(&self) -> Vec<canvas_element::CanvasPaintResource> {
         let Some(state) = self.RootDocumentSupplements().Get::<CanvasDocument>() else {
             return Vec::new();
         };
@@ -185,13 +185,13 @@ impl PersistentDocument {
             .then(|| self.canvas_transforms.get(&self.Node(node).Id()))
             .flatten()
     }
-    pub fn CanvasElementIdentity(&self, node: usize) -> canvas::CanvasElementIdentity {
+    pub fn CanvasElementIdentity(&self, node: usize) -> canvas_element::CanvasElementIdentity {
         assert_eq!(self.Node(node).Type(), DOMNodeType::kElement);
-        canvas::CanvasElementIdentity(self.NodeHandle(node).Identity())
+        canvas_element::CanvasElementIdentity(self.NodeHandle(node).Identity())
     }
     /// Allocate a paint owner only when a context, transfer or snapshot
     /// needs one. Until then the content attributes are authoritative.
-    pub fn CanvasElementState(&self, node: usize) -> Rc<RefCell<canvas::HTMLCanvasElementState>> {
+    pub fn CanvasElementState(&self, node: usize) -> Rc<RefCell<canvas_element::HTMLCanvasElementState>> {
         assert!(self.Node(node).IsHTMLElement("canvas"));
         self.RootDocumentSupplements()
             .Ensure::<CanvasDocument>()
@@ -200,7 +200,7 @@ impl PersistentDocument {
             .entry(self.Node(node).Id())
             .or_insert_with(|| {
                 let dimensions = self.CanvasDimensions(node);
-                Rc::new(RefCell::new(canvas::HTMLCanvasElementState::new(
+                Rc::new(RefCell::new(canvas_element::HTMLCanvasElementState::new(
                     dimensions.0,
                     dimensions.1,
                 )))
@@ -210,7 +210,7 @@ impl PersistentDocument {
     pub fn ExistingCanvasElementState(
         &self,
         node: usize,
-    ) -> Option<Rc<RefCell<canvas::HTMLCanvasElementState>>> {
+    ) -> Option<Rc<RefCell<canvas_element::HTMLCanvasElementState>>> {
         let element = self.Node(node);
         if !matches!(element.class, DOMNodeClass::HTMLCanvasElement) {
             return None;
@@ -236,7 +236,7 @@ impl PersistentDocument {
         let dimension = |name, fallback| {
             self.Node(node)
                 .FindAttribute(name)
-                .and_then(|attr| canvas::ParseCanvasDimension(&attr.value))
+                .and_then(|attr| canvas_element::ParseCanvasDimension(&attr.value))
                 .filter(|value| *value <= i32::MAX as u32)
                 .unwrap_or(fallback)
         };
@@ -266,8 +266,8 @@ impl PersistentDocument {
         canvas: usize,
         element: usize,
         enabled: bool,
-    ) -> Result<(), canvas::draw_element_image::DrawElementImageError> {
-        use canvas::draw_element_image::DrawElementImageError as Error;
+    ) -> Result<(), canvas_element::DrawElementImageError> {
+        use canvas_element::DrawElementImageError as Error;
         if self.Node(canvas).FindAttribute("layoutsubtree").is_none() {
             return Err(Error::RequiresLayoutSubtree);
         }
@@ -321,7 +321,7 @@ impl PersistentDocument {
         if update_hit_test_order {
             self.CanvasElementState(canvas)
                 .borrow_mut()
-                .UpdateDrawnElementHitTestOrder(canvas::CanvasElementIdentity(
+                .UpdateDrawnElementHitTestOrder(canvas_element::CanvasElementIdentity(
                     self.NodeHandle(element).Identity(),
                 ));
         }
@@ -339,7 +339,7 @@ impl PersistentDocument {
     pub fn CanvasDrawnElementNode(
         &self,
         canvas: usize,
-        element: canvas::CanvasElementIdentity,
+        element: canvas_element::CanvasElementIdentity,
         enabled: bool,
     ) -> Option<u64> {
         let id = element.0 as u64;

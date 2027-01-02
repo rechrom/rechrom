@@ -157,7 +157,7 @@ const ENGINES: &[Engine] = &[
         facades: &["dom", "dom_node", "cssom"],
         internals: &[],
         // HTMLCanvasElement owns its rendering context (core/html/canvas).
-        uses: &["canvas"],
+        uses: &["canvas_element"],
     },
     Engine {
         name: "Style",
@@ -629,7 +629,7 @@ const ENGINES: &[Engine] = &[
         internals: &["gpu_webgl"],
         // WebGLRenderingContextBase is a CanvasRenderingContext
         // (modules/webgl/webgl_rendering_context_base.h).
-        uses: &["canvas"],
+        uses: &["canvas_element"],
     },
     Engine {
         name: "document_image",
@@ -663,15 +663,21 @@ const ENGINES: &[Engine] = &[
         ],
         uses: &["cssom"],
     },
-    // Canvas: core/html/canvas, modules/canvas/canvas2d and the canvas
-    // frame/record publication (crates/graphics/canvas/README.md). It names no
-    // other engine; in particular never `webapi` or `javascript`.
+    // DOM and context implementations use the element owner and its
+    // contracts. The element cannot depend on a concrete context.
+    Engine {
+        name: "canvas_element",
+        pipeline: false,
+        facades: &["canvas_element"],
+        internals: &[],
+        uses: &[],
+    },
     Engine {
         name: "canvas",
         pipeline: false,
         facades: &["canvas"],
         internals: &["canvas_2d"],
-        uses: &[],
+        uses: &["canvas_element"],
     },
 ];
 
@@ -1826,7 +1832,7 @@ fn canvas_and_gpu_name_no_script() {
     let graph = graph();
     let script = engine_packages("javascript");
     let mut violations = Vec::new();
-    for engine in ["canvas", "gpu", "webaudio", "media"] {
+    for engine in ["canvas_element", "canvas", "gpu", "webaudio", "media"] {
         for from in engine_packages(engine) {
             let deps = graph.get(from).unwrap_or_else(|| panic!("{from} is not a workspace crate"));
             violations.extend(
@@ -2341,6 +2347,24 @@ fn manifest_path_deps(manifest: &Path) -> (String, Vec<PathBuf>) {
 fn style_three_doors() {
     let style_root = normalize(&root().join("crates/style"));
     let mut violations = Vec::new();
+
+    // The cascade also reaches DOM and CSS animation. Check the production
+    // dependency closure so a new path through either cannot select a backend.
+    let deps = graph();
+    let mut visited = BTreeSet::new();
+    let mut pending = vec!["style"];
+    while let Some(owner) = pending.pop() {
+        if !visited.insert(owner) {
+            continue;
+        }
+        for child in &deps[owner] {
+            if matches!(child.as_str(), "skia" | "font_engine" | "canvas_2d" | "compositor_tree") {
+                violations.push(format!("style reaches {child} through {owner}"));
+            } else {
+                pending.push(child.as_str());
+            }
+        }
+    }
 
     // A caller can bypass the facade without depending on Style at all.
     // Only the document and its layout-tree host own the raw update queues.

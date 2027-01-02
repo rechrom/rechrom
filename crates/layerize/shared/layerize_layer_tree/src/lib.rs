@@ -95,7 +95,7 @@ pub mod animation {
         KeyframedFloatAnimationCurve, KeyframedTransformAnimationCurve,
         TimingFunction as AnimationTimingFunction,
     };
-    pub use compositor_tree::target_property::Type as AnimationTargetProperty;
+    pub use compositor_animation::target_property::Type as AnimationTargetProperty;
 }
 pub use compositor_values::{
     compositor_commit_data, input_types, scroll_snap_data, scroll_source_type,
@@ -107,8 +107,9 @@ pub use compositor_values::{
 };
 pub use compositor_tree::{
     clip_node, commit_types, effect_node, math_util, region_backend, property_ids, synced_property,
-    target_property, transform_node, viewport_property_ids,
+    transform_node, viewport_property_ids,
 };
+pub use compositor_animation::target_property;
 
 
 pub use commit_state::MainPropertyTrees;

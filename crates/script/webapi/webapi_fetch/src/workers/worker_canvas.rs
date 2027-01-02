@@ -531,17 +531,17 @@ impl WorkerCanvases {
                 if !canvas.canvas.GetCanvasRenderingContext(&mut factory, context_type, attributes) {
                     return Ok(Null());
                 }
-                let Some(context) = factory.TakeCreated().or_else(|| canvas.canvas.RenderingContext2D()) else {
+                let Some(context) = canvas.canvas.ContextHandle() else {
                     return Ok(Null());
                 };
                 CanvasObject::Context2D(context)
             }
             CanvasContextType::BitmapRenderer => {
-                let mut factory = ImageBitmapRenderingContextFactory::default();
+                let mut factory = ImageBitmapRenderingContextFactory;
                 if !canvas.canvas.GetCanvasRenderingContext(&mut factory, context_type, attributes) {
                     return Ok(Null());
                 }
-                let Some(context) = factory.TakeCreated().or_else(|| canvas.canvas.BitmapRenderingContext()) else {
+                let Some(context) = canvas.canvas.ContextHandle() else {
                     return Ok(Null());
                 };
                 CanvasObject::BitmapContext(context)

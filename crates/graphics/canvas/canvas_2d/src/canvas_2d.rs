@@ -1659,6 +1659,13 @@ impl DrawElementImageContext for CanvasRenderingContext2D {
 }
 
 struct Canvas2DContextOwner(CanvasRenderingContext2D);
+impl canvas_element::CanvasContextHandle for CanvasRenderingContext2D {
+    fn FromContext(context: &dyn CanvasRenderingContext) -> Option<Self> {
+        let owner = (context as &dyn std::any::Any).downcast_ref::<Canvas2DContextOwner>()?;
+        Some(owner.0.clone())
+    }
+}
+
 impl CanvasRenderingContext for Canvas2DContextOwner {
     fn GetContextType(&self) -> CanvasContextType {
         CanvasContextType::Canvas2D
@@ -1700,9 +1707,6 @@ impl CanvasRenderingContext for Canvas2DContextOwner {
         s.Flush().ok()?;
         s.backend.Snapshot()
     }
-    fn AsCanvasRenderingContext2D(&self) -> Option<&CanvasRenderingContext2D> {
-        Some(&self.0)
-    }
     fn GetImage(&mut self) -> Option<Canvas2DImage> {
         self.0.SnapshotImage()
     }
@@ -1713,18 +1717,10 @@ impl CanvasRenderingContext for Canvas2DContextOwner {
 pub struct Canvas2DContextFactory {
     host: Rc<dyn Canvas2DHost>,
     backend: Rc<dyn Canvas2DBackendFactory>,
-    created: Option<CanvasRenderingContext2D>,
 }
 impl Canvas2DContextFactory {
     pub fn new(host: Rc<dyn Canvas2DHost>, backend: Rc<dyn Canvas2DBackendFactory>) -> Self {
-        Self {
-            host,
-            backend,
-            created: None,
-        }
-    }
-    pub fn TakeCreated(&mut self) -> Option<CanvasRenderingContext2D> {
-        self.created.take()
+        Self { host, backend }
     }
 }
 impl CanvasContextFactory for Canvas2DContextFactory {
@@ -1768,7 +1764,6 @@ impl CanvasContextFactory for Canvas2DContextFactory {
             host: self.host.clone(),
             creation_attributes: attributes,
         };
-        self.created = Some(context.clone());
         Some(Box::new(Canvas2DContextOwner(context)))
     }
 }

@@ -21,11 +21,11 @@ webapi (bindings, IDL projection)
   owns no WebGL validation.
 - No JavaScript or IDL. Script values, dictionaries and exceptions are
   `webapi`'s; the engines take plain typed arguments and return plain values.
-- Frames and shared images leave as values (today `canvas::CanvasPixelSnapshot`
-  readback through `canvas::CanvasRenderingContext`), never as live backend
+- Frames and shared images leave as values (today `canvas_resource::CanvasPixelSnapshot`
+  readback through `canvas_element::CanvasRenderingContext`), never as live backend
   handles reached from Paint, Compositor or Renderer.
-- Dependencies point down: `webgl` names `gpu_webgl` and platform roots
-  (`canvas`); `gpu_webgl` names only platform roots; nothing here names
+- Dependencies point down: `webgl` names `gpu_webgl` and the context contracts
+  (`canvas_element`). `gpu_webgl` names only `canvas_resource`. Neither package names
   `webapi`, DOM, Layout, Paint or the compositor. The crate ladder
   (`tools/crate_ladder/tests/ladder.rs`, engine `gpu` and
   `canvas_and_gpu_name_no_script`) enforces it.

@@ -440,7 +440,7 @@ facade-owned boundary names.
 | `compositor_resource` | resource IDs, budgets, pools, leases, allocation/reuse, export/return and actual reclamation | live/available bytes, allocation/reuse/reclamation/return counts, duration |
 | `compositor_scheduler` | BeginFrame/deadline state machine, action selection and compositor throttling | actions, deadline misses, throttling/defer reasons, duration |
 | `compositor_input` | cc::InputHandler over CompositorDelegateForInput, hit testing/routing, scroll latching/snap, browser controls and interaction-driven viewport changes | event route/disposition, scroll/pinch/snap work, main-thread fallback, input-to-mutation duration |
-| `compositor_animation` (shared) | timelines/keyframes and tick-time property evaluation | active/ticked animations, property evaluations, promoted/fallback counts, duration |
+| `compositor_animation` (shared) | animation target properties, timelines/keyframes and tick-time property evaluation | active/ticked animations, property evaluations, promoted/fallback counts, duration |
 | `compositor_values` (shared) | cc values named by both sides; no hot algorithm | none (values only) |
 
 Trace categories use the exact package names (`compositor.tree`,

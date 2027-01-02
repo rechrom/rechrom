@@ -126,5 +126,5 @@ pub trait WebGlGpuContext {
     fn IntegerParameter(&mut self, parameter: u32) -> i32;
     fn IntegerParameters(&mut self, parameter: u32, count: usize) -> Vec<i32>;
     fn FloatParameters(&mut self, parameter: u32, count: usize) -> Vec<f32>;
-    fn Readback(&mut self) -> Result<canvas::CanvasPixelSnapshot, String>;
+    fn Readback(&mut self) -> Result<canvas_resource::CanvasPixelSnapshot, String>;
 }

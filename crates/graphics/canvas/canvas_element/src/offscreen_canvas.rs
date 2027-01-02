@@ -24,8 +24,7 @@ use std::sync::Arc;
 
 use crate::offscreen_canvas_placeholder::OffscreenCanvasPlaceholder;
 
-use crate::canvas_pattern::Canvas2DImage;
-use crate::image_bitmap_rendering_context::ImageBitmapRenderingContext;
+use canvas_resource::Canvas2DImage;
 use crate::{
     CanvasContextCreationAttributesCore, CanvasContextFactory, CanvasContextType, CanvasException,
     CanvasRenderingContext,
@@ -183,13 +182,9 @@ impl OffscreenCanvas {
         has
     }
 
-    /// The 2D context, when the canvas has one.
-    pub fn RenderingContext2D(&self) -> Option<crate::canvas_2d::CanvasRenderingContext2D> {
-        self.context.borrow().as_ref()?.AsCanvasRenderingContext2D().cloned()
-    }
-    /// The bitmaprenderer context, when the canvas has one.
-    pub fn BitmapRenderingContext(&self) -> Option<ImageBitmapRenderingContext> {
-        self.context.borrow().as_ref()?.AsImageBitmapRenderingContext().cloned()
+    /// Borrow the selected context and recover its shared script handle.
+    pub fn ContextHandle<T: crate::CanvasContextHandle>(&self) -> Option<T> {
+        T::FromContext(self.context.borrow().as_deref()?)
     }
 
     /// OffscreenCanvas::OriginClean (:592-594) with the context's taint.
@@ -240,7 +235,7 @@ impl OffscreenCanvas {
             .as_mut()
             .and_then(|context| context.GetImage())
             // CreateTransparentImage when the context has no frame.
-            .or_else(|| crate::image_bitmap::MakeBlankImage(width, height));
+            .or_else(|| canvas_resource::MakeBlankImage(width, height));
         match image {
             Some(mut image) => {
                 image.origin_clean &= origin_clean;

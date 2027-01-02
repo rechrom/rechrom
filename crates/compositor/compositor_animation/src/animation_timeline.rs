@@ -8,7 +8,7 @@
 // source host receives its live call-scoped context explicitly.
 
 use scroll_animation::TimeTicks;
-use compositor_tree::ElementId;
+use crate::ElementId;
 use std::collections::HashMap;
 
 // Source: cc/animation/animation_timeline.h:24-26,32-45,101-120: the timeline

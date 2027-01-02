@@ -24,7 +24,6 @@ pub mod scroll_delta_collection;
 pub mod snap_geometry;
 pub mod sticky_position_constraint;
 pub mod synced_property;
-pub mod target_property;
 pub mod transform;
 pub mod transform_node;
 pub mod viewport_property_ids;

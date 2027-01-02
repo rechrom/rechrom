@@ -7,7 +7,8 @@ use super::{
 };
 use crate::gfx_keyframe_effect as gfx;
 use scroll_animation::{TimeDelta, TimeTicks};
-use compositor_tree::{geometry::PointF, ElementId};
+use crate::ElementId;
+use ::gfx::geometry::PointF;
 use std::sync::Arc;
 /// Native ElementAnimations allocation: each bound effect retains the same
 /// strong lease that the source scoped_refptr retains. No host pointer is kept.
@@ -178,7 +179,7 @@ impl<C: KeyframeCurve> std::ops::DerefMut for KeyframeEffect<C> {
 }
 use super::animation_events::{Event, PlaybackType, UniqueKeyframeModelId};
 use crate::{property_animation_state::PropertyAnimationState, ElementListType};
-use compositor_tree::target_property::Type as Property;
+use crate::target_property::Type as Property;
 use std::ops::Range;
 // Source: cc/animation/keyframe_effect.cc:29-51.
 fn NeedsFinishedEvent<C: KeyframeCurve>(model: &KeyframeModel<C>) -> bool {
@@ -1005,7 +1006,7 @@ impl<C: KeyframeCurve> KeyframeEffect<C> {
                 }
             }
             let mut disjoint = true;
-            for property in compositor_tree::target_property::ALL_TARGET_PROPERTIES {
+            for property in crate::target_property::ALL_TARGET_PROPERTIES {
                 let p = property as usize;
                 if enqueued[p] {
                     if affects_active {
