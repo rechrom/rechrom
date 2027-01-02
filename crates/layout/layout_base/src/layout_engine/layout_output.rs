@@ -2429,6 +2429,10 @@ pub enum LayoutMetric {
     ContentHeight,
     BorderBoxWidth,
     BorderBoxHeight,
+    /// Unzoomed ComputedStyleUtils::UsedBoxSize for a resolved width
+    /// or height. None keeps the computed length (including percentages).
+    UsedBoxWidth,
+    UsedBoxHeight,
     TransformReferenceWidth,
     TransformReferenceHeight,
     MinimumScrollLeft,
@@ -2480,6 +2484,8 @@ impl TryFrom<&str> for LayoutMetric {
             "contentHeight" => ContentHeight,
             "borderBoxWidth" => BorderBoxWidth,
             "borderBoxHeight" => BorderBoxHeight,
+            "usedBoxWidth" => UsedBoxWidth,
+            "usedBoxHeight" => UsedBoxHeight,
             "transformReferenceWidth" => TransformReferenceWidth,
             "transformReferenceHeight" => TransformReferenceHeight,
             "minimumScrollLeft" => MinimumScrollLeft,

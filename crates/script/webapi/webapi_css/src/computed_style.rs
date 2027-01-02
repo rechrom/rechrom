@@ -202,7 +202,7 @@ pub fn GetPropertyValue(
     // a reentrant measurement callback.
     let mut layout_object = None;
     if layout_dependent {
-        let (has_box, border_box) = {
+        let has_box = {
             let document = document_owner.borrow();
             let Some(resolved) = document.GetDocument().ResolvedStyleFor(node) else {
                 return empty();
@@ -212,19 +212,13 @@ pub fn GetPropertyValue(
             // hidden layout containers. A PseudoElement node exists only
             // while its style generates content; its box follows its display
             // (StyledLayoutObject, css_computed_style_declaration.cc:216-227).
-            let has_box = (resolved.generates_box || is_pseudo_element)
+            (resolved.generates_box || is_pseudo_element)
                 && style.is_none_or(|style| {
                     !matches!(
                         style.Display(),
                         style_values::EDisplay::kNone | style_values::EDisplay::kContents
                     )
-                });
-            (
-                has_box,
-                style.is_some_and(|style| {
-                    style.BoxSizing() == style_values::EBoxSizing::kBorderBox
-                }),
-            )
+                })
         };
         let element = document_owner.borrow().GetDocument().ElementHandle(node);
         // Element::IsInTopLayer, read before any reentrant measurement.
@@ -251,15 +245,11 @@ pub fn GetPropertyValue(
                     .map(|(w, h)| [w as f32, h as f32]);
             }
             if facts.used_size {
-                // ComputedStyleUtils::UsedBoxSize (computed_style_utils.cc:
-                // 2360-2391): the border box for border-box sizing, else the
-                // content box.
-                let (width, height) = if border_box {
-                    ("borderBoxWidth", "borderBoxHeight")
-                } else {
-                    ("contentWidth", "contentHeight")
-                };
-                object.used_size = read(width).zip(read(height)).map(|(w, h)| [w, h]);
+                // Layout selects the SVG object bounds or the CSS box.
+                // None leaves the computed value to the style declaration.
+                object.used_size = read("usedBoxWidth")
+                    .zip(read("usedBoxHeight"))
+                    .map(|(w, h)| [w, h]);
             }
             let mut sides = |names: [&str; 4]| -> Option<[f64; 4]> {
                 Some([read(names[0])?, read(names[1])?, read(names[2])?, read(names[3])?])

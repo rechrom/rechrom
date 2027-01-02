@@ -5,6 +5,25 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
+from scroll_timelines import samples
+
+
+# ComputedStyleUtils::UsedBoxSize uses local geometry for image, rect and
+# foreignObject. Other SVG children keep the computed percentage.
+USED_SIZE = """<!doctype html>
+<style>svg > * { width:47.5%; height:65%; transform:rotate(23deg) }</style>
+<svg width="207" height="93" style="zoom:1.25">
+  <rect/><image/><foreignObject/><circle/><g/><svg/>
+</svg>
+<script>
+const sizes = Array.from(document.querySelectorAll('svg > *'), node => {
+  const style = getComputedStyle(node);
+  return [style.width, style.height];
+});
+fetch('/samples?' + encodeURIComponent(JSON.stringify(sizes)));
+</script>"""
+
+
 PAGE = """<!doctype html><meta charset="utf-8">
 <style>body { margin:0; background:white }</style>
 <svg id="root" width="200" height="160">
@@ -141,6 +160,10 @@ def check_text(browser, url, dpr):
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
+        expected = samples(browser, USED_SIZE)
+        assert expected == [["98.325px", "60.45px"]] * 3 + [["47.5%", "65%"]] * 3, expected
+        actual = samples(browser, USED_SIZE, sys.argv[1])
+        assert actual == expected, (actual, expected)
         for dpr in (1, 3):
             check(browser, sys.argv[1], dpr)
             check_text(browser, sys.argv[1], dpr)

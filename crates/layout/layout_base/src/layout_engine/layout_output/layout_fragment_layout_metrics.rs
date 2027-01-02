@@ -80,6 +80,46 @@ pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64>
     let zoom = node.object.StyleRef().EffectiveZoom();
     let unzoom = |v| unzoom(v, zoom);
     let integer = |v: f64| unzoom(v).round();
+    // ComputedStyleUtils::UsedBoxSize (computed_style_utils.cc:2343-2391).
+    // Query untransformed SVG user-space geometry before considering the
+    // backing LayoutBox. Other SVG children retain the computed length.
+    if let UsedBoxWidth | UsedBoxHeight = metric {
+        let width = matches!(metric, UsedBoxWidth);
+        if node.object.IsSVGChild() {
+            let object = node.object;
+            if !(object.IsSVGImage()
+                || object.IsSVGForeignObject()
+                || (object.IsSVGShape() && object.GetNode()?.LocalName() == "rect"))
+            {
+                return None;
+            }
+            let size = object.ObjectBoundingBox().size();
+            let value = if width { size.width() } else { size.height() };
+            // With the old SVG zoom model the box is already in CSS
+            // pixels. Otherwise it includes EffectiveZoom like CSS boxes.
+            return Some(if foundation::RuntimeEnabledFeatures::SvgNewZoomEnabled() {
+                unzoom(f64::from(value))
+            } else {
+                f64::from(value)
+            });
+        }
+        let box_ = unsafe { DynamicTo::<LayoutBox>(node.object as *const _).as_ref() }?;
+        let value = if box_.StyleRef().BoxSizing() == style_values::EBoxSizing::kBorderBox {
+            let size = box_.PhysicalBorderBoxRect().size;
+            if width { size.width } else { size.height }
+        } else {
+            // Use computed padding even when the used padding differs
+            // (e.g. tables with collapsed borders).
+            let size = box_.PhysicalPaddingBoxRect().size;
+            let padding = box_.ComputedPaddingOutsets();
+            if width {
+                size.width - padding.HorizontalSum()
+            } else {
+                size.height - padding.VerticalSum()
+            }
+        };
+        return Some(unzoom(value.ToDouble()));
+    }
     // ComputedStyleUtils::ReferenceBoxForTransform
     // (computed_style_utils.cc:3370-3379). Keep the zoomed dimensions
     // through matrix construction. ValueForTransform unzooms the matrix.
@@ -271,7 +311,7 @@ pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64>
             }),
         MarginTop | MarginRight | MarginBottom | MarginLeft | PaddingTop | PaddingRight
         | PaddingBottom | PaddingLeft
-        | TransformReferenceWidth | TransformReferenceHeight
+        | UsedBoxWidth | UsedBoxHeight | TransformReferenceWidth | TransformReferenceHeight
         | InsetTop | InsetRight | InsetBottom | InsetLeft => {
             unreachable!("answered above")
         }
