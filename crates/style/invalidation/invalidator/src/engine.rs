@@ -50,7 +50,7 @@ impl StyleInvalidationEngine {
     // cpp: style_engine.cc:2448-2454, pending_invalidations.cc:21-128.
     // Scheduling can set local and subtree bits even when the map stays empty.
     // Each caller supplies a fresh batch. Unvisited sets expire with it.
-    pub(super) fn InvalidatePending(
+    fn InvalidatePending(
         &self,
         document: &StyleDocument,
         mut pending: PendingInvalidations,
@@ -179,7 +179,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
         {
             let mut dom_invalidation =
                 browser_tracing::span("style_invalidation", "StyleEngine.InvalidateDOMChanges");
-            // Candidates each change kind added (trace counters): Children,
+            // Direct candidates by change kind, before the shared traversal: Children,
             // FinishedParsingChildren, AttributeValue, InlineStyle, Node /
             // ExportParts, EmptyState, other.
             let mut candidates_by_kind = [0usize; 7];
@@ -194,6 +194,11 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
             let mut has_dirty = 0usize;
             let mut has_fallback = 0usize;
             let mut finished_parsing_dirty = 0usize;
+            // Blink keeps one pending_invalidations_ map across DOM changes
+            // (style_engine.cc:1535-1542,1797,1874,1928,1978,2448-2454).
+            // Schedule before traversing so repeated anchors share their sets.
+            // A scheduled batch can have local or subtree marks but no map entries.
+            let mut pending = None;
             for target in state {
                 let change = match target {
                     StyleDirtyNode::Recalc(index) => {
@@ -409,7 +414,8 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                             if dependencies.has {
                                 let step = dirty.len();
                                 let fallback_step = candidates.len();
-                                self.InvalidateHasAncestors(
+                                Self::InvalidateHasAncestors(
+                                    &mut pending,
                                     context,
                                     parent,
                                     false,
@@ -488,7 +494,8 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                                     .insert(index);
                             }
                         }
-                        if !self.InvalidateAttributeRelations(
+                        if !Self::ScheduleAttributeInvalidations(
+                            &mut pending,
                             document,
                             index,
                             attribute_invalidation_rules
@@ -500,9 +507,14 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                                     )
                                 })
                                 .as_deref(),
-                            &mut candidates,
                         ) {
-                            self.InvalidateRelations(context, index, dependencies, &mut candidates);
+                            Self::InvalidateRelations(
+                                &mut pending,
+                                context,
+                                index,
+                                dependencies,
+                                &mut candidates,
+                            );
                         } else if dependencies.has
                             && Self::NeedsHasInvalidationForChange(
                                 document,
@@ -513,17 +525,34 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                                     .and_then(|r| r.as_deref()),
                             )
                         {
-                            self.InvalidateHasForAttribute(context, index, &mut candidates);
+                            Self::InvalidateHasForAttribute(
+                                &mut pending,
+                                context,
+                                index,
+                                &mut candidates,
+                            );
                         }
                     }
                     StyleChange::Node(index) => {
                         dirty.insert(index);
                         InvalidateSlotAssignmentForNode(document, index, &mut dirty);
-                        self.InvalidateRelations(context, index, dependencies, &mut candidates);
+                        Self::InvalidateRelations(
+                            &mut pending,
+                            context,
+                            index,
+                            dependencies,
+                            &mut candidates,
+                        );
                     }
                     StyleChange::ExportParts(index) => {
                         dirty.insert(index);
-                        self.InvalidateRelations(context, index, dependencies, &mut candidates);
+                        Self::InvalidateRelations(
+                            &mut pending,
+                            context,
+                            index,
+                            dependencies,
+                            &mut candidates,
+                        );
                         // cpp: style_engine.cc:2041-2056. Blink schedules the
                         // global part invalidation set on the host. In this
                         // retained owner, that is the attached shadow subtree
@@ -544,7 +573,8 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                             // Attribute selectors can upgrade this subject to a
                             // full recalc; compare their retained signature too.
                             candidates.insert(index);
-                            if !self.InvalidateAttributeRelations(
+                            if !Self::ScheduleAttributeInvalidations(
+                                &mut pending,
                                 document,
                                 index,
                                 attribute_invalidation_rules
@@ -556,9 +586,9 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                                         )
                                     })
                                     .as_deref(),
-                                &mut candidates,
                             ) {
-                                self.InvalidateRelations(
+                                Self::InvalidateRelations(
+                                    &mut pending,
                                     context,
                                     index,
                                     dependencies,
@@ -580,7 +610,12 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                                 // InvalidateAncestorsOrSiblingsAffectedByHas),
                                 // gated by
                                 // RuleInvalidationData::NeedsHasInvalidationForAttribute.
-                                self.InvalidateHasForAttribute(context, index, &mut candidates);
+                                Self::InvalidateHasForAttribute(
+                                    &mut pending,
+                                    context,
+                                    index,
+                                    &mut candidates,
+                                );
                             }
                         }
                     }
@@ -847,7 +882,8 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                                 )
                             };
                             if let Some(pseudo_only) = pseudo_only {
-                                self.InvalidateHasAncestors(
+                                Self::InvalidateHasAncestors(
+                                    &mut pending,
                                     context,
                                     parent,
                                     pseudo_only,
@@ -918,6 +954,19 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                         ],
                     );
                 }
+            }
+            if let Some(mut pending) = pending {
+                let sources = pending.GetPendingInvalidationMap().len();
+                let before = candidates.len();
+                self.InvalidatePending(document, pending, &mut candidates);
+                browser_tracing::instant(
+                    "style_invalidation",
+                    "StyleDOMInvalidationBatch",
+                    &[
+                        ("pending_nodes", sources as f64),
+                        ("candidates_added", (candidates.len() - before) as f64),
+                    ],
+                );
             }
             // A span or instant records at most eight fields.
             dom_invalidation.set("changes", state.Notifications().len() as f64);

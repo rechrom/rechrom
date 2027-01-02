@@ -4265,6 +4265,15 @@ fn incremental_has_and_filtered_nth_selectors_track_mutated_selector_dependencie
     assert!(batches.traversal.take().iter().any(|batch| batch.contains(&anchor)));
     assert_eq!(unsafe { &*pointer(&owner, second) }.Opacity(), 1.0);
     assert_eq!(pointer(&owner, unrelated), unrelated_pointer);
+
+    // Two changed descendants schedule the same non-subject :has() anchor.
+    set_attribute(&mut owner, first, "class", "active");
+    set_attribute(&mut owner, second, "class", "selected active");
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
+    let traversals = batches.traversal.take();
+    assert_eq!(traversals.iter().filter(|batch| batch.contains(&anchor)).count(), 1);
+    assert_eq!(unsafe { &*pointer(&owner, second) }.Opacity(), 0.41);
+    assert_eq!(pointer(&owner, unrelated), unrelated_pointer);
 }
 #[test]
 fn incremental_appended_sheet_resolves_its_targets_without_revisiting_older_rules() {
