@@ -192,6 +192,8 @@ fn SVGImageViewSpecification(source: &str) -> &str {
 /// can supply these without creating DOM nodes or borrowing Style internals.
 #[derive(Clone, Debug, Default)]
 pub struct ResponsiveImageSourceInput {
+    /// Absent for a speculative source parsed before its element exists.
+    pub element: Option<dom::Element>,
     pub srcset: Option<String>,
     pub sizes: Option<String>,
     pub media: Option<String>,
@@ -685,6 +687,7 @@ impl DocumentResourceFetcher {
                 .filter(|attribute| !attribute.value.is_empty())
                 .map(
                     |attribute| dom::persistent_document::ResponsiveImageSelection {
+                        source_element: None,
                         source: attribute.value.clone(),
                         density: None,
                     },
@@ -2054,6 +2057,7 @@ impl DocumentResourceFetcher {
                     .filter(|attribute| !attribute.value.is_empty())
                     .map(
                         |attribute| dom::persistent_document::ResponsiveImageSelection {
+                            source_element: None,
                             source: attribute.value.clone(),
                             density: None,
                         },

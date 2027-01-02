@@ -1237,6 +1237,9 @@ pub enum PseudoContent {
 /// while candidate density belongs to the particular `img` use.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResponsiveImageSelection {
+    /// HTMLImageElement::source_. Distinct sources can select the same URL
+    /// and density but provide different presentation attributes.
+    pub source_element: Option<crate::Element>,
     pub source: String,
     /// `Some` for a `srcset` candidate, including an implicit 1x descriptor.
     /// Plain `src` keeps `None` so resource-owned resolution metadata remains
@@ -12115,9 +12118,13 @@ impl PersistentDocument {
         } else {
             self.lazy_loaded_auto_sized_images.remove(&node);
         }
-        let changed = self.responsive_image_selections.get(&node) != selection.as_ref();
-        if !changed {
+        let old = self.ResponsiveImageSelectionFor(node);
+        if old == selection.as_ref() {
             return false;
+        }
+        // HTMLImageElement::SelectSourceURL (html_image_element.cc:1052-1069).
+        if old.and_then(|s| s.source_element) != selection.as_ref().and_then(|s| s.source_element) {
+            self.InvalidateImageAttributeMapping(node);
         }
         let old_source = self.CurrentImageSource(node).map(str::to_owned);
         if let Some(selection) = selection {

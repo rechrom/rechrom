@@ -38,9 +38,30 @@ impl PersistentDocument {
         }
     }
     pub(super) fn HTMLSourceAttributeChanged(&mut self, node: usize, name: &str, namespace: &str) {
-        if namespace.is_empty() && name == "media" {
-            self.InitializeHTMLSourceElement(node);
+        if !namespace.is_empty() || !self.IsHTMLSourceElement(node) {
+            return;
         }
+        if name == "media" {
+            self.InitializeHTMLSourceElement(node);
+        } else if matches!(name, "width" | "height") {
+            // HTMLSourceElement::AttributeChanged (html_source_element.cc:167)
+            // and HTMLPictureElement::SourceDimensionChanged (cc:32-36).
+            let Some(parent) = self.Node(node).Parent().filter(|&p| self.Node(p).IsHTMLElement("picture")) else {
+                return;
+            };
+            for i in 0..self.Node(parent).Children().len() {
+                let child = self.Node(parent).Children()[i];
+                if self.Node(child).IsHTMLElement("img") {
+                    self.InvalidateImageAttributeMapping(child);
+                }
+            }
+        }
+    }
+
+    // HTMLImageElement::InvalidateAttributeMapping (html_image_element.cc:423).
+    // Source-backed presentation hints are collected afresh on local recalc.
+    pub(super) fn InvalidateImageAttributeMapping(&mut self, image: usize) {
+        self.RecordStyleChange(crate::style_state::StyleChange::Node(image));
     }
 }
 

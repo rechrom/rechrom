@@ -285,6 +285,60 @@ impl<'d> StyleResolver<'d, '_> {
         }
     }
 
+    fn ApplyAspectRatioToStyle(
+        &self,
+        properties: &CSSPropertyValueSetRuleHandle,
+        element_name: &str,
+        width: &str,
+        height: &str,
+    ) {
+        // HTMLCanvasElement::CollectStyleForPresentationAttribute
+        // (html_canvas_element.cc:1466-1488) maps the integer pair to
+        // aspect-ratio only (html_element.cc:1104-1131).
+        let dimension = |value: &str| {
+            if element_name == "canvas" {
+                dom::html_parser_idioms::ParseHTMLNonNegativeInteger(value).map(f64::from)
+            } else {
+                HTMLAbsoluteDimension(value)
+            }
+        };
+        let (Some(width), Some(height)) = (dimension(width), dimension(height)) else {
+            return;
+        };
+        self.AddPresentationAttributeProperty(
+            properties,
+            CSSPropertyID::kAspectRatio,
+            &format!("auto {width} / {height}"),
+        );
+    }
+
+    // HTMLImageElement::CollectExtraStyleForPresentationAttribute
+    // (html_image_element.cc:221-252). These hints follow the img attributes
+    // and remain subject to the author cascade.
+    fn CollectPictureSourceStyle(
+        &self,
+        source: dom::style_document::StyleNode<'_>,
+        properties: &CSSPropertyValueSetRuleHandle,
+    ) {
+        let width = source.FindAttribute("width").map(|a| a.value.as_str());
+        let height = source.FindAttribute("height").map(|a| a.value.as_str());
+        if width.is_none() && height.is_none() {
+            return;
+        }
+        for (property, value) in [(CSSPropertyID::kWidth, width), (CSSPropertyID::kHeight, height)] {
+            if let Some(value) = value {
+                self.AddHTMLLengthPresentationAttribute(properties, property, value, true, true);
+            } else {
+                self.SetLonghandProperty(properties, property, CSSValueID::kAuto);
+            }
+        }
+        if let (Some(width), Some(height)) = (width, height) {
+            self.ApplyAspectRatioToStyle(properties, "img", width, height);
+        } else {
+            self.SetLonghandProperty(properties, CSSPropertyID::kAspectRatio, CSSValueID::kAuto);
+        }
+    }
+
     fn CollectHTMLPresentationAttribute(
         &self,
         element_name: &str,
@@ -649,34 +703,13 @@ impl<'d> StyleResolver<'d, '_> {
             // width/height also maps both attributes to `aspect-ratio: auto
             // w / h` (HTMLElement::ApplyAspectRatioToStyle) when the other one
             // is present.
-            let aspect_ratio = |this: &Self, width: &str, height: &str| {
-                // HTMLCanvasElement::CollectStyleForPresentationAttribute
-                // (html_canvas_element.cc:1466-1488) maps the integer pair to
-                // aspect-ratio only (html_element.cc:1104-1131).
-                let dimension = |value: &str| {
-                    if element_name == "canvas" {
-                        dom::html_parser_idioms::ParseHTMLNonNegativeInteger(value).map(f64::from)
-                    } else {
-                        HTMLAbsoluteDimension(value)
-                    }
-                };
-                let (Some(width), Some(height)) = (dimension(width), dimension(height))
-                else {
-                    return;
-                };
-                this.AddPresentationAttributeProperty(
-                    properties,
-                    CSSPropertyID::kAspectRatio,
-                    &format!("auto {width} / {height}"),
-                );
-            };
             match attribute_name {
                 "width" => {
                     if element_name != "canvas" {
                         length(self, CSSPropertyID::kWidth, true, true);
                     }
                     if let Some(height) = other_attribute("height") {
-                        aspect_ratio(self, value, &height);
+                        self.ApplyAspectRatioToStyle(properties, element_name, value, &height);
                     }
                     return;
                 }
@@ -685,7 +718,7 @@ impl<'d> StyleResolver<'d, '_> {
                         length(self, CSSPropertyID::kHeight, true, true);
                     }
                     if let Some(width) = other_attribute("width") {
-                        aspect_ratio(self, &width, value);
+                        self.ApplyAspectRatioToStyle(properties, element_name, &width, value);
                     }
                     return;
                 }
@@ -960,12 +993,17 @@ impl<'d> StyleResolver<'d, '_> {
         element: usize,
     ) -> Option<RulePropertySetRef> {
         let cache = self.declarations.presentation_attributes.first()?;
-        let node = self.document.Query(element).node;
+        let view = self.document.Query(element);
+        let node = view.node;
         let namespace = node.Namespace();
-        if namespace != DOMNamespace::kHTML && namespace != DOMNamespace::kSVG {
-            return self.CreatePresentationAttributeStyle(element);
+        // HasExtraStyleForPresentationAttribute (html_image_element.h:245,
+        // presentation_attribute_style.cc:110). The cache key covers the
+        // element's own attributes only, not the selected picture source.
+        let source = view.PictureSource();
+        if source.is_some() || (namespace != DOMNamespace::kHTML && namespace != DOMNamespace::kSVG) {
+            return self.CreatePresentationAttributeStyle(element, source);
         }
-        let direction = self.document.Query(element).DirectionalityPresentationalHint();
+        let direction = view.DirectionalityPresentationalHint();
         if namespace == DOMNamespace::kHTML
             && direction.is_none()
             && !node.AttributesWithoutUpdate().iter().any(|attribute| {
@@ -983,7 +1021,7 @@ impl<'d> StyleResolver<'d, '_> {
                 attribute.namespace_uri.is_empty() && attribute.local_name == "background"
             })
         {
-            return self.CreatePresentationAttributeStyle(element);
+            return self.CreatePresentationAttributeStyle(element, None);
         }
         // SVGElement::CollectStyleForPresentationAttribute reads the
         // synchronized attributes; HTML reads AttributesWithoutUpdate. Only
@@ -1011,10 +1049,10 @@ impl<'d> StyleResolver<'d, '_> {
             }
             // cpp: presentation_attribute_style.cc:147-149: a colliding entry
             // disables caching for this element.
-            return self.CreatePresentationAttributeStyle(element);
+            return self.CreatePresentationAttributeStyle(element, None);
         }
         let clean_before = self.failures.borrow().is_empty();
-        let style = self.CreatePresentationAttributeStyle(element);
+        let style = self.CreatePresentationAttributeStyle(element, None);
         // A build that recorded an unsupported operation rejects the whole
         // resolution; never replay its partial style from the cache.
         if clean_before && self.failures.borrow().is_empty() {
@@ -1027,6 +1065,7 @@ impl<'d> StyleResolver<'d, '_> {
     fn CreatePresentationAttributeStyle(
         &self,
         element: usize,
+        source: Option<dom::style_document::StyleNode<'_>>,
     ) -> Option<RulePropertySetRef> {
         let view = self.document.Query(element);
         let node = view.node;
@@ -1036,6 +1075,7 @@ impl<'d> StyleResolver<'d, '_> {
                     && Self::HTMLPresentationAttributeApplies(node.Name(), &attribute.local_name)
             });
         if node.Namespace() == DOMNamespace::kHTML
+            && source.is_none()
             && !has_html_presentation_attribute
             && view.DirectionalityPresentationalHint().is_none()
         {
@@ -1076,6 +1116,9 @@ impl<'d> StyleResolver<'d, '_> {
                     },
                     &properties,
                 );
+            }
+            if let Some(source) = source {
+                self.CollectPictureSourceStyle(source, &properties);
             }
         }
         if node.Namespace() == DOMNamespace::kSVG {

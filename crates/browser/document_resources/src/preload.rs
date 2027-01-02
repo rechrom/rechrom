@@ -154,6 +154,7 @@ impl Preloads {
                         .picture_sources
                         .iter()
                         .map(|source| ResponsiveImageSourceInput {
+                            element: None,
                             srcset: Attr(source, "srcset").map(str::to_owned),
                             sizes: Attr(source, "sizes").map(str::to_owned),
                             media: Attr(source, "media").map(str::to_owned),

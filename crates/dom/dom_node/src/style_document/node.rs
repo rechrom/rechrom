@@ -429,6 +429,19 @@ impl<'a> StyleNodeView<'a> {
         }
     }
 
+    /// HTMLImageElement::source_ for presentation hints. Borrow only the
+    /// selected source's style projection for the duration of this query.
+    pub fn PictureSource(self) -> Option<StyleNode<'a>> {
+        if !self.node.IsHTMLElement("img") {
+            return None;
+        }
+        let StateSource::Live(document, index) = self.state else {
+            return None;
+        };
+        let source = document.ResponsiveImageSelectionFor(index)?.source_element?;
+        Some(StyleNode(NodeSource::Live(document.Node(source.Index(document)?))))
+    }
+
     #[inline]
     pub fn DirectionalityPresentationalHint(&self) -> Option<foundation::TextDirection> {
         match self.state {

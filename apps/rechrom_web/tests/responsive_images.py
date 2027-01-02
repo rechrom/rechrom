@@ -40,6 +40,10 @@ DENSITY = """<!doctype html><style>img { display:block }</style>
 <img srcset="header.svg 1.5x">
 <img srcset="width-only.svg 2x">
 <img srcset="absolute.svg 2x">
+<picture><source id="first" srcset="shared.svg" width="84" height="29">
+<img src="shared.svg" width="25" height="25"></picture>
+<picture><source srcset="shared.svg" width="88" height="31">
+<img src="shared.svg" width="25" height="25"></picture>
 <script>
 const resized = document.getElementById('resized');
 const measure = () => Array.from(document.images, img => {
@@ -48,9 +52,12 @@ const measure = () => Array.from(document.images, img => {
 });
 window.onload = () => {
   const samples = [measure()];
+  const first = document.getElementById('first');
+  first.setAttribute('width', '64');
   resized.sizes = '50.5px';
   requestAnimationFrame(() => requestAnimationFrame(() => {
     samples.push(measure());
+    first.removeAttribute('height');
     resized.sizes = '101px';
     requestAnimationFrame(() => requestAnimationFrame(() => {
       samples.push(measure());
@@ -102,10 +109,10 @@ if __name__ == "__main__":
         actual = sample(browser, host, False)
         assert actual == expected, (actual, expected)
         print("Lazy image requests and natural widths match Chromium", browser.version)
-        # One resource, three owners. A sizes-only change keeps the URL
-        # and changes the intrinsic dimensions of just the third image.
+        # A sizes-only change affects just the third image. The two
+        # pictures share URL and img attributes but not source dimensions.
         expected = sample(browser, host, True, DENSITY)
         actual = sample(browser, host, False, DENSITY)
         assert actual == expected, (actual, expected)
-        print("Shared images, sizes mutations and Content-DPR match Chromium", browser.version)
+        print("Shared images, picture dimensions, sizes mutations and Content-DPR match Chromium", browser.version)
         browser.close()

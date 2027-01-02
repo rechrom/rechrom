@@ -80,6 +80,7 @@ pub fn SelectResponsiveImage(
             input
                 .picture_sources
                 .push(crate::ResponsiveImageSourceInput {
+                    element: document.ElementHandle(child),
                     srcset: attribute("srcset"),
                     sizes: attribute("sizes"),
                     media: attribute("media"),
@@ -154,6 +155,7 @@ pub fn SelectResponsiveImageFromAttributes(
             )
         {
             return Some(dom::persistent_document::ResponsiveImageSelection {
+                source_element: source.element,
                 source: candidate.source,
                 density: Some(candidate.density),
             });
@@ -162,6 +164,7 @@ pub fn SelectResponsiveImageFromAttributes(
     let Some(srcset) = input.srcset.as_deref() else {
         return fallback.filter(|source| !source.is_empty()).map(|source| {
             dom::persistent_document::ResponsiveImageSelection {
+                source_element: None,
                 source: source.to_owned(),
                 density: None,
             }
@@ -175,6 +178,7 @@ pub fn SelectResponsiveImageFromAttributes(
         is_loaded,
     )?;
     Some(dom::persistent_document::ResponsiveImageSelection {
+        source_element: None,
         source: candidate.source,
         density: Some(candidate.density),
     })
