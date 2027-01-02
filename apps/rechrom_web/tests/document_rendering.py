@@ -166,6 +166,16 @@ function report(event) {
     punctuation.style.setProperty('text-spacing-trim', value);
     return punctuation.getBoundingClientRect().width;
   });
+  // The phrase-tailored iterator shares the normal break scan, including
+  // when this host has no phrase service for the requested language.
+  lines.style.cssText = 'position:absolute;width:5ch;font:16px/20px monospace;word-break:auto-phrase';
+  lines.lang = 'en';
+  lines.textContent = 'alpha beta gamma';
+  const phrase = [getComputedStyle(lines).wordBreak, lines.offsetHeight];
+  lines.lang = 'zh-Hant';
+  lines.style.width = '33px';
+  lines.textContent = '香港科技大學';
+  phrase.push(lines.offsetHeight);
   lines.remove();
   // SVGPathElement normalizes arcs and quadratics for length queries. A
   // detached path also clamps distances and reflects mutations of d.
@@ -193,7 +203,7 @@ function report(event) {
     Intl.getCanonicalLocales(['ABCDE-us', 'iw-IL']), invalidTag,
     accessors, document.URL, parsed.documentURI, created.URL, domainError,
     event.type, event.target.isConnected, event.target.naturalWidth, fontIteration, firstLetter,
-    canvasSizes, backgrounds, lineHeights, punctuationWidths, pathMetrics
+    canvasSizes, backgrounds, lineHeights, punctuationWidths, phrase, pathMetrics
   ];
   fetch('/result?' + encodeURIComponent(JSON.stringify(result)));
 }

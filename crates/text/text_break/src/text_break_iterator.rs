@@ -351,6 +351,44 @@ impl LazyLineBreakIterator {
         }
     }
 
+    // Blink uses the normal scan for kPhrase. Only its Unicode iterator
+    // requests lw=phrase (text_break_iterator.cc:346-384,432-437,
+    // text_break_iterator.h:273-285). Keep the same space and fast-table
+    // decisions. Without phrase tailoring use the normal rule boundaries.
+    fn IsRuleBoundary(&self, i: u32, len: u32, next_phrase_break: &mut u32) -> bool {
+        if self.break_type_ == LineBreakType::kPhrase {
+            if *next_phrase_break >= i {
+                return *next_phrase_break == i;
+            }
+            if let Some(resolver) = CurrentPhraseBreakResolver() {
+                // The layout pass owns the scoped resolver and the locale.
+                if let Some(next) = unsafe { resolver.as_ref() }.TryNextBreak(
+                    unsafe { LayoutLocale::LocaleString(self.locale_) },
+                    &self.string_,
+                    i,
+                    len,
+                ) {
+                    *next_phrase_break = next;
+                    return next == i;
+                }
+            }
+        }
+        let mut boundaries = self.rule_boundaries_.borrow_mut();
+        let mut boundary = boundaries.last().copied().unwrap_or(self.start_offset_);
+        while boundary < i {
+            let next = NextLineBreakRuleBoundary(
+                &self.string_,
+                boundary,
+                self.string_.length(),
+                self.strictness_,
+            );
+            assert!(next > boundary);
+            boundaries.push(next);
+            boundary = next;
+        }
+        boundaries.binary_search(&i).is_ok()
+    }
+
     // Chromium instantiates LazyLineBreakIterator::NextBreakablePosition for
     // the StringImpl storage width.  Keep Latin-1 text on the same compact
     // byte path instead of projecting every query through UTF-16 code-point
@@ -362,6 +400,7 @@ impl LazyLineBreakIterator {
             .Span8()
             .expect("8-bit line-break text has Latin-1 storage");
         let mut last_line_break = None;
+        let mut next_phrase_break = 0;
         for i in pos..len {
             if i <= self.start_offset_ {
                 continue;
@@ -416,30 +455,7 @@ impl LazyLineBreakIterator {
                 continue;
             }
 
-            // The Unicode fallback is uncommon for Latin-1. Acquire and grow
-            // its cached rule boundaries only when the fast table cannot
-            // decide, matching Chromium's lazy GetIterator() path.
-            let mut rule_boundaries = self.rule_boundaries_.borrow_mut();
-            while rule_boundaries
-                .last()
-                .copied()
-                .unwrap_or(self.start_offset_)
-                < i
-            {
-                let boundary = rule_boundaries
-                    .last()
-                    .copied()
-                    .unwrap_or(self.start_offset_);
-                let next = NextLineBreakRuleBoundary(
-                    &self.string_,
-                    boundary,
-                    self.string_.length(),
-                    self.strictness_,
-                );
-                assert!(next > boundary);
-                rule_boundaries.push(next);
-            }
-            let mut is_break = rule_boundaries.binary_search(&i).is_ok();
+            let mut is_break = self.IsRuleBoundary(i, len, &mut next_phrase_break);
             if self.disable_soft_hyphen_ && previous == K_SOFT_HYPHEN {
                 is_break = false;
             }
@@ -459,21 +475,12 @@ impl LazyLineBreakIterator {
         if self.break_type_ == LineBreakType::kBreakCharacter {
             return self.NextBreakablePositionBreakCharacter(pos).min(len);
         }
-        if self.break_type_ == LineBreakType::kPhrase {
-            let resolver = CurrentPhraseBreakResolver().expect("phrase resolver not installed");
-            return unsafe { resolver.as_ref() }.NextBreak(
-                unsafe { LayoutLocale::LocaleString(self.locale_) },
-                &self.string_,
-                pos,
-                len,
-            );
-        }
         if self.string_.Is8Bit() {
             return self.NextBreakablePosition8(pos, len);
         }
-        let mut rule_boundaries = self.rule_boundaries_.borrow_mut();
         let units = self.string_.Span16().expect("non-null line-break text");
         let mut last_line_break = None;
+        let mut next_phrase_break = 0;
         for i in pos..=len {
             if i == len {
                 return len;
@@ -547,26 +554,7 @@ impl LazyLineBreakIterator {
                 continue;
             }
 
-            while rule_boundaries
-                .last()
-                .copied()
-                .unwrap_or(self.start_offset_)
-                < i
-            {
-                let boundary = rule_boundaries
-                    .last()
-                    .copied()
-                    .unwrap_or(self.start_offset_);
-                let next = NextLineBreakRuleBoundary(
-                    &self.string_,
-                    boundary,
-                    self.string_.length(),
-                    self.strictness_,
-                );
-                assert!(next > boundary);
-                rule_boundaries.push(next);
-            }
-            let mut is_break = rule_boundaries.binary_search(&i).is_ok();
+            let mut is_break = self.IsRuleBoundary(i, len, &mut next_phrase_break);
             if self.disable_soft_hyphen_ && previous == K_SOFT_HYPHEN {
                 is_break = false;
             }
