@@ -10,6 +10,7 @@
 // 2925-2932, ContainIntrinsicHeight 2934-2941, Content 3149-3156,
 // CounterIncrement 3337-3344, CounterReset 3358-3365, CounterSet 3377-3384,
 // Filter 4162-4168, ListStyleImage 6577-6587, ListStyleType 6632-6652,
+// ObjectPosition 7261-7272,
 // OffsetAnchor 7319-7325, OffsetDistance 7335-7342, OffsetPath 7344-7383,
 // OffsetPosition 7407-7413, OffsetRotate 7415-7427, Quotes 8417-8436, Rotate
 // 8592-8624 (CanonicalizeAxis 139-151), Scale 8721-8747, ScrollbarColor
@@ -365,6 +366,8 @@ pub(crate) fn EffectValue(
                 SpaceList(list)
             }
         }),
+        // longhands_custom.cc:7261-7272. ObjectPosition always has two coordinates.
+        P::kObjectPosition => Ok(PositionPair(style.ObjectPosition(), style)),
         // longhands_custom.cc:7319-7325, 7407-7413.
         P::kOffsetAnchor => Ok(ValueForPosition(style.OffsetAnchor(), style)),
         P::kOffsetPosition => Ok(ValueForPosition(style.OffsetPosition(), style)),
@@ -838,6 +841,11 @@ fn ValueForPosition(position: &LengthPoint, style: &ComputedStyle) -> ValueRef {
     if position.X().IsNone() {
         return Ident(V::kNormal);
     }
+    PositionPair(position, style)
+}
+
+// CSSValuePair::kKeepIdenticalValues, including the initial 50% 50%.
+fn PositionPair(position: &LengthPoint, style: &ComputedStyle) -> ValueRef {
     Pair(
         utils::ZoomAdjustedPixelValueForLength(position.X(), style),
         utils::ZoomAdjustedPixelValueForLength(position.Y(), style),

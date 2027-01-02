@@ -25,6 +25,7 @@ GUEST = """<!doctype html><meta charset=utf-8>
 #parent { --angle: atan2(10vw, 5vw); --ratio: tan(var(--angle)); }
 #child { --angle: atan2(10vw, calc(10vw - 2%)); }
 </style>
+<div id=photo style="object-position:39% 23%"></div>
 <div id=x></div><div id=parent><span id=child></span><span id=sibling></span></div>
 <script>
 const read = (id, name) => getComputedStyle(document.getElementById(id)).getPropertyValue(name).trim();
@@ -39,6 +40,7 @@ style.cssText = "all:initial; margin-left:12px; --mine:yes";
 const names = style.cssText.split(";").map(decl => decl.split(":")[0].trim());
 const report = {
   names, states,
+  positions: [read("photo", "object-position"), read("x", "object-position")],
   ruleCount: document.getElementById("sheet").sheet.cssRules.length,
   registered: read("parent", "--registered"),
   grid: [read("parent", "--angle"), read("parent", "--ratio"), read("child", "--angle")],
@@ -73,6 +75,7 @@ def main():
         # Mixed length and length-percentage arguments invalidate the angle.
         assert report["grid"] == ["63.4349deg", "2", "45deg"], report
     assert report["states"] == [["yes", "yes"], ["", ""], ["yes", "yes"]], report
+    assert report["positions"] == ["39% 23%", "50% 50%"], report
     names = set(report["names"])
     assert report["margin"] == "12px" and report["custom"] == "yes", report
     assert {"color", "display", "margin-left", "--mine"} <= names, names
