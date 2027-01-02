@@ -7,6 +7,11 @@
 
 mod engine;
 
+pub use sheet_sources::{InlineSheetCache, IStyleSheetSourceEngine, StyleSheetSourceEngine, StyleElementSource, SheetSourceMode, ParsedStyleSheet};
+
+pub use user_agent_sheets::{
+    InitializeUserAgentStyleSheets, IUserAgentStyleSheetEngine, UserAgentStyleSheetEngine,
+};
 pub use active_sheets::{
     ActiveStyleSheetCandidate, ActiveStyleSheetsContext, ActiveStyleSheetsEngine,
     IActiveStyleSheetsEngine, PreparedStyleSheets, ScopeList, SheetList, StyleSheetError,
@@ -14,7 +19,7 @@ pub use active_sheets::{
 };
 pub use rule_sync::{
     IRuleSetSynchronizationEngine, RuleSetCache, RuleSetSynchronizationContext,
-    RuleSetSynchronizationEngine, RuleSetUpdateResult,
+    RuleSetSynchronizationEngine, RuleSetUpdateResult, SheetMediaQuerySet,
 };
 
 pub use engine::{IStyleSheetEngine, StyleSheetEngine};

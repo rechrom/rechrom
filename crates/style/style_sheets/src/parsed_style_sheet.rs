@@ -12,7 +12,7 @@ use foundation::StableSort;
 use memory_allocator::MemoryAllocator;
 use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use crate::{
-    active_style_sheets::ActiveStyleSheet, cascade_layer_map::CascadeLayerMap,
+    cascade_layer_map::CascadeLayerMap,
     cascade_layered::CascadeLayered, invalidation::selector_pre_match::SelectorPreMatch,
     style_rule_keyframe::KeyframeOffset,
 };
@@ -161,19 +161,30 @@ pub fn ValueDiagnostic(
 }
 // css_lazy_parsing_state.cc:12-43. ParserContext retains its own weak
 // document. The sheet owns the rules, so keep only shared text and context.
+// Bind the declaration parser when the source is parsed. This is one
+// function pointer per shared state. A reader of an already typed StyleRule
+// needs only the stored operation, text and context.
 pub struct CSSLazyParsingState {
-    pub(crate) text: String,
-    pub(crate) context: Rc<CSSParserContext>,
-    pub(crate) allocator: MemoryAllocator,
+    text: String,
+    context: Rc<CSSParserContext>,
+    allocator: MemoryAllocator,
+    parse: fn(&String, u32, &CSSParserContext, &MemoryAllocator) -> PropertySetRef,
 }
 
 impl CSSLazyParsingState {
+    pub(crate) fn new(
+        text: String,
+        context: Rc<CSSParserContext>,
+        allocator: MemoryAllocator,
+        parse: fn(&String, u32, &CSSParserContext, &MemoryAllocator) -> PropertySetRef,
+    ) -> Self {
+        Self { text, context, allocator, parse }
+    }
+
     pub(crate) fn ParseProperties(&self, offset: u32) -> RulePropertySetRef {
         let _edges = MediaEdges::new();
         CSSPropertyValueSetRuleHandle::FromImmutable(
-            CSSParserImpl::ParseDeclarationListForLazyStyle(
-                &self.text, offset, &self.context, &self.allocator,
-            ),
+            (self.parse)(&self.text, offset, &self.context, &self.allocator),
         )
     }
 }
@@ -844,11 +855,11 @@ impl ScopedFunctionRuleMap {
     // the already compiled active RuleSets. Ordinary recalc must not compile
     // every sheet again just to consult its document-level name map.
     pub fn FromRuleSets(rule_sets: &[Rc<RuleSet>]) -> Self {
-        let active = rule_sets
-            .iter()
-            .map(|rules| ActiveStyleSheet::new(Rc::new(()), Some(rules.clone())))
-            .collect::<Vec<_>>();
-        let layers = CascadeLayerMap::new(&active);
+        Self::FromOrderedRules(rule_sets.iter().map(Rc::as_ref))
+    }
+
+    pub fn FromOrderedRules<'a>(rule_sets: impl Iterator<Item = &'a RuleSet> + Clone) -> Self {
+        let layers = CascadeLayerMap::FromRuleSets(rule_sets.clone());
         let mut functions: HashMap<AtomicString, CascadeLayered<StyleRuleFunctionRef>> =
             HashMap::new();
         for rules in rule_sets {
@@ -3744,9 +3755,11 @@ mod tests {
         let medium = CachedMediaQueryEvaluator::Screen(800.0, 600.0);
         let set = sheet.BuildRuleSet(&medium);
 
-        // RuleCount also includes the @scope boundary selectors retained for
-        // source-ordered scope bucketing.
-        assert_eq!(set.RuleCount(), 5);
+        // RuleSet::AddChildRules carries the scope on the article rule.
+        // Its boundaries do not create additional style rules or buckets.
+        assert_eq!(set.RuleCount(), 3);
+        assert!(set.ClassRules(&AtomicString::from_str("root")).is_empty());
+        assert!(set.ClassRules(&AtomicString::from_str("stop")).is_empty());
         assert_eq!(set.IdRules(&AtomicString::from_str("plain")).len(), 1);
         assert_eq!(set.ClassRules(&AtomicString::from_str("wide")).len(), 1);
         assert!(set
@@ -3762,8 +3775,8 @@ mod tests {
 
         let article = &set.TagRules(&AtomicString::from_str("article"))[0];
         let scope = set.ScopeForRule(article).expect("scope interval");
-        assert!(scope.From().is_some());
-        assert!(scope.To().is_some());
+        assert_eq!(scope.From().unwrap().SelectorsText().Utf8(), ".root");
+        assert_eq!(scope.To().unwrap().SelectorsText().Utf8(), ".stop");
     }
     #[test]
     fn production_rule_set_rebuilds_when_media_results_change() {

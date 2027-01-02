@@ -95,18 +95,17 @@ impl<'a> ScopedSheets<'a> {
 /// The retained parsed MediaQuerySet of an owner media condition (Blink
 /// keeps it on the owner's MediaQuerySet). Looked up by borrow first: a
 /// per-element request allocates no key for a condition already parsed.
-pub(super) fn CachedMediaQuerySet<V>(
-    cache: &mut HashMap<std::string::String, Rc<V>>,
+pub(super) fn CachedMediaQuerySet(
+    cache: &mut HashMap<std::string::String, Rc<sheet_update::SheetMediaQuerySet>>,
+    engine: &dyn IStyleSheetEngine,
     condition: &str,
-    parse: impl FnOnce() -> V,
-) -> Rc<V> {
+) -> Rc<sheet_update::SheetMediaQuerySet> {
     if let Some(query) = cache.get(condition) {
         return query.clone();
     }
-    cache
-        .entry(condition.to_owned())
-        .or_insert_with(|| Rc::new(parse()))
-        .clone()
+    let query = Rc::new(engine.ParseMediaQuerySet(condition));
+    cache.insert(condition.to_owned(), query.clone());
+    query
 }
 
 pub(super) struct MatchedRule {
@@ -355,9 +354,7 @@ impl DocumentStyleEngine {
                     continue;
                 }
                 if !sheet.owner_media_conditions.iter().all(|condition| {
-                    let query = CachedMediaQuerySet(&mut self.media_query_cache, condition, || {
-                        ParseMediaQuerySet(condition)
-                    });
+                    let query = CachedMediaQuerySet(&mut self.media_query_cache, self.style_sheets.as_ref(), condition);
                     evaluator.Eval(query.as_ref())
                 }) {
                     self.translated_rule_shadow_stats.skipped_owner_media += 1;
@@ -447,11 +444,7 @@ impl DocumentStyleEngine {
                         let (sheet, origin) = scope_sheets.at(sheet_index);
                         if origin != CascadeOrigin::kAuthor
                             || !sheet.owner_media_conditions.iter().all(|condition| {
-                                let query = CachedMediaQuerySet(
-                                    &mut self.media_query_cache,
-                                    condition,
-                                    || ParseMediaQuerySet(condition),
-                                );
+                                let query = CachedMediaQuerySet(&mut self.media_query_cache, self.style_sheets.as_ref(), condition);
                                 evaluator.Eval(query.as_ref())
                             })
                         {

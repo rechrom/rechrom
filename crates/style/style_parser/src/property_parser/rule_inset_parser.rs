@@ -38,7 +38,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             percent: true,
             nonnegative: false,
             quirks: false,
-            keywords: &["overlap-join"],
+            keywords: keywords![kOverlapJoin],
         },
     )
 }

@@ -6,6 +6,7 @@
 #![allow(non_snake_case)]
 
 mod engine;
+pub use style_sheets::parsed_style_sheet::QuerySet as SheetMediaQuerySet;
 
 pub use engine::{
     IRuleSetSynchronizationEngine, RuleSetCache, RuleSetSynchronizationContext,

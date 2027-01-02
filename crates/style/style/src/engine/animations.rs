@@ -382,7 +382,9 @@ impl DocumentStyleEngine {
                 .pending
                 .insert(node_id, definitions);
         }
-        trace.set("pending", self.css_animations[0].pending.len() as f64);
+        if let Some(animations) = self.css_animations.first() {
+            trace.set("pending", animations.pending.len() as f64);
+        }
     }
 }
 
@@ -425,11 +427,7 @@ impl KeyframesRules {
             // StyleSheetCollection drops a sheet whose owner media does not
             // match (<link media>, <style media>, @import media).
             if !sheet.owner_media_conditions.iter().all(|condition| {
-                let query = engine
-                    .media_query_cache
-                    .entry(condition.clone())
-                    .or_insert_with(|| Rc::new(ParseMediaQuerySet(condition)))
-                    .clone();
+                let query = CachedMediaQuerySet(&mut engine.media_query_cache, engine.style_sheets.as_ref(), condition);
                 evaluator.Eval(query.as_ref())
             }) {
                 continue;
@@ -485,6 +483,9 @@ fn CalculateAnimationUpdate(
     base: &ComputedStyle,
     environment_variables: Option<&dyn EnvironmentVariableResolver>,
 ) -> Vec<CSSAnimationDefinition> {
+    let Some(animations) = engine.css_animations.first() else {
+        return Vec::new();
+    };
     let mut definitions = Vec::new();
     for (list_index, name) in data.NameList().iter().enumerate() {
         let Some(name) = (unsafe { name.Get().as_ref() }) else {
@@ -515,7 +516,7 @@ fn CalculateAnimationUpdate(
                 list_index: list_index as u32,
             },
             name,
-            timeline: engine.css_animations[0].timelines.ComputeTimeline(
+            timeline: animations.timelines.ComputeTimeline(
                 document, index, data, list_index,
             ),
             timing: AnimationTiming(data, list_index),

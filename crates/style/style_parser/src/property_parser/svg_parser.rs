@@ -37,7 +37,7 @@ pub(super) fn ConsumeLength<T: TokenStreamTokenizer>(
     mode: CSSParserMode,
     percent: bool,
     nonnegative: bool,
-    keywords: &'static [&'static str],
+    keywords: &'static [CSSValueID],
 ) -> Result<ValueRef, PropertyParseError> {
     if mode == CSSParserMode::kSVGAttributeMode && IsMathFunction(stream) {
         if !percent {
@@ -75,7 +75,7 @@ pub(super) fn Consume<
 ) -> Result<ValueRef, PropertyParseError> {
     use CSSPropertyID::*;
     if matches!(id, kFillRule | kClipRule) {
-        return ConsumeLiteral(id, stream, mode, Grammar::Keywords(&["nonzero", "evenodd"]));
+        return ConsumeLiteral(id, stream, mode, Grammar::Keywords(keywords![kNonzero, kEvenodd]));
     }
     if matches!(
         id,
@@ -164,7 +164,7 @@ pub(super) fn Consume<
     }
     if id == kPathLength {
         // longhands_custom.cc:3560-3570: ordinary nonnegative length or none.
-        return ConsumeLength(id, stream, mode, false, true, &["none"]);
+        return ConsumeLength(id, stream, mode, false, true, keywords![kNone]);
     }
     // longhands_custom.cc:3528-3551,8438-8446,8642-8672,9605-9613,
     // 9667-9676,12665-12689: geometry and stroke lengths override SVG mode.
@@ -175,7 +175,7 @@ pub(super) fn Consume<
         true,
         matches!(id, kStrokeWidth | kR | kRx | kRy),
         if matches!(id, kRx | kRy) {
-            &["auto"]
+            keywords![kAuto]
         } else {
             &[]
         },

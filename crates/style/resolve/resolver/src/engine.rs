@@ -14,6 +14,20 @@ use crate::style_resolver::{
 use layout_style::style::computed_style::ComputedStyleBuilder;
 use matching::selector_checker::IStyleRuleMatchingEngine;
 use style_parser::css_value::CSSValuePayload;
+use crate::{SVGLengthRequest, SVGLengthResult};
+use style_parser::css_parser_mode::CSSParserMode;
+use style_contracts::style_document::StyleSamples;
+use crate::style_cascade::{ActiveInterpolationsMap, InterpolationKind};
+
+/// Borrowed for one non-empty effect stack. The maps keep animation and
+/// transition priorities separate, including on generated pseudos.
+pub struct SampledStyle<'a> {
+    pub samples: &'a StyleSamples,
+    pub mode: CSSParserMode,
+    pub kind: InterpolationKind,
+}
+
+pub type InterpolationResult = Result<ActiveInterpolationsMap, Vec<CascadeFallback>>;
 
 pub type StyleResolution = BaseStyleOutput<ComputedStyleBuilder>;
 pub type StyleResolutionResult = Result<StyleResolution, Vec<StyleResolutionFailure>>;
@@ -23,6 +37,13 @@ pub type StyleResolutionResult = Result<StyleResolution, Vec<StyleResolutionFail
 /// dependency facts together with the builder or reject the whole request.
 // Kept: StyleResolver::ResolveStyle embedder service, default impl in resolver.
 pub trait IStyleResolverEngine {
+    fn ResolveSVGLengths(&self, request: SVGLengthRequest<'_>) -> SVGLengthResult;
+
+    fn ParseInterpolations(&self, request: SampledStyle<'_>) -> InterpolationResult;
+
+    /// HTMLBodyElement::ParseAttribute supplies the link colors for this document.
+    fn ParseLegacyHTMLColor(&self, value: &str) -> Option<foundation::Color>;
+
     fn ResolveStyle(&self, request: StyleResolveRequest<'_>) -> StyleResolutionResult;
 
     /// Resolve the LayoutView style after element updates and on clean
@@ -81,6 +102,41 @@ impl Default for StyleResolverEngine {
 }
 
 impl IStyleResolverEngine for StyleResolverEngine {
+    fn ResolveSVGLengths(&self, request: SVGLengthRequest<'_>) -> SVGLengthResult {
+        request.Resolve()
+    }
+
+    fn ParseInterpolations(&self, request: SampledStyle<'_>) -> InterpolationResult {
+        use crate::style_cascade::{ParseAnimationInterpolations, ParseTransitionInterpolations};
+        match request.kind {
+            InterpolationKind::Invalidatable => ParseAnimationInterpolations(request.samples, request.mode),
+            InterpolationKind::Transition => ParseTransitionInterpolations(request.samples, request.mode),
+        }
+    }
+
+    fn ParseLegacyHTMLColor(&self, value: &str) -> Option<foundation::Color> {
+        use style_parser::property_parser::ParseProperty;
+        use style_values::CSSPropertyID;
+        let properties = ParseProperty(
+            CSSPropertyID::kColor,
+            &foundation::String::from(value),
+            false,
+            CSSParserMode::kHTMLQuirksMode,
+        )
+        .ok()?;
+        let value = properties
+            .iter()
+            .find(|property| property.PropertyID() == CSSPropertyID::kColor)?
+            .Value();
+        match value.Payload() {
+            CSSValuePayload::kColorClass(color) => Some(color.0.clone()),
+            CSSValuePayload::kIdentifierClass(identifier) => {
+                style_parser::css_values::NamedColor(identifier.0)
+            }
+            _ => None,
+        }
+    }
+
     fn ResolvePageStyle(
         &self,
         request: PageStyleRequest<'_>,

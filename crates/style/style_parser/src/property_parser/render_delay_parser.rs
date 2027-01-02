@@ -41,7 +41,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                 percent: true,
                 nonnegative: true,
                 quirks: false,
-                keywords: &["normal", "infinite"],
+                keywords: keywords![kNormal, kInfinite],
             },
         ),
         CSSPropertyID::kInterestDelayStart | CSSPropertyID::kInterestDelayEnd => {

@@ -51,7 +51,7 @@ fn Entry<T: TokenStreamTokenizer>(
                     percent: false,
                     nonnegative: true,
                     quirks: false,
-                    keywords: &["thin", "medium", "thick"],
+                    keywords: keywords![kThin, kMedium, kThick],
                 },
             )
         }
@@ -168,15 +168,15 @@ pub(super) fn ParseShorthand<T: TokenStreamTokenizer>(
     if CSS_REGISTRY.Contains(CSSModule::GapDecorations)
         && matches!(id, kRuleBreak | kRuleVisibilityItems)
     {
-        let (fields, words): ([CSSPropertyID; 2], &[&str]) = if id == kRuleBreak {
+        let (fields, words): ([CSSPropertyID; 2], &[CSSValueID]) = if id == kRuleBreak {
             (
                 [kColumnRuleBreak, kRowRuleBreak],
-                &["none", "intersection", "normal"],
+                keywords![kNone, kIntersection, kNormal],
             )
         } else {
             (
                 [kColumnRuleVisibilityItems, kRowRuleVisibilityItems],
-                &["normal", "all", "around", "between"],
+                keywords![kNormal, kAll, kAround, kBetween],
             )
         };
         let v = ConsumeLiteral(id, s, mode, Grammar::Keywords(words))?;

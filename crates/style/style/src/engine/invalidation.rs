@@ -141,7 +141,17 @@ impl RuleCandidateIndex {
 pub(super) fn OrdinaryMatchedRuleSignaturesAreComplete(
     sheet: &crate::parsed_style_sheet::ParsedStyleSheet,
     rule_set: &crate::rule_set::RuleSet,
+    expected_rules: usize,
 ) -> bool {
+    // AllRuleData includes every entry of these four buckets. A nonempty
+    // bucket therefore always disqualifies the ordinary signature.
+    if !rule_set.CuePseudoRules().is_empty()
+        || !rule_set.ScrollbarRules().is_empty()
+        || !rule_set.ActiveViewTransitionRules().is_empty()
+        || !rule_set.UnboundedPseudoClassRules().is_empty()
+    {
+        return false;
+    }
     let flat_ordinary_sheet =
         sheet.diagnostics.is_empty()
             && (0..sheet.contents.RuleCount()).all(|index| {
@@ -153,18 +163,11 @@ pub(super) fn OrdinaryMatchedRuleSignaturesAreComplete(
         return false;
     }
 
-    let special_rules = [
-        rule_set.CuePseudoRules(),
-        rule_set.ScrollbarRules(),
-        rule_set.ActiveViewTransitionRules(),
-        rule_set.UnboundedPseudoClassRules(),
-    ]
-    .into_iter()
-    .flatten()
-    .map(|data| Rc::as_ptr(data.Rule()) as usize)
-    .collect::<HashSet<_>>();
-
+    // Count distinct rules during the completeness walk. A rule can occur
+    // in multiple buckets, so counting RuleData entries would be incorrect.
+    let mut seen = HashSet::new();
     rule_set.AllRuleData().all(|data| {
+        seen.insert(Rc::as_ptr(data.Rule()) as usize);
         sheet.ProjectedRuleIndexForRetainedStyleRule(data.Rule())
             == Some(data.GetPosition() as usize)
             && data.Rule().Selectors().ComplexSelectors().count() == 1
@@ -172,7 +175,6 @@ pub(super) fn OrdinaryMatchedRuleSignaturesAreComplete(
             && rule_set.ScopeForRule(data).is_none()
             && rule_set.ContainerQueriesForRule(data).is_none()
             && data.Rule().GetMixinParameterBindings().is_none()
-            && !special_rules.contains(&(Rc::as_ptr(data.Rule()) as usize))
             && data.Selector().SimpleSelectors().all(|selector| {
                 selector.Match() != MatchType::kPseudoElement
                     && selector.SelectorList().is_none()
@@ -181,7 +183,7 @@ pub(super) fn OrdinaryMatchedRuleSignaturesAreComplete(
                         PseudoType::kPseudoHost | PseudoType::kPseudoHostContext
                     )
             })
-    })
+    }) && seen.len() == expected_rules
 }
 
 pub(super) fn StyleHasVariableDependencies(style: &ComputedStyle) -> bool {
@@ -616,14 +618,7 @@ impl DocumentStyleEngine {
             let media_matches = rule.media_conditions.iter().all(|condition| {
                 // Probe before inserting: a hit must not clone the source
                 // text key for every candidate rule.
-                let query = match self.media_query_cache.get(condition) {
-                    Some(query) => query.clone(),
-                    None => self
-                        .media_query_cache
-                        .entry(condition.clone())
-                        .or_insert_with(|| Rc::new(ParseMediaQuerySet(condition)))
-                        .clone(),
-                };
+                let query = CachedMediaQuerySet(&mut self.media_query_cache, self.style_sheets.as_ref(), condition);
                 evaluator.Eval(query.as_ref())
             });
             if media_matches {

@@ -37,8 +37,10 @@ pub use adjuster as style_adjuster;
 pub mod engine;
 pub mod style_resolver;
 pub use engine::{
-    IStyleResolverEngine, StyleResolution, StyleResolutionResult, StyleResolveRequest,
+    IStyleResolverEngine, SampledStyle, InterpolationResult, StyleResolution, StyleResolutionResult, StyleResolveRequest,
     StyleResolverEngine, StyleValueRequest,
 };
 mod svg_presentation_attributes;
+mod svg_lengths;
+pub use svg_lengths::{SVGLengthRequest, SVGLengthResult};
 pub mod vtt_style;

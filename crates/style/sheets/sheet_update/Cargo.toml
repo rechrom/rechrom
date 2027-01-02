@@ -4,6 +4,9 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+sheet_sources = { path = "../sheet_sources" }
+cssom = { path = "../../../dom/cssom" }
+user_agent_sheets = { path = "../user_agent_sheets" }
 active_sheets = { path = "../active_sheets" }
 rule_sync = { path = "../rule_sync" }
 style_contracts = { path = "../../../dom/style_contracts" }

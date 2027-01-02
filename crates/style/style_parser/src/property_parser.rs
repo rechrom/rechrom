@@ -16,12 +16,12 @@ use super::css_parser_token_stream::{
     BlockGuard, CSSParserTokenStream, RestoringBlockGuard, TokenStreamTokenizer,
 };
 use super::css_tokenizer::CSSTokenizer;
-use super::property_parser_metadata::{GrammarFor, MatchingShorthands, ShorthandFor};
+use super::property_parser_metadata::{GrammarFor, MatchingShorthandIds, ShorthandFor};
 use crate::css_primitive_value::UnitType;
 use crate::css_property_name::CSSPropertyName;
 use crate::css_property_names::{FindProperty, ResolveCSSPropertyID};
 use crate::css_value::CSSValuePayload;
-use crate::css_value_keywords::{GetCSSValueName, IsValueAllowedInMode};
+use crate::css_value_keywords::IsValueAllowedInMode;
 use crate::css_values::{self as values, PropertyValue, Value};
 use foundation::{Color, ColorSpace, HueInterpolationMethod, String, StringView};
 use style_model::css_registry::{CSSLonghand, CSSModule, CSS_REGISTRY};
@@ -95,7 +95,7 @@ pub struct ParsedDeclarations {
 }
 #[derive(Clone, Copy)]
 pub(super) enum Grammar {
-    Keywords(&'static [&'static str]),
+    Keywords(&'static [CSSValueID]),
     Number {
         nonnegative: bool,
     },
@@ -106,7 +106,7 @@ pub(super) enum Grammar {
         percent: bool,
         nonnegative: bool,
         quirks: bool,
-        keywords: &'static [&'static str],
+        keywords: &'static [CSSValueID],
     },
     Color,
     Content,
@@ -141,8 +141,8 @@ fn invalid(id: CSSPropertyID) -> PropertyParseError {
 fn unsupported(id: CSSPropertyID, operation: &'static str) -> PropertyParseError {
     error(id, PropertyParseErrorKind::Unsupported, operation)
 }
-fn matches(id: CSSValueID, words: &[&str]) -> bool {
-    id != CSSValueID::kInvalid && words.contains(&GetCSSValueName(id))
+fn matches(id: CSSValueID, words: &[CSSValueID]) -> bool {
+    words.contains(&id)
 }
 fn is_function<T: TokenStreamTokenizer>(stream: &mut Stream<T>) -> bool {
     stream.Peek().GetType() == kFunctionToken
@@ -1072,7 +1072,7 @@ fn make_expanded(
     value: ValueRef,
     implicit: bool,
 ) -> PropertyValue {
-    let index = MatchingShorthands(id)
+    let index = MatchingShorthandIds(id)
         .iter()
         .position(|&candidate| candidate == shorthand)
         .expect("source shorthand metadata");
@@ -1248,7 +1248,7 @@ fn ConsumeLonghandWithAlias<
         let mut wrap = None;
         let mut balance = false;
         loop {
-            if wrap.is_none() && matches(stream.Peek().Id(), &["wrap", "wrap-reverse"]) {
+            if wrap.is_none() && matches(stream.Peek().Id(), keywords![kWrap, kWrapReverse]) {
                 wrap = Some(stream.ConsumeIncludingWhitespace().Id());
                 continue;
             }
@@ -1361,7 +1361,7 @@ fn ConsumeLonghandWithAlias<
     // cpp: longhands_custom.cc:4954-4988 GridAutoFlow::ParseSingleValue.
     if CSS_REGISTRY.Contains(CSSModule::Grid) && id == CSSPropertyID::kGridAutoFlow {
         let mut axis = None;
-        if matches(stream.Peek().Id(), &["row", "column"]) {
+        if matches(stream.Peek().Id(), keywords![kRow, kColumn]) {
             axis = Some(stream.ConsumeIncludingWhitespace().Id());
         }
         let dense = stream.Peek().Id() == CSSValueID::kDense;
@@ -1369,7 +1369,7 @@ fn ConsumeLonghandWithAlias<
             stream.ConsumeIncludingWhitespace();
         }
         if axis.is_none() {
-            if matches(stream.Peek().Id(), &["row", "column"]) {
+            if matches(stream.Peek().Id(), keywords![kRow, kColumn]) {
                 axis = Some(stream.ConsumeIncludingWhitespace().Id());
             } else if !dense {
                 return Err(invalid(id));
@@ -1518,19 +1518,19 @@ fn ConsumeLonghandWithAlias<
                 percent: true,
                 nonnegative: true,
                 quirks: true,
-                keywords: &[
-                    "xx-small",
-                    "x-small",
-                    "small",
-                    "medium",
-                    "large",
-                    "x-large",
-                    "xx-large",
-                    "xxx-large",
-                    "-webkit-xxx-large",
-                    "larger",
-                    "smaller",
-                    "math",
+                keywords: keywords![
+                    kXxSmall,
+                    kXSmall,
+                    kSmall,
+                    kMedium,
+                    kLarge,
+                    kXLarge,
+                    kXxLarge,
+                    kXxxLarge,
+                    kWebkitXxxLarge,
+                    kLarger,
+                    kSmaller,
+                    kMath,
                 ],
             },
         );
@@ -1557,13 +1557,13 @@ fn ConsumeLonghandWithAlias<
                 percent: true,
                 nonnegative: true,
                 quirks: false,
-                keywords: &["normal"],
+                keywords: keywords![kNormal],
             },
         );
     }
     // cpp: css_parsing_utils.cc ConsumeFontWeight:6587-6634.
     if id == CSSPropertyID::kFontWeight {
-        if matches(stream.Peek().Id(), &["normal", "bold", "bolder", "lighter"]) {
+        if matches(stream.Peek().Id(), keywords![kNormal, kBold, kBolder, kLighter]) {
             let id = stream.ConsumeIncludingWhitespace().Id();
             return Ok(values::identifier(id));
         }
@@ -1583,7 +1583,7 @@ fn ConsumeLonghandWithAlias<
     }
     // cpp: css_parsing_utils.cc:6481-6523, element font-style permits one angle.
     if id == CSSPropertyID::kFontStyle
-        && matches(stream.Peek().Id(), &["normal", "italic", "oblique"])
+        && matches(stream.Peek().Id(), keywords![kNormal, kItalic, kOblique])
     {
         let keyword = stream.ConsumeIncludingWhitespace().Id();
         if keyword == CSSValueID::kOblique && !stream.AtEnd() {
@@ -1707,7 +1707,7 @@ fn ConsumeLonghandWithAlias<
                 percent: true,
                 nonnegative: true,
                 quirks: false,
-                keywords: &["normal"],
+                keywords: keywords![kNormal],
             },
         );
     }
@@ -1721,13 +1721,13 @@ fn ConsumeLonghandWithAlias<
                 percent: true,
                 nonnegative: true,
                 quirks: false,
-                keywords: &[
-                    "auto",
-                    "content",
-                    "min-content",
-                    "max-content",
-                    "fit-content",
-                    "stretch",
+                keywords: keywords![
+                    kAuto,
+                    kContent,
+                    kMinContent,
+                    kMaxContent,
+                    kFitContent,
+                    kStretch,
                 ],
             },
         );
@@ -1771,7 +1771,7 @@ fn ConsumeAlignment<T: TokenStreamTokenizer>(
     );
     let initial = stream.Peek().Id();
     if items && initial == CSSValueID::kAuto
-        || id == CSSPropertyID::kJustifyContent && matches(initial, &["first", "last", "baseline"])
+        || id == CSSPropertyID::kJustifyContent && matches(initial, keywords![kFirst, kLast, kBaseline])
     {
         return Err(invalid(id));
     }
@@ -1781,7 +1781,7 @@ fn ConsumeAlignment<T: TokenStreamTokenizer>(
         if legacy {
             stream.ConsumeIncludingWhitespace();
         }
-        let position = if matches(stream.Peek().Id(), &["center", "left", "right"]) {
+        let position = if matches(stream.Peek().Id(), keywords![kCenter, kLeft, kRight]) {
             Some(stream.ConsumeIncludingWhitespace().Id())
         } else {
             None
@@ -1812,7 +1812,7 @@ fn ConsumeAlignment<T: TokenStreamTokenizer>(
             CSSValueID::kInvalid,
         ));
     }
-    if !content && matches(initial, &["auto", "normal", "stretch"]) {
+    if !content && matches(initial, keywords![kAuto, kNormal, kStretch]) {
         stream.ConsumeIncludingWhitespace();
         return Ok(values::identifier(initial));
     }
@@ -1843,7 +1843,7 @@ fn ConsumeAlignment<T: TokenStreamTokenizer>(
     if content
         && matches(
             initial,
-            &["space-between", "space-around", "space-evenly", "stretch"],
+            keywords![kSpaceBetween, kSpaceAround, kSpaceEvenly, kStretch],
         )
     {
         stream.ConsumeIncludingWhitespace();
@@ -1857,7 +1857,7 @@ fn ConsumeAlignment<T: TokenStreamTokenizer>(
     let savepoint = stream.Save();
     // Content's source tests the original token before consuming overflow.
     let overflow_keyword = if content { initial } else { stream.Peek().Id() };
-    let overflow = if matches(overflow_keyword, &["safe", "unsafe"]) {
+    let overflow = if matches(overflow_keyword, keywords![kSafe, kUnsafe]) {
         stream.ConsumeIncludingWhitespace().Id()
     } else {
         CSSValueID::kInvalid
@@ -1865,9 +1865,9 @@ fn ConsumeAlignment<T: TokenStreamTokenizer>(
     let position = stream.Peek().Id();
     let valid = matches(
         position,
-        &["start", "end", "center", "flex-start", "flex-end"],
-    ) || justify && matches(position, &["left", "right"])
-        || !content && matches(position, &["self-start", "self-end"])
+        keywords![kStart, kEnd, kCenter, kFlexStart, kFlexEnd],
+    ) || justify && matches(position, keywords![kLeft, kRight])
+        || !content && matches(position, keywords![kSelfStart, kSelfEnd])
         || !content && !items && position == CSSValueID::kAnchorCenter;
     if !valid {
         if content {
@@ -2297,14 +2297,14 @@ fn ConsumeEasingFunction<T: TokenStreamTokenizer>(
 ) -> Result<Option<ParsedEasingFunction>, PropertyParseError> {
     if matches(
         stream.Peek().Id(),
-        &[
-            "ease",
-            "linear",
-            "ease-in",
-            "ease-out",
-            "ease-in-out",
-            "step-start",
-            "step-end",
+        keywords![
+            kEase,
+            kLinear,
+            kEaseIn,
+            kEaseOut,
+            kEaseInOut,
+            kStepStart,
+            kStepEnd,
         ],
     ) {
         return Ok(Some(ParsedEasingFunction::Keyword(
@@ -2375,13 +2375,13 @@ fn ConsumeEasingFunction<T: TokenStreamTokenizer>(
                 position = guard.Peek().Id();
                 if !matches(
                     position,
-                    &[
-                        "start",
-                        "end",
-                        "jump-both",
-                        "jump-end",
-                        "jump-none",
-                        "jump-start",
+                    keywords![
+                        kStart,
+                        kEnd,
+                        kJumpBoth,
+                        kJumpEnd,
+                        kJumpNone,
+                        kJumpStart,
                     ],
                 ) {
                     return Ok(None);
@@ -2500,14 +2500,14 @@ fn ConsumeAnimationRangeWithAuto<T: TokenStreamTokenizer>(
     let mut items = Vec::new();
     if matches(
         stream.Peek().Id(),
-        &[
-            "contain",
-            "cover",
-            "entry",
-            "entry-crossing",
-            "exit",
-            "exit-crossing",
-            "scroll",
+        keywords![
+            kContain,
+            kCover,
+            kEntry,
+            kEntryCrossing,
+            kExit,
+            kExitCrossing,
+            kScroll,
         ],
     ) {
         items.push(values::identifier(stream.ConsumeIncludingWhitespace().Id()));
@@ -2572,7 +2572,7 @@ fn ConsumeAnimationTimeline<T: TokenStreamTokenizer>(
     stream: &mut Stream<T>,
     mode: CSSParserMode,
 ) -> Result<Option<ValueRef>, PropertyParseError> {
-    if matches(stream.Peek().Id(), &["none", "auto"]) {
+    if matches(stream.Peek().Id(), keywords![kNone, kAuto]) {
         return Ok(Some(values::identifier(
             stream.ConsumeIncludingWhitespace().Id(),
         )));
@@ -2600,14 +2600,14 @@ fn ConsumeAnimationItem<T: TokenStreamTokenizer>(
     stream: &mut Stream<T>,
     mode: CSSParserMode,
 ) -> Result<Option<ValueRef>, PropertyParseError> {
-    let words: &[&str] = match id {
-        CSSPropertyID::kAnimationComposition => &["replace", "add", "accumulate"],
+    let words: &[CSSValueID] = match id {
+        CSSPropertyID::kAnimationComposition => keywords![kReplace, kAdd, kAccumulate],
         CSSPropertyID::kAnimationDirection => {
-            &["normal", "alternate", "reverse", "alternate-reverse"]
+            keywords![kNormal, kAlternate, kReverse, kAlternateReverse]
         }
-        CSSPropertyID::kAnimationFillMode => &["none", "forwards", "backwards", "both"],
-        CSSPropertyID::kAnimationPlayState => &["running", "paused"],
-        CSSPropertyID::kTransitionBehavior => &["normal", "allow-discrete"],
+        CSSPropertyID::kAnimationFillMode => keywords![kNone, kForwards, kBackwards, kBoth],
+        CSSPropertyID::kAnimationPlayState => keywords![kRunning, kPaused],
+        CSSPropertyID::kTransitionBehavior => keywords![kNormal, kAllowDiscrete],
         _ => &[],
     };
     if !words.is_empty() {
@@ -2691,17 +2691,17 @@ fn ConsumeAnimationItem<T: TokenStreamTokenizer>(
                 return Ok(None);
             }
             let name = ConsumeAnimationName(id, stream, false)?.unwrap();
-            let behaviors = &[
-                "play",
-                "pause",
-                "reset",
-                "play-once",
-                "play-alternate",
-                "play-forwards",
-                "play-backwards",
-                "play-pause",
-                "replay",
-                "none",
+            let behaviors = keywords![
+                kPlay,
+                kPause,
+                kReset,
+                kPlayOnce,
+                kPlayAlternate,
+                kPlayForwards,
+                kPlayBackwards,
+                kPlayPause,
+                kReplay,
+                kNone,
             ];
             if !matches(stream.Peek().Id(), behaviors) {
                 return Ok(None);
@@ -2868,7 +2868,7 @@ fn ConsumeLayer<T: TokenStreamTokenizer>(
     }
     let keyword = stream.Peek().Id();
     let valid = match id {
-        CSSPropertyID::kBackgroundAttachment => matches(keyword, &["scroll", "fixed", "local"]),
+        CSSPropertyID::kBackgroundAttachment => matches(keyword, keywords![kScroll, kFixed, kLocal]),
         CSSPropertyID::kBackgroundBlendMode => {
             keyword == CSSValueID::kNormal
                 || keyword == CSSValueID::kOverlay
@@ -2885,21 +2885,21 @@ fn ConsumeLayer<T: TokenStreamTokenizer>(
                 || (id == CSSPropertyID::kMaskClip && keyword == CSSValueID::kText)
         }
         CSSPropertyID::kBackgroundOrigin => {
-            matches(keyword, &["border-box", "padding-box", "content-box"])
+            matches(keyword, keywords![kBorderBox, kPaddingBox, kContentBox])
         }
         CSSPropertyID::kBackgroundClip => {
-            matches(keyword, &["border-box", "padding-box", "content-box"])
+            matches(keyword, keywords![kBorderBox, kPaddingBox, kContentBox])
         }
         CSSPropertyID::kMaskOrigin | CSSPropertyID::kMaskClip => {
             matches(
                 keyword,
-                &[
-                    "content-box",
-                    "padding-box",
-                    "border-box",
-                    "fill-box",
-                    "stroke-box",
-                    "view-box",
+                keywords![
+                    kContentBox,
+                    kPaddingBox,
+                    kBorderBox,
+                    kFillBox,
+                    kStrokeBox,
+                    kViewBox,
                 ],
             ) || (id == CSSPropertyID::kMaskClip && keyword == CSSValueID::kNoClip)
         }
@@ -2907,9 +2907,9 @@ fn ConsumeLayer<T: TokenStreamTokenizer>(
             ..=CSSValueID::kPlusLighter as i32)
             .contains(&(keyword as i32)),
         CSSPropertyID::kMaskComposite => {
-            matches(keyword, &["add", "subtract", "intersect", "exclude"])
+            matches(keyword, keywords![kAdd, kSubtract, kIntersect, kExclude])
         }
-        CSSPropertyID::kMaskMode => matches(keyword, &["alpha", "luminance", "match-source"]),
+        CSSPropertyID::kMaskMode => matches(keyword, keywords![kAlpha, kLuminance, kMatchSource]),
         _ => false,
     };
     if valid {
@@ -3211,11 +3211,11 @@ fn ConsumeRepeatStyleValue<T: TokenStreamTokenizer>(
         } else {
             (CSSValueID::kNoRepeat, CSSValueID::kRepeat)
         }
-    } else if matches(keyword, &["repeat", "no-repeat", "round", "space"]) {
+    } else if matches(keyword, keywords![kRepeat, kNoRepeat, kRound, kSpace]) {
         stream.ConsumeIncludingWhitespace();
         let second = if matches(
             stream.Peek().Id(),
-            &["repeat", "no-repeat", "round", "space"],
+            keywords![kRepeat, kNoRepeat, kRound, kSpace],
         ) {
             stream.ConsumeIncludingWhitespace().Id()
         } else {
@@ -3311,14 +3311,14 @@ fn ConsumeBackgroundSize<T: TokenStreamTokenizer>(
     mode: CSSParserMode,
     legacy: bool,
 ) -> Result<ValueRef, PropertyParseError> {
-    if matches(stream.Peek().Id(), &["contain", "cover"]) {
+    if matches(stream.Peek().Id(), keywords![kContain, kCover]) {
         return Ok(values::identifier(stream.ConsumeIncludingWhitespace().Id()));
     }
     let grammar = Grammar::Length {
         percent: true,
         nonnegative: true,
         quirks: false,
-        keywords: &["auto"],
+        keywords: keywords![kAuto],
     };
     let horizontal = ConsumeLiteral(id, stream, mode, grammar)?;
     let vertical = if stream.Peek().Id() == CSSValueID::kAuto
@@ -3366,7 +3366,7 @@ fn ConsumeOverflowClipMargin<T: TokenStreamTokenizer>(
     if first == kIdentToken {
         if matches(
             stream.Peek().Id(),
-            &["content-box", "padding-box", "border-box"],
+            keywords![kContentBox, kPaddingBox, kBorderBox],
         ) {
             reference = Some(stream.ConsumeIncludingWhitespace().Id());
         }
@@ -3380,7 +3380,7 @@ fn ConsumeOverflowClipMargin<T: TokenStreamTokenizer>(
         length = Some(ConsumeLiteral(id, stream, mode, grammar)?);
         if matches(
             stream.Peek().Id(),
-            &["content-box", "padding-box", "border-box"],
+            keywords![kContentBox, kPaddingBox, kBorderBox],
         ) {
             reference = Some(stream.ConsumeIncludingWhitespace().Id());
         }
@@ -5952,7 +5952,7 @@ fn ParseShorthand<
         let longhands = ShorthandFor(id);
         stream.EnsureLookAhead();
         let savepoint = stream.Save();
-        let is_baseline = matches(stream.Peek().Id(), &["first", "last", "baseline"]);
+        let is_baseline = matches(stream.Peek().Id(), keywords![kFirst, kLast, kBaseline]);
         let first = ConsumeAlignment(longhands[0], stream)?;
         let second = match ConsumeAlignment(longhands[1], stream) {
             Ok(value) => value,
@@ -6351,7 +6351,7 @@ fn ParseShorthand<
             if width.is_none()
                 && (matches!(ty, kNumberToken | kDimensionToken)
                     || IsMathFunction(stream)
-                    || matches(keyword, &["thin", "medium", "thick"]))
+                    || matches(keyword, keywords![kThin, kMedium, kThick]))
             {
                 width = Some(ConsumeLiteral(
                     id,
@@ -6361,15 +6361,15 @@ fn ParseShorthand<
                         percent: false,
                         nonnegative: true,
                         quirks: false,
-                        keywords: &["thin", "medium", "thick"],
+                        keywords: keywords![kThin, kMedium, kThick],
                     },
                 )?);
             } else if style.is_none()
                 && matches(
                     keyword,
-                    &[
-                        "none", "hidden", "inset", "groove", "outset", "ridge", "dotted", "dashed",
-                        "solid", "double",
+                    keywords![
+                        kNone, kHidden, kInset, kGroove, kOutset, kRidge, kDotted, kDashed,
+                        kSolid, kDouble,
                     ],
                 )
             {

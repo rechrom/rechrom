@@ -12,6 +12,21 @@ use style_contracts::style_document::{StyleDirtyNode, StyleRelation};
 /// its missing ancestors. A retry receives a fresh context for the same DOM.
 // Kept: StyleEngine::InvalidateStyle embedder service, default impl in invalidator.
 pub trait IStyleInvalidationEngine {
+    /// The document owns the per-sheet cache and merge order. Only a cache
+    /// miss needs a scan. In quirks mode or after a CSSOM edit the selector
+    /// text must be interpreted in this document's mode.
+    fn SelectorDependencies(
+        &self,
+        document: &StyleDocument,
+        owner: &(Rc<CSSStyleSheet>, CascadeOrigin),
+        parsed: Option<&style_sheets::parsed_style_sheet::ParsedStyleSheet>,
+    ) -> SelectorDependencies {
+        match parsed {
+            Some(parsed) => SelectorDependencies::ForParsedSheet(parsed),
+            None => SelectorDependencies::ForSheets(document, std::slice::from_ref(owner)),
+        }
+    }
+
     fn InvalidateStyle(&self, context: &mut StyleInvalidationContext<'_>);
 
     /// Release any document-specific entries. Other frames can still be live.

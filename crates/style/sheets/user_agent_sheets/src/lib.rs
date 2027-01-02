@@ -4,9 +4,10 @@
 //! modules MediaControlsResourceLoader UA sheet.
 #![allow(non_snake_case)]
 
-use crate::style_sheet_projection::ParseUserAgentCSSIn;
 use cssom::{CSSStyleSheet, CSSUserAgentStyleSheetRole, StyleSheetAllocators};
 use std::{cell::OnceCell, rc::Rc};
+use style_contracts::style_document::StyleDocument;
+use style_sheets::style_sheet_projection::ParseUserAgentCSSIn;
 
 // Exact resource bytes from Chromium commit
 // 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. CSSDefaultStyleSheets owns
@@ -14,19 +15,33 @@ use std::{cell::OnceCell, rc::Rc};
 // MathML default RuleSets; all eight cross the existing
 // CSSStyleSheet/StyleEngine boundary with typed
 // UA-role provenance.
-const HTML_USER_AGENT_CSS: &str = include_str!("../resources/user_agent/html.css");
-const HTML_QUIRKS_USER_AGENT_CSS: &str = include_str!("../resources/user_agent/quirks.css");
-const FORCED_COLORS_USER_AGENT_CSS: &str =
-    include_str!("../resources/user_agent/forced_colors.css");
-const OVERSCROLL_USER_AGENT_CSS: &str = include_str!("../resources/user_agent/overscroll.css");
-const MARKER_USER_AGENT_CSS: &str = include_str!("../resources/user_agent/marker.css");
-const FULLSCREEN_USER_AGENT_CSS: &str = include_str!("../resources/user_agent/fullscreen.css");
-const SVG_USER_AGENT_CSS: &str = include_str!("../resources/user_agent/svg.css");
-const MATHML_USER_AGENT_CSS: &str = include_str!("../resources/user_agent/mathml.css");
-// LayoutTheme::ExtraDefaultStyleSheet (layout_theme.cc:347-354): the
-// multiple-fields date/time input sheet, IDR_UASTYLE_THEME_INPUT_MULTIPLE_FIELDS_CSS.
-const INPUT_MULTIPLE_FIELDS_CSS: &str =
-    include_str!("../resources/user_agent/input_multiple_fields.css");
+// Each resource stays independently linkable. Decode only on the cache
+// miss that parses this sheet. No second copy survives parsing.
+struct Sheet {
+    bytes: &'static [u8],
+    len: usize,
+}
+
+include!(concat!(env!("OUT_DIR"), "/ua_sheets.rs"));
+
+impl Sheet {
+    fn append_to(&self, out: &mut Vec<u8>) {
+        out.reserve(self.len);
+        for &code in self.bytes {
+            if code.is_ascii() {
+                out.push(code);
+            } else {
+                out.extend_from_slice(PHRASES[usize::from(code - 128)]);
+            }
+        }
+    }
+
+    fn text(&self) -> String {
+        let mut bytes = Vec::new();
+        self.append_to(&mut bytes);
+        String::from_utf8(bytes).expect("built-in CSS is UTF-8")
+    }
+}
 
 // blink_resources.grd builds IDR_UASTYLE_HTML_CSS with flattenhtml="true":
 // grit inlines each url(images/...) of html.css as a data: URL, so the UA
@@ -75,8 +90,7 @@ fn Base64(bytes: &[u8]) -> String {
     }
     out
 }
-fn FlattenImages(css: &str) -> String {
-    let mut out = css.to_owned();
+fn FlattenImages(mut out: String) -> String {
     for (name, svg) in HTML_IMAGES {
         let replacement = if foundation::WEB_MODULES.svg.is_some() {
             format!(
@@ -95,27 +109,35 @@ fn FlattenImages(css: &str) -> String {
 // 117-122): the strict-mode default rules are html.css followed by
 // LayoutTheme::ExtraDefaultStyleSheet(), parsed as one UA sheet.
 fn DefaultRules() -> String {
-    let mut rules = FlattenImages(HTML_USER_AGENT_CSS);
-    if foundation::RuntimeEnabledFeatures::InputMultipleFieldsUIEnabled() {
-        rules.push_str(INPUT_MULTIPLE_FIELDS_CSS);
+    let rules = FlattenImages(HTML.text());
+    if !foundation::RuntimeEnabledFeatures::InputMultipleFieldsUIEnabled() {
+        return rules;
     }
-    rules
+    // LayoutTheme::ExtraDefaultStyleSheet (layout_theme.cc:347-354).
+    let mut rules = rules.into_bytes();
+    INPUT_MULTIPLE_FIELDS.append_to(&mut rules);
+    String::from_utf8(rules).expect("built-in CSS is UTF-8")
 }
 
 // Source: modules/media_controls/media_controls_resource_loader.cc:17-22,83-101.
-const MEDIA_CONTROLS_CSS: &str = include_str!("../resources/user_agent/media_controls.css");
-const MEDIA_CONTROLS_ANDROID_CSS: &str =
-    include_str!("../resources/user_agent/media_controls_android.css");
-const MEDIA_INTERSTITIALS_CSS: &str =
-    include_str!("../resources/user_agent/media_interstitials.css");
 struct MediaControlsResourceLoader;
 impl MediaControlsResourceLoader {
     fn GetUAStyleSheet(&self, mobile: bool, owners: &StyleSheetAllocators) -> CSSStyleSheet {
-        let mut source = String::from(MEDIA_CONTROLS_CSS);
+        let mut source = Vec::with_capacity(
+            MEDIA_CONTROLS.len
+                + if mobile {
+                    MEDIA_CONTROLS_ANDROID.len
+                } else {
+                    0
+                }
+                + MEDIA_INTERSTITIALS.len,
+        );
+        MEDIA_CONTROLS.append_to(&mut source);
         if mobile {
-            source.push_str(MEDIA_CONTROLS_ANDROID_CSS);
+            MEDIA_CONTROLS_ANDROID.append_to(&mut source);
         }
-        source.push_str(MEDIA_INTERSTITIALS_CSS);
+        MEDIA_INTERSTITIALS.append_to(&mut source);
+        let source = String::from_utf8(source).expect("built-in CSS is UTF-8");
         ParseUserAgentCSSIn(&source, CSSUserAgentStyleSheetRole::kMediaControls, owners)
     }
 }
@@ -160,45 +182,56 @@ impl SheetCache {
         let parse = |text: &str, role| Rc::new(ParseUserAgentCSSIn(text, role, &self.owners));
         let mut sheets = vec![
             parse(&DefaultRules(), kHTML),
-            parse(HTML_QUIRKS_USER_AGENT_CSS, kHTMLQuirks),
-            parse(FORCED_COLORS_USER_AGENT_CSS, kForcedColors),
-            parse(MARKER_USER_AGENT_CSS, kMarker),
-            parse(OVERSCROLL_USER_AGENT_CSS, kOverscroll),
-            parse(FULLSCREEN_USER_AGENT_CSS, kFullscreen),
+            parse(&QUIRKS.text(), kHTMLQuirks),
+            parse(&FORCED_COLORS.text(), kForcedColors),
+            parse(&MARKER.text(), kMarker),
+            parse(&OVERSCROLL.text(), kOverscroll),
+            parse(&FULLSCREEN.text(), kFullscreen),
         ];
         if foundation::WEB_MODULES.svg.is_some() {
-            sheets.push(parse(SVG_USER_AGENT_CSS, kSVG));
+            sheets.push(parse(&SVG.text(), kSVG));
         }
-        sheets.push(parse(MATHML_USER_AGENT_CSS, kMathML));
+        sheets.push(parse(&MATHML.text(), kMathML));
         sheets
     }
 }
 
-pub struct UserAgentStyleSheets(Rc<SheetCache>);
+/// Lend the ordered UA prefix. Return the same owners while it is unchanged.
+/// A shared instance can still serve other documents after a detach.
+// Kept: CSSDefaultStyleSheets embedder service, default impl in user_agent_sheets.
+pub trait IUserAgentStyleSheetEngine {
+    fn ForDocument(&self, document: &StyleDocument, mobile_controls: bool) -> &[Rc<CSSStyleSheet>];
+    fn DidDetach(&self, _document: style_contracts::Node) {}
+}
 
-impl UserAgentStyleSheets {
-    pub fn new() -> Self {
-        Self(CACHE.with(|cache| {
-            cache
-                .get_or_init(|| SheetCache::new(Default::default()))
-                .clone()
-        }))
-    }
+/// Assembly may precede the renderer allocator. Bind to its shared cache
+/// only when a document first asks for styles.
+#[derive(Default)]
+pub struct UserAgentStyleSheetEngine {
+    cache: OnceCell<Rc<SheetCache>>,
+}
 
+impl IUserAgentStyleSheetEngine for UserAgentStyleSheetEngine {
     // cpp: browser/user_agent_styles.cc:49-52. The media loader is used only
     // for a real media element, independently of the controls attribute.
-    pub fn ForDocument(
-        &self,
-        document: &style_contracts::style_document::StyleDocument,
-        mobile_controls: bool,
-    ) -> &[Rc<CSSStyleSheet>] {
-        let defaults = self.0.sheets.first().map_or(&[][..], |slot| {
-            slot.get_or_init(|| self.0.ParseDefaults()).as_slice()
+    fn ForDocument(&self, document: &StyleDocument, mobile_controls: bool) -> &[Rc<CSSStyleSheet>] {
+        let cache = self.cache.get_or_init(|| {
+            CACHE.with(|slot| {
+                slot.get_or_init(|| SheetCache::new(Default::default()))
+                    .clone()
+            })
         });
-        let Some(media) = self.0.media.first() else {
+        let defaults = cache.sheets.first().map_or(&[][..], |slot| {
+            slot.get_or_init(|| cache.ParseDefaults()).as_slice()
+        });
+        let Some(media) = cache.media.first() else {
             return defaults;
         };
-        if !document.Query(document.Root()).DocumentInfo().has_media_elements {
+        if !document
+            .Query(document.Root())
+            .DocumentInfo()
+            .has_media_elements
+        {
             return defaults;
         }
         let mobile =
@@ -206,7 +239,7 @@ impl UserAgentStyleSheets {
         media[usize::from(mobile)].get_or_init(|| {
             let mut sheets = defaults.to_vec();
             sheets.push(Rc::new(
-                MediaControlsResourceLoader.GetUAStyleSheet(mobile, &self.0.owners),
+                MediaControlsResourceLoader.GetUAStyleSheet(mobile, &cache.owners),
             ));
             sheets
         })

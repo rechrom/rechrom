@@ -175,6 +175,8 @@ const ENGINES: &[Engine] = &[
             "style_parser",
             "style_computed_declaration",
             "style_sheets",
+            "user_agent_sheets",
+            "sheet_sources",
             "active_sheets",
             "rule_sync",
             "sheet_update",
@@ -2251,6 +2253,8 @@ const STYLE_ORDER: &[&str] = &[
     "style_computed_declaration",
     "style_invalidation",
     "style_sheets",
+    "user_agent_sheets",
+    "sheet_sources",
     "active_sheets",
     "rule_sync",
     "sheet_update",
@@ -2446,9 +2450,9 @@ fn style_three_doors() {
         }
         let rank = STYLE_ORDER.iter().position(|other| *other == name).unwrap();
         for to in deps.iter().filter_map(|dep| packages.get(dep)) {
-            // Only the local composition root selects a collector or
+            // Only the local composition root selects UA sheets, source parsing, a collector or
             // synchronizer. Other Style crates borrow the assembled service.
-            if matches!(to.as_str(), "active_sheets" | "rule_sync")
+            if matches!(to.as_str(), "user_agent_sheets" | "sheet_sources" | "active_sheets" | "rule_sync")
                 && name != "sheet_update"
             {
                 violations.push(format!("{name} -> {to}: enter the sheet branch through sheet_update"));

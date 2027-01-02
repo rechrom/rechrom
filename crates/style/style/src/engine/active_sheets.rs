@@ -33,6 +33,22 @@ pub(super) struct SheetDependencies {
 }
 
 impl DocumentStyleEngine {
+    // Preserve sheet order and repeated adoptions. Both layer order and the
+    // function registry read these rules, so resolve each cache key only once.
+    pub(super) fn FunctionRulesForSheets(
+        &self,
+        sheets: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
+    ) -> crate::parsed_style_sheet::ScopedFunctionRuleMap {
+        let active = self.rule_set_cache.ActiveRules();
+        let mut rules = Vec::with_capacity(sheets.len());
+        for (sheet, _) in sheets {
+            if let Some(set) = active.RuleSetForSheet(sheet) {
+                rules.push(set.as_ref());
+            }
+        }
+        crate::parsed_style_sheet::ScopedFunctionRuleMap::FromOrderedRules(rules.iter().copied())
+    }
+
     // Publish the owners and all positional data together only after success,
     // including an update which invalidated no elements.
     pub(super) fn CommitActiveStyle(&mut self, active: ActiveStyleUpdate, media: &MediaValuesCachedData) {
@@ -84,7 +100,7 @@ impl DocumentStyleEngine {
         if document.Query(document.Root()).DocumentInfo().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
-        let (link_color, visited_link_color, active_link_color) = DocumentBodyLinkColors(document);
+        let (link_color, visited_link_color, active_link_color) = DocumentBodyLinkColors(self.resolver.as_ref(), document);
         self.text_link_colors.link_color = link_color;
         self.text_link_colors.visited_link_color = visited_link_color;
         self.text_link_colors.active_link_color = active_link_color;
@@ -132,7 +148,7 @@ impl DocumentStyleEngine {
             // is the only case FinishActiveStyleSheets reports as retained.
             false
         } else {
-            self.SynchronizeTypedSheets(document, &active_sheets);
+            self.SynchronizeTypedSheets(document, &active_sheets)?;
             // Ordinary standards-mode author and UA-mode user-agent matching
             // consume these retained RuleSets below. Rebuild only when the sheet
             // revision or media environment changes; advanced recalc contexts
@@ -189,13 +205,7 @@ impl DocumentStyleEngine {
                     active_sheet_scopes.as_slice(),
                 );
                 let function_registry: FunctionRegistryOwner = std::array::from_fn(|_| {
-                    let rule_sets = active_sheets
-                        .iter()
-                        .filter_map(|(sheet, _)| self.rule_set_cache.ActiveRules().RuleSetForSheet(sheet).cloned())
-                        .collect::<Vec<_>>();
-                    Rc::new(crate::parsed_style_sheet::ScopedFunctionRuleMap::FromRuleSets(
-                        &rule_sets,
-                    ))
+                    Rc::new(self.FunctionRulesForSheets(&active_sheets))
                 });
                 let registry_changed = self.property_registry.UpdateDeclaredProperties(
                     &active_sheets,
@@ -422,13 +432,7 @@ impl DocumentStyleEngine {
                             .get(&key)
                             .zip(self.rule_set_cache.ActiveRules().RuleSetForSheet(sheet))
                             .is_some_and(|(typed, rule_set)| {
-                                OrdinaryMatchedRuleSignaturesAreComplete(typed, rule_set)
-                                    && rule_set
-                                        .AllRuleData()
-                                        .map(|data| Rc::as_ptr(data.Rule()) as usize)
-                                        .collect::<HashSet<_>>()
-                                        .len()
-                                        == sheet.RuleCount()
+                                OrdinaryMatchedRuleSignaturesAreComplete(typed, rule_set, sheet.RuleCount())
                             })
                     });
                 self.ordinary_signature_sheets_complete = Some(complete);
@@ -454,65 +458,54 @@ impl DocumentStyleEngine {
         } else {
             self.shared_selector_dependencies
                 .retain(|_, (contents, _)| contents.strong_count() != 0);
-            let retained = self
-                .active_sheets
-                .iter()
-                .zip(&self.sheet_dependencies.per_sheet)
-                .map(|((sheet, origin), dependencies)| {
-                    (
-                        (Rc::as_ptr(sheet) as usize, *origin as u8),
-                        dependencies.clone(),
-                    )
-                })
-                .collect::<HashMap<_, _>>();
-            let per_sheet: Vec<_> = active_sheets
-                .iter()
-                .map(|(sheet, origin)| {
-                    if !quirks_changed {
-                        if let Some(dependencies) =
-                            retained.get(&(Rc::as_ptr(sheet) as usize, *origin as u8))
-                        {
-                            retained_hits += 1;
-                            return dependencies.clone();
-                        }
-                    }
-                    // CSSOM edits without a canonical backing keep their existing
-                    // parser/diagnostic route. Standards-mode retained contents carry
-                    // the exact selectors which produced this projection.
-                    let parsed = (!quirks && sheet.HasCurrentSource())
-                        .then(|| {
-                            self.typed_sheets
-                                .get(&(sheet.Identity(), sheet.Revision()))
-                                .cloned()
-                        })
-                        .flatten();
-                    if let Some(parsed) = parsed {
-                        let key = Rc::as_ptr(&parsed) as usize;
-                        if let Some((_, dependencies)) = self.shared_selector_dependencies.get(&key)
-                        {
-                            contents_hits += 1;
-                            return dependencies.clone();
-                        }
-                        rule_sets_built += 1;
-                        let dependencies = SelectorDependencies::ForParsedSheet(&parsed);
-                        self.shared_selector_dependencies
-                            .insert(key, (Rc::downgrade(&parsed), dependencies.clone()));
-                        dependencies
+            // The old owners are alive until CommitActiveStyle. Borrow their
+            // metadata and copy only the entries the new collection retains.
+            let mut retained = HashMap::new();
+            if !quirks_changed {
+                retained.reserve(self.sheet_dependencies.per_sheet.len());
+                for ((sheet, origin), dependencies) in self.active_sheets.iter()
+                    .zip(&self.sheet_dependencies.per_sheet)
+                {
+                    retained.insert((Rc::as_ptr(sheet) as usize, *origin as u8), dependencies);
+                }
+            }
+
+            let mut per_sheet = Vec::with_capacity(active_sheets.len());
+            let mut merged = SelectorDependencies::default();
+            let mut has_container_queries = false;
+            for entry @ (sheet, origin) in active_sheets.iter() {
+                let key = (Rc::as_ptr(sheet) as usize, *origin as u8);
+                let dependencies = if let Some(&previous) = retained.get(&key) {
+                    retained_hits += 1;
+                    previous.clone()
+                } else if let Some(parsed) = (!quirks && sheet.HasCurrentSource())
+                    .then(|| self.typed_sheets.get(&(sheet.Identity(), sheet.Revision())))
+                    .flatten()
+                {
+                    let key = Rc::as_ptr(parsed) as usize;
+                    if let Some((_, cached)) = self.shared_selector_dependencies.get(&key) {
+                        contents_hits += 1;
+                        cached.clone()
                     } else {
                         rule_sets_built += 1;
-                        legacy_parses += 1;
-                        SelectorDependencies::ForSheets(document, &[(sheet.clone(), *origin)])
+                        let dependencies = self.invalidation.SelectorDependencies(document, entry, Some(parsed));
+                        self.shared_selector_dependencies
+                            .insert(key, (Rc::downgrade(parsed), dependencies.clone()));
+                        dependencies
                     }
-                })
-                .collect();
-            let mut merged = SelectorDependencies::default();
-            for sheet in &per_sheet {
-                merged.Merge(sheet);
+                } else {
+                    // CSSOM edits without canonical contents keep the same
+                    // parser and diagnostic route.
+                    rule_sets_built += 1;
+                    legacy_parses += 1;
+                    self.invalidation.SelectorDependencies(document, entry, None)
+                };
+                merged.Merge(&dependencies);
+                per_sheet.push(dependencies);
+                if CSS_REGISTRY.Contains(CSSModule::ContainerQueries) && !has_container_queries {
+                    has_container_queries = sheet.HasContainerQueries();
+                }
             }
-            // LocalFrameView asks after every layout. Compute this feature
-            // once per active sheet collection, including adopted sheets.
-            let has_container_queries = CSS_REGISTRY.Contains(CSSModule::ContainerQueries)
-                && active_sheets.iter().any(|(sheet, _)| sheet.HasContainerQueries());
             Rc::new(SheetDependencies { per_sheet, merged, has_container_queries })
         };
         dependency_trace.set("retained_hits", retained_hits as f64);

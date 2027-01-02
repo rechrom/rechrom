@@ -1168,11 +1168,31 @@ fn document_page_styles_child_frames_without_begin_frames() {
     struct AllElements(RefCell<Vec<dom::Node>>);
     #[derive(Default)]
     struct FrameSheets {
+        user_agent: crate::UserAgentStyleSheetEngine,
+        sources: crate::StyleSheetSourceEngine,
         collections: RefCell<Vec<dom::Node>>,
         synchronized: RefCell<Vec<dom::Node>>,
     }
     // Replace the whole branch. Neither phase calls StyleSheetEngine.
     impl crate::IStyleSheetEngine for FrameSheets {
+        fn Sources(&self) -> Option<&dyn crate::IStyleSheetSourceEngine> {
+            Some(&self.sources)
+        }
+
+        fn ParseMediaQuerySet(&self, condition: &str) -> crate::SheetMediaQuerySet {
+            use crate::IRuleSetSynchronizationEngine;
+            crate::RuleSetSynchronizationEngine.ParseMediaQuerySet(condition)
+        }
+
+        fn UserAgentStyleSheets(
+            &self,
+            document: &dom::style_document::StyleDocument,
+            mobile_controls: bool,
+        ) -> &[Rc<cssom::CSSStyleSheet>] {
+            use crate::IUserAgentStyleSheetEngine;
+            self.user_agent.ForDocument(document, mobile_controls)
+        }
+
         fn PrepareActiveStyleSheets<'a>(
             &self,
             request: crate::StyleSheetRequest<'a>,

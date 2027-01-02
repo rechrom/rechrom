@@ -32,7 +32,7 @@ fn IsPadding(id: CSSPropertyID) -> bool {
 fn Ident<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
-    words: &[&str],
+    words: &[CSSValueID],
 ) -> Result<ValueRef, PropertyParseError> {
     if !matches(stream.Peek().Id(), words) {
         return Err(invalid(id));
@@ -89,11 +89,11 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             }
         }
         kOverscrollBehaviorX | kOverscrollBehaviorY => {
-            Ident(id, stream, &["auto", "chain", "contain", "none"])
+            Ident(id, stream, keywords![kAuto, kChain, kContain, kNone])
         }
         // longhands_custom.cc:9086-9108.
         kScrollSnapAlign => {
-            let words = &["none", "start", "end", "center"];
+            let words = keywords![kNone, kStart, kEnd, kCenter];
             let block = Ident(id, stream, words)?;
             if !matches(stream.Peek().Id(), words) {
                 return Ok(block);
@@ -115,7 +115,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                     "ScrollSnapType CSSScrollSnapTypePair runtime feature",
                 ));
             }
-            let axis = Ident(id, stream, &["none", "x", "y", "block", "inline", "both"])?;
+            let axis = Ident(id, stream, keywords![kNone, kX, kY, kBlock, kInline, kBoth])?;
             if matches!(axis.Payload(), CSSValuePayload::kIdentifierClass(k) if k.0 == kNone) {
                 return Ok(axis);
             }
@@ -161,7 +161,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                     percent: IsPadding(id),
                     nonnegative: IsPadding(id),
                     quirks: false,
-                    keywords: if IsPadding(id) { &["auto"] } else { &[] },
+                    keywords: if IsPadding(id) { keywords![kAuto] } else { &[] },
                 },
             )
         }

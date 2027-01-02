@@ -83,6 +83,8 @@ members = [
     "crates/style/style_computed_declaration",
     "crates/style/style_sheets",
     "crates/style/sheets/sheet_update",
+    "crates/style/sheets/user_agent_sheets",
+    "crates/style/sheets/sheet_sources",
     "crates/style/sheets/active_sheets",
     "crates/style/sheets/rule_sync",
     "crates/style/style_invalidation",

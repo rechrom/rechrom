@@ -6,6 +6,7 @@ use super::*;
 // substitution/parse at Style's existing SVG resource publication point; the
 // authored SVGLength retains the resulting compiled value owner.
 fn ResolveSVGMarkerLengthValues(
+    resolver: &dyn IStyleResolverEngine,
     document: &StyleDocument,
     node: usize,
     context: &ContainerQueryEvaluator<'_>,
@@ -15,7 +16,7 @@ fn ResolveSVGMarkerLengthValues(
         return Ok(inputs.Fallback());
     }
     let [width, height, ref_x, ref_y]: [Arc<_>; 4] =
-        ResolveSVGLengthInputs(document, node, context, &inputs.Values())?
+        ResolveSVGLengthInputs(resolver, document, node, context, &inputs.Values())?
             .try_into()
             .expect("four marker lengths");
     Ok(Arc::new(
@@ -33,6 +34,7 @@ fn ResolveSVGMarkerLengthValues(
 // (LayoutSVGResourceContainer::ResolveRectangle reads them through
 // SVGLength::ConvertToLength, svg_length.cc:140-150).
 fn ResolveSVGRegionLengthValues(
+    resolver: &dyn IStyleResolverEngine,
     document: &StyleDocument,
     node: usize,
     context: &ContainerQueryEvaluator<'_>,
@@ -48,7 +50,7 @@ fn ResolveSVGRegionLengthValues(
     }
     let fields = [&inputs.x, &inputs.y, &inputs.width, &inputs.height];
     let present: Vec<_> = fields.into_iter().filter_map(Option::as_ref).collect();
-    let mut resolved = ResolveSVGLengthInputs(document, node, context, &present)?.into_iter();
+    let mut resolved = ResolveSVGLengthInputs(resolver, document, node, context, &present)?.into_iter();
     let mut next = |value: &Option<style_parser::svg_length_parser::SVGLengthInput>| {
         value.as_ref().and_then(|_| resolved.next())
     };
@@ -67,54 +69,20 @@ fn ResolveSVGRegionLengthValues(
 }
 
 fn ResolveSVGLengthInputs(
+    resolver: &dyn IStyleResolverEngine,
     document: &StyleDocument,
     node: usize,
     context: &ContainerQueryEvaluator<'_>,
     inputs: &[&style_parser::svg_length_parser::SVGLengthInput],
-) -> Result<Vec<Arc<crate::css_numeric_literal_value::CSSNumericLiteralValue>>, DocumentStyleError>
-{
-    use style_parser::svg_length_parser::SVGLengthInput;
-    let empty = CustomProperties::default();
-    let custom = context.custom(node).unwrap_or(&empty);
-    let mode = match document.Query(document.Root()).DocumentInfo().mode {
-        CompatibilityMode::kQuirks => {
-            crate::parser::css_parser_mode::CSSParserMode::kHTMLQuirksMode
-        }
-        _ => crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode,
-    };
-    // svg_length_context.cc:65-85 creates StyleResolverState for the SVG
-    // context element. Use that same actual element and null namespace lookup;
-    // LowercaseIfNecessary applies only to HTML elements in HTML documents.
-    let attribute_source = PersistentAttributeSource::new(
+) -> Result<Vec<Arc<crate::css_numeric_literal_value::CSSNumericLiteralValue>>, DocumentStyleError> {
+    resolver.ResolveSVGLengths(::resolver::SVGLengthRequest {
         document,
         node,
-        document.Query(node).node.Namespace() == DOMNamespace::kHTML,
-    );
-    let attribute_state = AttributeResolutionState::new();
-    // Fixed revision's ordinary branch: CSSArgumentGrammar is a test-only
-    // feature. The shared resolver supports raw-string/default, dimension-unit
-    // and number, including fallback/attr taint/cycles. Its unported type()
-    // CSSSyntaxDefinition branch remains an explicit typed Unsupported.
-    let attributes = AttributeResolver::new(&attribute_source, &attribute_state, false);
-    let substitution = SubstitutionContext {
+        inputs,
+        custom: context.custom(node),
         environment: context.environment,
-        attributes: Some(&attributes),
-    };
-    let resolve = |value: &SVGLengthInput| -> Result<
-        Arc<crate::css_numeric_literal_value::CSSNumericLiteralValue>,
-        DocumentStyleError,
-    > {
-        Ok(match value {
-            SVGLengthInput::Numeric(value)=>Arc::clone(value),
-            SVGLengthInput::Unparsed(value)=>match custom.SubstituteWithContext(&value.data,substitution){
-                Ok(data)=>value.ResolveTokens(data,mode),
-                Err(crate::resolver::style_builder::custom_properties::VariableResolutionError::Unsupported(operation))=>
-                    return Err(DocumentStyleError::Unsupported(operation)),
-                Err(_)=>value.Unresolved(),
-            },
-        })
-    };
-    inputs.iter().map(|value| resolve(*value)).collect()
+        mode: DocumentParserMode(document),
+    }).map_err(DocumentStyleError::Unsupported)
 }
 
 // SVGMarkerElement's animated lengths (markerWidth, markerHeight, refX,
@@ -123,6 +91,7 @@ fn ResolveSVGLengthInputs(
 // patterns are not resolved here: their clients read the live
 // LayoutSVGResource* containers.
 fn ResolveSVGMarkerLengths(
+    resolver: &dyn IStyleResolverEngine,
     document: &StyleDocument,
     resident_svg_styles: &HashSet<usize>,
     changed_style_nodes: &HashSet<usize>,
@@ -147,13 +116,13 @@ fn ResolveSVGMarkerLengths(
         let computed_style = unsafe { current.computed_style_owner.Get().as_ref() };
         let (resolved_marker_lengths, resolved_region_lengths) = if is_marker {
             (
-                Some(ResolveSVGMarkerLengthValues(document, node, containers)?),
+                Some(ResolveSVGMarkerLengthValues(resolver, document, node, containers)?),
                 None,
             )
         } else {
             (
                 None,
-                ResolveSVGRegionLengthValues(document, node, containers)?,
+                ResolveSVGRegionLengthValues(resolver, document, node, containers)?,
             )
         };
         let uses_unit = |unit| {
@@ -260,6 +229,7 @@ impl DocumentStyleEngine {
             }
         }
         let svg_updates = ResolveSVGMarkerLengths(
+            self.resolver.as_ref(),
             document,
             &self.svg_style_elements,
             changed_style_nodes,

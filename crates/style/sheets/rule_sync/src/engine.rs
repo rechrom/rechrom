@@ -78,6 +78,11 @@ impl RuleSetCache {
 /// can force fresh rules, or selectively evict entries before delegating.
 // Kept: StyleSheetContents::EnsureRuleSet embedder service, default impl in rule_sync.
 pub trait IRuleSetSynchronizationEngine {
+    /// Even an already parsed sheet may have a textual media attribute.
+    fn ParseMediaQuerySet(&self, condition: &str) -> QuerySet {
+        ParseMediaQuerySet(condition)
+    }
+
     fn SynchronizeRuleSets<'a>(
         &self,
         context: RuleSetSynchronizationContext<'a>,
@@ -125,7 +130,7 @@ impl IRuleSetSynchronizationEngine for RuleSetSynchronizationEngine {
         if context.cache.environment.as_ref() == Some(context.media) {
             return context.Populate(false);
         }
-        if !context.viewport_only || !context.OwnerMediaUnchanged() {
+        if !context.viewport_only || !context.OwnerMediaUnchanged(self) {
             context.cache.rules.clear();
             context.cache.shared.clear();
             return context.Populate(false);
@@ -193,7 +198,7 @@ impl<'a> RuleSetSynchronizationContext<'a> {
         self.Populate(false)
     }
 
-    fn OwnerMediaUnchanged(&mut self) -> bool {
+    fn OwnerMediaUnchanged(&mut self, engine: &dyn IRuleSetSynchronizationEngine) -> bool {
         let Some(previous) = self.cache.environment.as_ref() else {
             return false;
         };
@@ -203,7 +208,7 @@ impl<'a> RuleSetSynchronizationContext<'a> {
                 let queries = self
                     .queries
                     .entry(condition.clone())
-                    .or_insert_with(|| Rc::new(ParseMediaQuerySet(condition)));
+                    .or_insert_with(|| Rc::new(engine.ParseMediaQuerySet(condition)));
                 previous.EvalSet(queries.as_ref()) == self.evaluator.EvalSet(queries.as_ref())
             })
         })

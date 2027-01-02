@@ -442,10 +442,11 @@ impl DocumentStyleEngine {
         );
         let animation_interpolations = match animation_samples {
             Some(samples) if !samples.is_empty() => Some(
-                crate::resolver::document_cascade::ParseAnimationInterpolations(
+                self.resolver.ParseInterpolations(::resolver::SampledStyle {
                     samples,
-                    DocumentParserMode(document),
-                )
+                    mode: DocumentParserMode(document),
+                    kind: ::resolver::style_cascade::InterpolationKind::Invalidatable,
+                })
                 .map_err(|_| DocumentStyleError::Unsupported("pseudo-animation-sample-parse"))?,
             ),
             _ => None,
@@ -453,10 +454,11 @@ impl DocumentStyleEngine {
         let transition_samples = subject.map(|view| view.TransitionStyles());
         let transition_interpolations = match transition_samples {
             Some(samples) if !samples.is_empty() => Some(
-                crate::resolver::document_cascade::ParseTransitionInterpolations(
+                self.resolver.ParseInterpolations(::resolver::SampledStyle {
                     samples,
-                    DocumentParserMode(document),
-                )
+                    mode: DocumentParserMode(document),
+                    kind: ::resolver::style_cascade::InterpolationKind::Transition,
+                })
                 .map_err(|_| DocumentStyleError::Unsupported("pseudo-transition-sample-parse"))?,
             ),
             _ => None,

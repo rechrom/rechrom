@@ -63,7 +63,6 @@ pub mod style_rule_namespace;
 pub mod style_rule_nested_declarations;
 pub mod style_scope;
 pub mod style_sheet_contents;
-pub mod user_agent_style_sheets;
 
 pub use cssom_execution_context::{DocumentCSSOMContext, DocumentCSSOMSource};
 pub use style_sheet_projection::{ParseUserAgentCSS, ParseUserAgentCSSWithRole};

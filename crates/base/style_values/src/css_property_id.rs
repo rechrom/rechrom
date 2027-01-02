@@ -1,8 +1,7 @@
 // C++: src/foundation/style_values/css/css_property_names.h:24-851, 1504-1583
 // Alias/property arrays and external name/sample resolution remain pending.
 #![allow(non_camel_case_types, non_upper_case_globals)]
-#[repr(i32)]
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+css_id_enum! {
 pub enum CSSPropertyID {
     #[default]
     kInvalid = 0,
@@ -831,6 +830,7 @@ pub enum CSSPropertyID {
     kAliasGridColumnGap = 823,
     kAliasGridRowGap = 824,
     kAliasGridGap = 825,
+}
 }
 
 // C++: css_property_names.h:1504-1529.

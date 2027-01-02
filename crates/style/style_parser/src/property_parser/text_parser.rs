@@ -71,7 +71,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             ))
         }
         // css_parsing_utils.cc:10121-10130. TextOverflowString is experimental.
-        kTextOverflow => ConsumeLiteral(id, stream, mode, Grammar::Keywords(&["clip", "ellipsis"])),
+        kTextOverflow => ConsumeLiteral(id, stream, mode, Grammar::Keywords(keywords![kClip, kEllipsis])),
         // longhands_custom.cc:9963-9974,10352-10361.
         kTextDecorationThickness | kTextUnderlineOffset => ConsumeLiteral(
             id,
@@ -82,9 +82,9 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                 nonnegative: false,
                 quirks: false,
                 keywords: if id == kTextDecorationThickness {
-                    &["auto", "from-font"]
+                    keywords![kAuto, kFromFont]
                 } else {
-                    &["auto"]
+                    keywords![kAuto]
                 },
             },
         ),

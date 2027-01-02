@@ -36,6 +36,17 @@ containment checks, overflow and scrollbar properties. The [DOM owner](../../dom
 retains an equal style and schedules layout for a changed style. A custom
 resolver supplies the result without taking over the commit.
 
+## Inputs for element resolution
+
+The document requests `ParseInterpolations` only for non-empty sampled
+animation or transition maps. The request borrows the map and carries
+the document mode and interpolation kind. Generated pseudos use their
+own animation subject. The document retains both typed maps throughout
+resolution. The same injected resolver interprets legacy HTML link
+colors and resolves batches of [SVG lengths](resolver/src/svg_lengths.rs)
+that need variable substitution. Numeric SVG batches reuse their existing
+owners. The document commits the resulting resources in tree order.
+
 ## Per-document state
 
 [DocumentResolverState](resolver/src/style_resolver/document_state.rs)

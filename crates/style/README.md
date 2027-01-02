@@ -10,7 +10,7 @@ Each document owns its DOM, pending mutations, retained rules and styles.
 [StyleEngine::new](style/src/engine.rs) takes a weak document reference, an injected
 `IStyleEnvironment`, a `StyleComponents` value, two optional font services, optional tracing
 and an `Rc<dyn IUnicodeProvider>` for font-family case folding. Pass `StyleComponents::default()` for the
-normal assembly. Pass named fields for selected implementations. For
+normal assembly. Pass all six instances to `StyleComponents::new` or use named fields for selected implementations. For
 example, use `StyleComponents { resolver, matching, ..Default::default() }`
 to supply a resolver and the matcher shared across the document. If every
 field is supplied, no default assembly runs.
@@ -390,6 +390,8 @@ to select instances from outside Style.
 ```text
 IStyleEngine = StyleEngine                       style/src/engine.rs
 ├── IStyleSheetEngine                           sheets/sheet_update/src/engine.rs
+│   ├── IUserAgentStyleSheetEngine              sheets/user_agent_sheets/src/lib.rs
+│   ├── IStyleSheetSourceEngine                sheets/sheet_sources/src/lib.rs
 │   ├── IActiveStyleSheetsEngine                sheets/active_sheets/src/engine.rs
 │   └── IRuleSetSynchronizationEngine           sheets/rule_sync/src/engine.rs
 ├── IStyleInvalidationEngine                    invalidation/invalidator/src/engine.rs
@@ -413,9 +415,9 @@ IStyleEngine = StyleEngine                       style/src/engine.rs
     └── ITextMeasurementEngine                  optional
 ```
 
-The [sheet branch](sheets/README.md) and the
-[invalidation branch](invalidation/README.md) each have a main package
-and two children. The document supplies each branch with one request at
+The [sheet branch](sheets/README.md) selects an optional UA engine,
+an optional source parser, an author collector and a rule synchronizer. The
+[invalidation branch](invalidation/README.md) selects two children. The document supplies each branch with one request at
 a time and retains the state required for the next update.
 The [resolver branch](resolve/README.md) assembles the cascade and a nested
 adjustment branch. The resolver owns the cache and pass order. The

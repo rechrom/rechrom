@@ -1113,17 +1113,24 @@ Each published use compares its own sampled values before painting, so
 a delayed animation cannot suppress another size's frame.
 
 The [sheet engine](../style/sheets/sheet_update/src/engine.rs) assembles
-the [collector](../style/sheets/active_sheets/src/engine.rs) and
+the [UA engine](../style/sheets/user_agent_sheets/src/lib.rs),
+[source parser](../style/sheets/sheet_sources/src/lib.rs),
+[collector](../style/sheets/active_sheets/src/engine.rs) and
 [rule synchronizer](../style/sheets/rule_sync/src/engine.rs).
-Select either child through the browser exports. This example combines
+Select these children through the browser exports. This example combines
 a custom collector with the default synchronizer.
 
 ```rust
-use browser::{IActiveStyleSheetsEngine, IStyleSheetEngine, RuleSetSynchronizationEngine, StyleSheetEngine};
+use browser::{IActiveStyleSheetsEngine, IStyleSheetEngine, RuleSetSynchronizationEngine, StyleSheetEngine, StyleSheetSourceEngine, UserAgentStyleSheetEngine};
 use std::rc::Rc;
 
 fn sheets(collection: Rc<dyn IActiveStyleSheetsEngine>) -> Rc<dyn IStyleSheetEngine> {
-    Rc::new(StyleSheetEngine::new(collection, Rc::new(RuleSetSynchronizationEngine)))
+    Rc::new(StyleSheetEngine::new(
+        Some(Rc::new(UserAgentStyleSheetEngine::default())),
+        Some(Rc::new(StyleSheetSourceEngine)),
+        collection,
+        Rc::new(RuleSetSynchronizationEngine),
+    ))
 }
 ```
 

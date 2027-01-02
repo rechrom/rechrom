@@ -39,10 +39,12 @@ pub(super) fn InvalidateRuleSets(
     // This is an existential invalidation check, not ordered cascade matching:
     // probing that same RuleSet again cannot add a match or a dynamic flag.
     let mut seen = HashSet::with_capacity(rule_sets.len());
-    let unique_rule_sets = rule_sets
-        .iter()
-        .filter(|rules| seen.insert(Rc::as_ptr(rules) as usize))
-        .collect::<Vec<_>>();
+    let mut unique_rule_sets = Vec::new();
+    for rules in rule_sets {
+        if seen.insert(Rc::as_ptr(rules) as usize) {
+            unique_rule_sets.push(rules);
+        }
+    }
     trace.set("input_rule_sets", rule_sets.len() as f64);
     trace.set("unique_rule_sets", unique_rule_sets.len() as f64);
     trace.set(
@@ -114,11 +116,12 @@ pub(super) fn InvalidateRuleSets(
     // keeps the required subtree walk while avoiding a full collector for
     // unrelated subjects. Complex selectors without a lossless key stay in
     // the universal bucket; ::part keeps its dedicated complete walk below.
-    let subject_buckets = unique_rule_sets
-        .iter()
-        .flat_map(|rules| rules.AllRuleData())
-        .map(|data| SelectorBucketForComplexSubject(data.Selector()))
-        .collect::<HashSet<_>>();
+    let mut subject_buckets = HashSet::new();
+    for rules in &unique_rule_sets {
+        for data in rules.AllRuleData() {
+            subject_buckets.insert(SelectorBucketForComplexSubject(data.Selector()));
+        }
+    }
     let checks_every_element =
         invalidates_parts || subject_buckets.contains(&SelectorBucket::Universal);
     trace.set("subject_buckets", subject_buckets.len() as f64);
@@ -139,12 +142,11 @@ pub(super) fn InvalidateRuleSets(
     let scoped_resolver = ScopedStyleResolver::Empty();
     let mut invalidated = HashSet::new();
     if invalidates_parts {
-        invalidated.extend(
-            elements
-                .iter()
-                .copied()
-                .filter(|&index| document.Query(index).node.FindAttribute("part").is_some()),
-        );
+        for &index in elements {
+            if document.Query(index).node.FindAttribute("part").is_some() {
+                invalidated.insert(index);
+            }
+        }
     }
     let quirks = document.Query(document.Root()).DocumentInfo().mode == CompatibilityMode::kQuirks;
     let mut candidate_elements = 0usize;

@@ -10,6 +10,7 @@ even when the root cause is open.
 | Area | Question | Finding |
 | --- | --- | --- |
 | Architecture | [How do we refactor an engine into replaceable subsystems?](architecture/engine-refactoring.md) | Each base coordinates injected children. A nested compositor example, traffic-light table and Wasm comparison show how to verify replacement and measure size separately. |
+| Architecture | [How can we shrink the full StyleEngine while preserving behavior?](architecture/style-wasm-size.md) | The smallest raw standalone module grew after Brotli relative to the other modes. The plan separates toolchain effects from source changes and checks CSS equivalence. |
 | iOS | [How can Rechrom keep scrolling smooth and responsive at 120 Hz?](ios/scrolling.md) | Delayed drawable reuse disrupted cadence. A bounded wait brought 342 matched drag images into the current UIKit update. Visible latency remains open. |
 
 ## Where to write

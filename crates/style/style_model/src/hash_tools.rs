@@ -30,3 +30,44 @@ pub struct Value {
 }
 
 pub use crate::css_value_keywords::FindValue;
+
+/// Chromium's generated gperf holes need one bit each. The occupied slots
+/// name consecutive words in hash order, including after registry filtering.
+/// The prefix count for each 32-slot group gives the word index in one popcnt.
+pub(crate) struct KeywordIndex<const GROUPS: usize> {
+    occupied: [u32; GROUPS],
+    first: [u16; GROUPS],
+}
+
+impl<const GROUPS: usize> KeywordIndex<GROUPS> {
+    pub(crate) const fn new(slots: &[i16], words: usize) -> Self {
+        let mut index = Self { occupied: [0; GROUPS], first: [0; GROUPS] };
+        let mut key = 0;
+        let mut count = 0;
+        while key < slots.len() {
+            if key % 32 == 0 {
+                index.first[key / 32] = count as u16;
+            }
+            if slots[key] >= 0 {
+                assert!(slots[key] as usize == count);
+                index.occupied[key / 32] |= 1 << (key % 32);
+                count += 1;
+            }
+            key += 1;
+        }
+        assert!(count == words);
+        index
+    }
+
+    #[inline]
+    pub(crate) fn Lookup(&self, key: usize) -> Option<usize> {
+        let group = key / 32;
+        let bit = 1u32 << (key % 32);
+        let mask = *self.occupied.get(group)?;
+        if mask & bit == 0 {
+            return None;
+        }
+        let rank = (mask & (bit - 1)).count_ones() as usize;
+        Some(self.first[group] as usize + rank)
+    }
+}

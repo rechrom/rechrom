@@ -10,7 +10,6 @@ use crate::{
     css_property_name::CSSPropertyName,
     css_selector::{MatchType, PseudoType, RelationType},
     css_selector_list::CSSSelectorList,
-    css_value::CSSValuePayload,
     media_queries::{
         container_query_evaluation::{
             ContainerState, ContainerStyleResolver, DocumentMediaValues,
@@ -21,8 +20,6 @@ use crate::{
     parser::{
         css_parser_mode::CSSParserMode,
         css_selector_parser::{CSSSelectorParser, SelectorParserContext},
-        media_query_parser::ParseMediaQuerySet,
-        property_parser::ParseProperty,
     },
     resolver::{
         cascade_origin::CascadeOrigin,
@@ -215,7 +212,7 @@ pub struct DocumentStyleEngine {
         TrustedIdentityHashMap<(u64, u64), Rc<crate::parsed_style_sheet::ParsedStyleSheet>>,
     // cpp: StyleEngine::FindStyleSheetContents/CreateSheet. Inline sheets in
     // different shadow roots share immutable parsed contents, not CSSOM owners.
-    inline_sheet_contents: HashMap<u64, std::rc::Weak<crate::parsed_style_sheet::ParsedStyleSheet>>,
+    inline_sheet_contents: sheet_update::InlineSheetCache,
     rule_set_cache: RuleSetCache,
     typed_sheet_source_parses: usize,
     resolver_state: ::resolver::style_resolver::DocumentResolverState,
@@ -324,8 +321,6 @@ pub struct DocumentStyleEngine {
     /// `IStyleEnvironment::Media` (StyleEngine's MediaValues owner); each
     /// Update compares it against the RuleSets' media results.
     media_values: Rc<MediaValuesCachedData>,
-    /// CSSDefaultStyleSheets, created on first Update.
-    user_agent_style_sheets: Option<Rc<crate::user_agent_style_sheets::UserAgentStyleSheets>>,
 }
 
 /// Read-only capacities of the production custom-property owner. Map bucket
@@ -352,7 +347,6 @@ mod timelines;
 pub(crate) mod assembly;
 mod commit;
 pub(crate) mod controls;
-mod cssom_source;
 mod highlights;
 mod invalidation;
 mod pseudo;
@@ -457,7 +451,7 @@ impl DocumentStyleEngine {
             active_sheet_scopes: Default::default(),
             sheet_index: Default::default(),
             typed_sheets: Default::default(),
-            inline_sheet_contents: HashMap::new(),
+            inline_sheet_contents: Default::default(),
             rule_set_cache: Default::default(),
             typed_sheet_source_parses: 0,
             vtt_style_sheets: Default::default(),
@@ -494,7 +488,6 @@ impl DocumentStyleEngine {
             menu_list_native_theme_metrics: None,
             system_colors: Default::default(),
             media_values: Rc::new(MediaValuesCachedData::default()),
-            user_agent_style_sheets: None,
         }
     }
 

@@ -16,7 +16,6 @@ use crate::element_rule_collector::{
     ElementRuleCollector, ImplicitScopeRoots, MatchRequest, ScopedStyleResolver,
 };
 use matching::part_names::PartNames;
-use style_sheets::active_style_sheets::ActiveStyleSheet;
 use style_sheets::cascade_layer_map::CascadeLayerMap;
 
 mod counter_style_map;
@@ -92,11 +91,9 @@ pub(super) struct ScopedRuleCollection {
 impl ScopedRuleCollection {
     fn new(inputs: &[ActiveStyleSheetRuleSet], origin: CascadeOrigin) -> Self {
         let layers = (origin == CascadeOrigin::kAuthor).then(|| {
-            let active = inputs
-                .iter()
-                .map(|input| ActiveStyleSheet::new(Rc::new(()), Some(input.rule_set.clone())))
-                .collect::<Vec<_>>();
-            Rc::new(CascadeLayerMap::new(&active))
+            Rc::new(CascadeLayerMap::FromRuleSets(
+                inputs.iter().map(|input| input.rule_set.as_ref()),
+            ))
         });
         let groups = inputs
             .chunks(RuleSetGroup::kRulesetsRoom)

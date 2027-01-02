@@ -2464,10 +2464,7 @@ fn ApplyResolved(
             let color = if value.0 == kCurrentcolor {
                 Some(StyleColor::CurrentColor())
             } else {
-                crate::parser::property_parser_metadata::NamedColor(
-                    crate::css_value_keywords::GetCSSValueName(value.0),
-                )
-                .map(StyleColor::from_color)
+                crate::css_values::NamedColor(value.0).map(StyleColor::from_color)
             };
             if let Some(color) = color {
                 return ApplyColor(id, b, parent, &color);

@@ -52,7 +52,7 @@ fn Length<T: TokenStreamTokenizer>(
     mode: CSSParserMode,
     nonnegative: bool,
     quirks: bool,
-    keywords: &'static [&'static str],
+    keywords: &'static [CSSValueID],
 ) -> Result<ValueRef, PropertyParseError> {
     // ConsumeLength's SVG mode forbids calc(), unlike ConsumeLengthOrPercent.
     if mode == CSSParserMode::kSVGAttributeMode && stream.Peek().GetType() == kFunctionToken {
@@ -81,7 +81,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
         // longhands_custom.cc:12722-12750. The use counter is omitted.
         kZoom => {
             if stream.Peek().GetType() == kIdentToken {
-                return ConsumeLiteral(id, stream, mode, Grammar::Keywords(&["normal"]));
+                return ConsumeLiteral(id, stream, mode, Grammar::Keywords(keywords![kNormal]));
             }
             if IsMathFunction(stream) {
                 use crate::css_math_expression_node::CalculationResultCategory as C;
@@ -114,26 +114,26 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             {
                 let mut guard = RestoringBlockGuard::new(stream);
                 guard.ConsumeWhitespace();
-                let top = Length(id, &mut guard, mode, false, true, &["auto"])?;
+                let top = Length(id, &mut guard, mode, false, true, keywords![kAuto])?;
                 let comma = guard.Peek().GetType() == kCommaToken;
                 if comma {
                     guard.ConsumeIncludingWhitespace();
                 }
-                let right = Length(id, &mut guard, mode, false, true, &["auto"])?;
+                let right = Length(id, &mut guard, mode, false, true, keywords![kAuto])?;
                 if comma {
                     if guard.Peek().GetType() != kCommaToken {
                         return Err(invalid(id));
                     }
                     guard.ConsumeIncludingWhitespace();
                 }
-                let bottom = Length(id, &mut guard, mode, false, true, &["auto"])?;
+                let bottom = Length(id, &mut guard, mode, false, true, keywords![kAuto])?;
                 if comma {
                     if guard.Peek().GetType() != kCommaToken {
                         return Err(invalid(id));
                     }
                     guard.ConsumeIncludingWhitespace();
                 }
-                let left = Length(id, &mut guard, mode, false, true, &["auto"])?;
+                let left = Length(id, &mut guard, mode, false, true, keywords![kAuto])?;
                 if !guard.AtEnd() || !guard.Release() {
                     return Err(invalid(id));
                 }

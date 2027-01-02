@@ -2,520 +2,520 @@
 use super::property_parser::Grammar;
 use style_values::CSSPropertyID;
 pub use style_model::property_metadata::{
-    ExcludedFromAll, MatchingShorthands, NamedColor, ShorthandFor, UnresolvedPropertyIDFromInteger,
+    ExcludedFromAll, MatchingShorthandIds, MatchingShorthands, NamedColor, ShorthandFor, UnresolvedPropertyIDFromInteger,
 };
 pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
     style_model::match_css_property!(id, {
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:1396
-        CSSPropertyID::kDirection => Grammar::Keywords(&["ltr", "rtl"]),
+        CSSPropertyID::kDirection => Grammar::Keywords(keywords![kLtr, kRtl]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:1434
-        CSSPropertyID::kFontKerning => Grammar::Keywords(&["auto", "normal", "none"]),
+        CSSPropertyID::kFontKerning => Grammar::Keywords(keywords![kAuto, kNormal, kNone]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:1454
-        CSSPropertyID::kFontOpticalSizing => Grammar::Keywords(&["auto", "none"]),
+        CSSPropertyID::kFontOpticalSizing => Grammar::Keywords(keywords![kAuto, kNone]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:1715
-        CSSPropertyID::kFontSynthesisWeight => Grammar::Keywords(&["auto", "none"]),
+        CSSPropertyID::kFontSynthesisWeight => Grammar::Keywords(keywords![kAuto, kNone]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:1733
-        CSSPropertyID::kFontSynthesisStyle => Grammar::Keywords(&["auto", "none"]),
+        CSSPropertyID::kFontSynthesisStyle => Grammar::Keywords(keywords![kAuto, kNone]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:1751
-        CSSPropertyID::kFontSynthesisSmallCaps => Grammar::Keywords(&["auto", "none"]),
+        CSSPropertyID::kFontSynthesisSmallCaps => Grammar::Keywords(keywords![kAuto, kNone]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:1821
         CSSPropertyID::kFontVariantEmoji => {
-            Grammar::Keywords(&["normal", "text", "emoji", "unicode"])
+            Grammar::Keywords(keywords![kNormal, kText, kEmoji, kUnicode])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:1838
-        CSSPropertyID::kFontVariantPosition => Grammar::Keywords(&["normal", "sub", "super"]),
+        CSSPropertyID::kFontVariantPosition => Grammar::Keywords(keywords![kNormal, kSub, kSuper]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:1856
         CSSPropertyID::kWebkitFontSmoothing => {
-            Grammar::Keywords(&["auto", "none", "antialiased", "subpixel-antialiased"])
+            Grammar::Keywords(keywords![kAuto, kNone, kAntialiased, kSubpixelAntialiased])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:1869
         CSSPropertyID::kForcedColorAdjust => {
-            Grammar::Keywords(&["auto", "none", "preserve-parent-color"])
+            Grammar::Keywords(keywords![kAuto, kNone, kPreserveParentColor])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:1885
-        CSSPropertyID::kFieldSizing => Grammar::Keywords(&["fixed", "content"]),
+        CSSPropertyID::kFieldSizing => Grammar::Keywords(keywords![kFixed, kContent]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:1921
         CSSPropertyID::kTextOrientation => {
-            Grammar::Keywords(&["sideways", "mixed", "upright", "sideways-right"])
+            Grammar::Keywords(keywords![kSideways, kMixed, kUpright, kSidewaysRight])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:1947
-        CSSPropertyID::kWritingMode => Grammar::Keywords(&[
-            "horizontal-tb",
-            "vertical-rl",
-            "vertical-lr",
-            "sideways-rl",
-            "sideways-lr",
+        CSSPropertyID::kWritingMode => Grammar::Keywords(keywords![
+            kHorizontalTb,
+            kVerticalRl,
+            kVerticalLr,
+            kSidewaysRl,
+            kSidewaysLr,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:1977
-        CSSPropertyID::kTextRendering => Grammar::Keywords(&[
-            "auto",
-            "optimizespeed",
-            "optimizelegibility",
-            "geometricprecision",
+        CSSPropertyID::kTextRendering => Grammar::Keywords(keywords![
+            kAuto,
+            kOptimizespeed,
+            kOptimizelegibility,
+            kGeometricprecision,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:2045
-        CSSPropertyID::kAlignmentBaseline => Grammar::Keywords(&[
-            "auto",
-            "baseline",
-            "alphabetic",
-            "ideographic",
-            "middle",
-            "central",
-            "mathematical",
-            "before-edge",
-            "text-before-edge",
-            "after-edge",
-            "text-after-edge",
-            "hanging",
+        CSSPropertyID::kAlignmentBaseline => Grammar::Keywords(keywords![
+            kAuto,
+            kBaseline,
+            kAlphabetic,
+            kIdeographic,
+            kMiddle,
+            kCentral,
+            kMathematical,
+            kBeforeEdge,
+            kTextBeforeEdge,
+            kAfterEdge,
+            kTextAfterEdge,
+            kHanging,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:2136
-        CSSPropertyID::kBackfaceVisibility => Grammar::Keywords(&["visible", "hidden"]),
+        CSSPropertyID::kBackfaceVisibility => Grammar::Keywords(keywords![kVisible, kHidden]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:2363
-        CSSPropertyID::kBaselineSource => Grammar::Keywords(&["auto", "first", "last"]),
+        CSSPropertyID::kBaselineSource => Grammar::Keywords(keywords![kAuto, kFirst, kLast]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:2450
-        CSSPropertyID::kBorderBottomStyle => Grammar::Keywords(&[
-            "none", "hidden", "inset", "groove", "outset", "ridge", "dotted", "dashed", "solid",
-            "double",
+        CSSPropertyID::kBorderBottomStyle => Grammar::Keywords(keywords![
+            kNone, kHidden, kInset, kGroove, kOutset, kRidge, kDotted, kDashed, kSolid,
+            kDouble,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:2499
-        CSSPropertyID::kBorderCollapse => Grammar::Keywords(&["separate", "collapse"]),
+        CSSPropertyID::kBorderCollapse => Grammar::Keywords(keywords![kSeparate, kCollapse]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:2619
-        CSSPropertyID::kBorderLeftStyle => Grammar::Keywords(&[
-            "none", "hidden", "inset", "groove", "outset", "ridge", "dotted", "dashed", "solid",
-            "double",
+        CSSPropertyID::kBorderLeftStyle => Grammar::Keywords(keywords![
+            kNone, kHidden, kInset, kGroove, kOutset, kRidge, kDotted, kDashed, kSolid,
+            kDouble,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:2695
-        CSSPropertyID::kBorderRightStyle => Grammar::Keywords(&[
-            "none", "hidden", "inset", "groove", "outset", "ridge", "dotted", "dashed", "solid",
-            "double",
+        CSSPropertyID::kBorderRightStyle => Grammar::Keywords(keywords![
+            kNone, kHidden, kInset, kGroove, kOutset, kRidge, kDotted, kDashed, kSolid,
+            kDouble,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:2821
-        CSSPropertyID::kBorderTopStyle => Grammar::Keywords(&[
-            "none", "hidden", "inset", "groove", "outset", "ridge", "dotted", "dashed", "solid",
-            "double",
+        CSSPropertyID::kBorderTopStyle => Grammar::Keywords(keywords![
+            kNone, kHidden, kInset, kGroove, kOutset, kRidge, kDotted, kDashed, kSolid,
+            kDouble,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:2912
-        CSSPropertyID::kBoxDecorationBreak => Grammar::Keywords(&["slice", "clone"]),
+        CSSPropertyID::kBoxDecorationBreak => Grammar::Keywords(keywords![kSlice, kClone]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:2941
-        CSSPropertyID::kBoxSizing => Grammar::Keywords(&["content-box", "border-box"]),
+        CSSPropertyID::kBoxSizing => Grammar::Keywords(keywords![kContentBox, kBorderBox]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:2954
-        CSSPropertyID::kBreakAfter => Grammar::Keywords(&[
-            "auto",
-            "avoid",
-            "avoid-column",
-            "avoid-page",
-            "column",
-            "left",
-            "page",
-            "recto",
-            "right",
-            "verso",
+        CSSPropertyID::kBreakAfter => Grammar::Keywords(keywords![
+            kAuto,
+            kAvoid,
+            kAvoidColumn,
+            kAvoidPage,
+            kColumn,
+            kLeft,
+            kPage,
+            kRecto,
+            kRight,
+            kVerso,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:2970
-        CSSPropertyID::kBreakBefore => Grammar::Keywords(&[
-            "auto",
-            "avoid",
-            "avoid-column",
-            "avoid-page",
-            "column",
-            "left",
-            "page",
-            "recto",
-            "right",
-            "verso",
+        CSSPropertyID::kBreakBefore => Grammar::Keywords(keywords![
+            kAuto,
+            kAvoid,
+            kAvoidColumn,
+            kAvoidPage,
+            kColumn,
+            kLeft,
+            kPage,
+            kRecto,
+            kRight,
+            kVerso,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:2986
         CSSPropertyID::kBreakInside => {
-            Grammar::Keywords(&["auto", "avoid", "avoid-column", "avoid-page"])
+            Grammar::Keywords(keywords![kAuto, kAvoid, kAvoidColumn, kAvoidPage])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:2998
-        CSSPropertyID::kBufferedRendering => Grammar::Keywords(&["auto", "dynamic", "static"]),
+        CSSPropertyID::kBufferedRendering => Grammar::Keywords(keywords![kAuto, kDynamic, kStatic]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:3006
-        CSSPropertyID::kCaptionSide => Grammar::Keywords(&["top", "bottom"]),
+        CSSPropertyID::kCaptionSide => Grammar::Keywords(keywords![kTop, kBottom]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:3017
-        CSSPropertyID::kCaretAnimation => Grammar::Keywords(&["auto", "manual"]),
+        CSSPropertyID::kCaretAnimation => Grammar::Keywords(keywords![kAuto, kManual]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:3045
-        CSSPropertyID::kCaretShape => Grammar::Keywords(&["auto", "bar", "block", "underscore"]),
+        CSSPropertyID::kCaretShape => Grammar::Keywords(keywords![kAuto, kBar, kBlock, kUnderscore]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:3056
-        CSSPropertyID::kClear => Grammar::Keywords(&[
-            "none",
-            "left",
-            "right",
-            "both",
-            "inline-start",
-            "inline-end",
+        CSSPropertyID::kClear => Grammar::Keywords(keywords![
+            kNone,
+            kLeft,
+            kRight,
+            kBoth,
+            kInlineStart,
+            kInlineEnd,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:3102
-        CSSPropertyID::kClipRule => Grammar::Keywords(&["nonzero", "evenodd"]),
+        CSSPropertyID::kClipRule => Grammar::Keywords(keywords![kNonzero, kEvenodd]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:3117
-        CSSPropertyID::kColorInterpolation => Grammar::Keywords(&["auto", "srgb", "linearrgb"]),
+        CSSPropertyID::kColorInterpolation => Grammar::Keywords(keywords![kAuto, kSRGB, kLinearrgb]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:3129
         CSSPropertyID::kColorInterpolationFilters => {
-            Grammar::Keywords(&["auto", "srgb", "linearrgb"])
+            Grammar::Keywords(keywords![kAuto, kSRGB, kLinearrgb])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:3141
         CSSPropertyID::kColorRendering => {
-            Grammar::Keywords(&["auto", "optimizespeed", "optimizequality"])
+            Grammar::Keywords(keywords![kAuto, kOptimizespeed, kOptimizequality])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:3167
-        CSSPropertyID::kColumnFill => Grammar::Keywords(&["balance", "auto"]),
+        CSSPropertyID::kColumnFill => Grammar::Keywords(keywords![kBalance, kAuto]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:3491
-        CSSPropertyID::kDominantBaseline => Grammar::Keywords(&[
-            "auto",
-            "alphabetic",
-            "ideographic",
-            "middle",
-            "central",
-            "mathematical",
-            "hanging",
-            "use-script",
-            "no-change",
-            "reset-size",
-            "text-after-edge",
-            "text-before-edge",
+        CSSPropertyID::kDominantBaseline => Grammar::Keywords(keywords![
+            kAuto,
+            kAlphabetic,
+            kIdeographic,
+            kMiddle,
+            kCentral,
+            kMathematical,
+            kHanging,
+            kUseScript,
+            kNoChange,
+            kResetSize,
+            kTextAfterEdge,
+            kTextBeforeEdge,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:3503
-        CSSPropertyID::kEmptyCells => Grammar::Keywords(&["show", "hide"]),
+        CSSPropertyID::kEmptyCells => Grammar::Keywords(keywords![kShow, kHide]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:3555
-        CSSPropertyID::kFillRule => Grammar::Keywords(&["nonzero", "evenodd"]),
+        CSSPropertyID::kFillRule => Grammar::Keywords(keywords![kNonzero, kEvenodd]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:3604
         CSSPropertyID::kFlexDirection => {
-            Grammar::Keywords(&["row", "row-reverse", "column", "column-reverse"])
+            Grammar::Keywords(keywords![kRow, kRowReverse, kColumn, kColumnReverse])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:3666
         CSSPropertyID::kFloat => {
-            Grammar::Keywords(&["none", "left", "right", "inline-start", "inline-end"])
+            Grammar::Keywords(keywords![kNone, kLeft, kRight, kInlineStart, kInlineEnd])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:3737
-        CSSPropertyID::kFrameSizing => Grammar::Keywords(&[
-            "auto",
-            "content-width",
-            "content-height",
-            "content-block-size",
-            "content-inline-size",
+        CSSPropertyID::kFrameSizing => Grammar::Keywords(keywords![
+            kAuto,
+            kContentWidth,
+            kContentHeight,
+            kContentBlockSize,
+            kContentInlineSize,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:3838
-        CSSPropertyID::kGridLanesPack => Grammar::Keywords(&["normal", "dense"]),
+        CSSPropertyID::kGridLanesPack => Grammar::Keywords(keywords![kNormal, kDense]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:4022
-        CSSPropertyID::kHyphens => Grammar::Keywords(&["none", "manual", "auto"]),
+        CSSPropertyID::kHyphens => Grammar::Keywords(keywords![kNone, kManual, kAuto]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:4035
         CSSPropertyID::kImageAnimation => {
-            Grammar::Keywords(&["normal", "running", "paused", "stopped"])
+            Grammar::Keywords(keywords![kNormal, kRunning, kPaused, kStopped])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:4051
-        CSSPropertyID::kImageRendering => Grammar::Keywords(&[
-            "auto",
-            "-webkit-optimize-contrast",
-            "pixelated",
-            "crisp-edges",
+        CSSPropertyID::kImageRendering => Grammar::Keywords(keywords![
+            kAuto,
+            kWebkitOptimizeContrast,
+            kPixelated,
+            kCrispEdges,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:4111
-        CSSPropertyID::kInteractivity => Grammar::Keywords(&["auto", "inert"]),
+        CSSPropertyID::kInteractivity => Grammar::Keywords(keywords![kAuto, kInert]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:4123
-        CSSPropertyID::kInterpolateSize => Grammar::Keywords(&["numeric-only", "allow-keywords"]),
+        CSSPropertyID::kInterpolateSize => Grammar::Keywords(keywords![kNumericOnly, kAllowKeywords]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:4135
-        CSSPropertyID::kIsolation => Grammar::Keywords(&["auto", "isolate"]),
+        CSSPropertyID::kIsolation => Grammar::Keywords(keywords![kAuto, kIsolate]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:4294
-        CSSPropertyID::kListStylePosition => Grammar::Keywords(&["outside", "inside"]),
+        CSSPropertyID::kListStylePosition => Grammar::Keywords(keywords![kOutside, kInside]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:4491
-        CSSPropertyID::kMaskType => Grammar::Keywords(&["luminance", "alpha"]),
+        CSSPropertyID::kMaskType => Grammar::Keywords(keywords![kLuminance, kAlpha]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:4501
-        CSSPropertyID::kMathShift => Grammar::Keywords(&["normal", "compact"]),
+        CSSPropertyID::kMathShift => Grammar::Keywords(keywords![kNormal, kCompact]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:4511
-        CSSPropertyID::kMathStyle => Grammar::Keywords(&["normal", "compact"]),
+        CSSPropertyID::kMathStyle => Grammar::Keywords(keywords![kNormal, kCompact]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:4521
-        CSSPropertyID::kMaxContentSizing => Grammar::Keywords(&["auto", "shrink-to-fit"]),
+        CSSPropertyID::kMaxContentSizing => Grammar::Keywords(keywords![kAuto, kShrinkToFit]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:4629
-        CSSPropertyID::kMixBlendMode => Grammar::Keywords(&[
-            "normal",
-            "multiply",
-            "screen",
-            "overlay",
-            "darken",
-            "lighten",
-            "color-dodge",
-            "color-burn",
-            "hard-light",
-            "soft-light",
-            "difference",
-            "exclusion",
-            "hue",
-            "saturation",
-            "color",
-            "luminosity",
-            "plus-lighter",
+        CSSPropertyID::kMixBlendMode => Grammar::Keywords(keywords![
+            kNormal,
+            kMultiply,
+            kScreen,
+            kOverlay,
+            kDarken,
+            kLighten,
+            kColorDodge,
+            kColorBurn,
+            kHardLight,
+            kSoftLight,
+            kDifference,
+            kExclusion,
+            kHue,
+            kSaturation,
+            kColor,
+            kLuminosity,
+            kPlusLighter,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:4646
         CSSPropertyID::kObjectFit => {
-            Grammar::Keywords(&["fill", "contain", "cover", "none", "scale-down"])
+            Grammar::Keywords(keywords![kFill, kContain, kCover, kNone, kScaleDown])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:4798
-        CSSPropertyID::kOriginTrialTestProperty => Grammar::Keywords(&["normal", "none"]),
+        CSSPropertyID::kOriginTrialTestProperty => Grammar::Keywords(keywords![kNormal, kNone]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:4861
-        CSSPropertyID::kOutlineStyle => Grammar::Keywords(&[
-            "auto", "none", "inset", "groove", "outset", "ridge", "dotted", "dashed", "solid",
-            "double",
+        CSSPropertyID::kOutlineStyle => Grammar::Keywords(keywords![
+            kAuto, kNone, kInset, kGroove, kOutset, kRidge, kDotted, kDashed, kSolid,
+            kDouble,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:4905
-        CSSPropertyID::kOverflowAnchor => Grammar::Keywords(&["visible", "none", "auto"]),
+        CSSPropertyID::kOverflowAnchor => Grammar::Keywords(keywords![kVisible, kNone, kAuto]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:4917
-        CSSPropertyID::kOverflowWrap => Grammar::Keywords(&["normal", "break-word", "anywhere"]),
+        CSSPropertyID::kOverflowWrap => Grammar::Keywords(keywords![kNormal, kBreakWord, kAnywhere]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:4961
         CSSPropertyID::kOverflowX => {
-            Grammar::Keywords(&["visible", "hidden", "scroll", "auto", "overlay", "clip"])
+            Grammar::Keywords(keywords![kVisible, kHidden, kScroll, kAuto, kOverlay, kClip])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:4986
         CSSPropertyID::kOverflowY => {
-            Grammar::Keywords(&["visible", "hidden", "scroll", "auto", "overlay", "clip"])
+            Grammar::Keywords(keywords![kVisible, kHidden, kScroll, kAuto, kOverlay, kClip])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5007
         CSSPropertyID::kOverscrollContainerType => {
-            Grammar::Keywords(&["none", "auto", "push", "overlay"])
+            Grammar::Keywords(keywords![kNone, kAuto, kPush, kOverlay])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5033
         CSSPropertyID::kOverscrollBehaviorX => {
-            Grammar::Keywords(&["auto", "chain", "contain", "none"])
+            Grammar::Keywords(keywords![kAuto, kChain, kContain, kNone])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5049
         CSSPropertyID::kOverscrollBehaviorY => {
-            Grammar::Keywords(&["auto", "chain", "contain", "none"])
+            Grammar::Keywords(keywords![kAuto, kChain, kContain, kNone])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5065
-        CSSPropertyID::kInternalOverscrollContainer => Grammar::Keywords(&["none", "auto"]),
+        CSSPropertyID::kInternalOverscrollContainer => Grammar::Keywords(keywords![kNone, kAuto]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5075
-        CSSPropertyID::kInternalOverscrollPosition => Grammar::Keywords(&["none", "auto"]),
+        CSSPropertyID::kInternalOverscrollPosition => Grammar::Keywords(keywords![kNone, kAuto]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5085
-        CSSPropertyID::kInternalUnbounded => Grammar::Keywords(&["none", "active"]),
+        CSSPropertyID::kInternalUnbounded => Grammar::Keywords(keywords![kNone, kActive]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5202
-        CSSPropertyID::kPageMarginSafety => Grammar::Keywords(&["none", "clamp", "add"]),
+        CSSPropertyID::kPageMarginSafety => Grammar::Keywords(keywords![kNone, kClamp, kAdd]),
         // cpp: third_party/blink/renderer/core/css/parser/css_parser_fast_paths.cc:1323-1326
         CSSPropertyID::kPageOrientation => {
-            Grammar::Keywords(&["upright", "rotate-left", "rotate-right"])
+            Grammar::Keywords(keywords![kUpright, kRotateLeft, kRotateRight])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5291
-        CSSPropertyID::kPointerEvents => Grammar::Keywords(&[
-            "none",
-            "auto",
-            "stroke",
-            "fill",
-            "painted",
-            "visible",
-            "visiblestroke",
-            "visiblefill",
-            "visiblepainted",
-            "bounding-box",
-            "all",
+        CSSPropertyID::kPointerEvents => Grammar::Keywords(keywords![
+            kNone,
+            kAuto,
+            kStroke,
+            kFill,
+            kPainted,
+            kVisible,
+            kVisiblestroke,
+            kVisiblefill,
+            kVisiblepainted,
+            kBoundingBox,
+            kAll,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5305
         CSSPropertyID::kPosition => {
-            Grammar::Keywords(&["static", "relative", "absolute", "fixed", "sticky"])
+            Grammar::Keywords(keywords![kStatic, kRelative, kAbsolute, kFixed, kSticky])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5361
-        CSSPropertyID::kPositionTryOrder => Grammar::Keywords(&[
-            "normal",
-            "most-width",
-            "most-height",
-            "most-block-size",
-            "most-inline-size",
+        CSSPropertyID::kPositionTryOrder => Grammar::Keywords(keywords![
+            kNormal,
+            kMostWidth,
+            kMostHeight,
+            kMostBlockSize,
+            kMostInlineSize,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5386
-        CSSPropertyID::kPrintColorAdjust => Grammar::Keywords(&["economy", "exact"]),
+        CSSPropertyID::kPrintColorAdjust => Grammar::Keywords(keywords![kEconomy, kExact]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5413
-        CSSPropertyID::kContentVisibility => Grammar::Keywords(&["visible", "auto", "hidden"]),
+        CSSPropertyID::kContentVisibility => Grammar::Keywords(keywords![kVisible, kAuto, kHidden]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5422
-        CSSPropertyID::kReadingFlow => Grammar::Keywords(&[
-            "normal",
-            "flex-visual",
-            "flex-flow",
-            "grid-rows",
-            "grid-columns",
-            "grid-order",
-            "source-order",
+        CSSPropertyID::kReadingFlow => Grammar::Keywords(keywords![
+            kNormal,
+            kFlexVisual,
+            kFlexFlow,
+            kGridRows,
+            kGridColumns,
+            kGridOrder,
+            kSourceOrder,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5445
         CSSPropertyID::kResize => {
-            Grammar::Keywords(&["none", "both", "horizontal", "vertical", "block", "inline"])
+            Grammar::Keywords(keywords![kNone, kBoth, kHorizontal, kVertical, kBlock, kInline])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5524
-        CSSPropertyID::kScrollAxisLock => Grammar::Keywords(&["auto", "none"]),
+        CSSPropertyID::kScrollAxisLock => Grammar::Keywords(keywords![kAuto, kNone]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5535
-        CSSPropertyID::kScrollTargetGroup => Grammar::Keywords(&["none", "auto"]),
+        CSSPropertyID::kScrollTargetGroup => Grammar::Keywords(keywords![kNone, kAuto]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5594
-        CSSPropertyID::kScrollbarWidth => Grammar::Keywords(&["auto", "thin", "none"]),
+        CSSPropertyID::kScrollbarWidth => Grammar::Keywords(keywords![kAuto, kThin, kNone]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5606
-        CSSPropertyID::kScrollBehavior => Grammar::Keywords(&["auto", "smooth"]),
+        CSSPropertyID::kScrollBehavior => Grammar::Keywords(keywords![kAuto, kSmooth]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5618
-        CSSPropertyID::kScrollInitialTarget => Grammar::Keywords(&["none", "nearest"]),
+        CSSPropertyID::kScrollInitialTarget => Grammar::Keywords(keywords![kNone, kNearest]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5878
-        CSSPropertyID::kScrollSnapStop => Grammar::Keywords(&["normal", "always"]),
+        CSSPropertyID::kScrollSnapStop => Grammar::Keywords(keywords![kNormal, kAlways]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5966
         CSSPropertyID::kShapeRendering => {
-            Grammar::Keywords(&["auto", "optimizespeed", "crispedges", "geometricprecision"])
+            Grammar::Keywords(keywords![kAuto, kOptimizespeed, kCrispedges, kGeometricprecision])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5986
-        CSSPropertyID::kSpeak => Grammar::Keywords(&[
-            "none",
-            "normal",
-            "spell-out",
-            "digits",
-            "literal-punctuation",
-            "no-punctuation",
+        CSSPropertyID::kSpeak => Grammar::Keywords(keywords![
+            kNone,
+            kNormal,
+            kSpellOut,
+            kDigits,
+            kLiteralPunctuation,
+            kNoPunctuation,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:6093
-        CSSPropertyID::kStrokeLinecap => Grammar::Keywords(&["butt", "round", "square"]),
+        CSSPropertyID::kStrokeLinecap => Grammar::Keywords(keywords![kButt, kRound, kSquare]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:6107
-        CSSPropertyID::kStrokeLinejoin => Grammar::Keywords(&["miter", "bevel", "round"]),
+        CSSPropertyID::kStrokeLinejoin => Grammar::Keywords(keywords![kMiter, kBevel, kRound]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:6168
-        CSSPropertyID::kTableLayout => Grammar::Keywords(&["auto", "fixed"]),
+        CSSPropertyID::kTableLayout => Grammar::Keywords(keywords![kAuto, kFixed]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:6197
-        CSSPropertyID::kTextAlign => Grammar::Keywords(&[
-            "left",
-            "right",
-            "center",
-            "justify",
-            "-webkit-left",
-            "-webkit-right",
-            "-webkit-center",
-            "start",
-            "end",
-            "match-parent",
+        CSSPropertyID::kTextAlign => Grammar::Keywords(keywords![
+            kLeft,
+            kRight,
+            kCenter,
+            kJustify,
+            kWebkitLeft,
+            kWebkitRight,
+            kWebkitCenter,
+            kStart,
+            kEnd,
+            kMatchParent,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:6221
-        CSSPropertyID::kTextAlignLast => Grammar::Keywords(&[
-            "auto",
-            "start",
-            "end",
-            "left",
-            "right",
-            "center",
-            "justify",
-            "match-parent",
+        CSSPropertyID::kTextAlignLast => Grammar::Keywords(keywords![
+            kAuto,
+            kStart,
+            kEnd,
+            kLeft,
+            kRight,
+            kCenter,
+            kJustify,
+            kMatchParent,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:6241
-        CSSPropertyID::kTextAnchor => Grammar::Keywords(&["start", "middle", "end"]),
+        CSSPropertyID::kTextAnchor => Grammar::Keywords(keywords![kStart, kMiddle, kEnd]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:6252
-        CSSPropertyID::kTextAutospace => Grammar::Keywords(&["no-autospace", "normal"]),
+        CSSPropertyID::kTextAutospace => Grammar::Keywords(keywords![kNoAutospace, kNormal]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:6282
         CSSPropertyID::kTextBoxTrim => {
-            Grammar::Keywords(&["none", "trim-start", "trim-end", "trim-both"])
+            Grammar::Keywords(keywords![kNone, kTrimStart, kTrimEnd, kTrimBoth])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:6292
-        CSSPropertyID::kTextCombineUpright => Grammar::Keywords(&["none", "all"]),
+        CSSPropertyID::kTextCombineUpright => Grammar::Keywords(keywords![kNone, kAll]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:6368
-        CSSPropertyID::kTextDecorationSkipInk => Grammar::Keywords(&["none", "auto", "all"]),
+        CSSPropertyID::kTextDecorationSkipInk => Grammar::Keywords(keywords![kNone, kAuto, kAll]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:6406
         CSSPropertyID::kTextDecorationStyle => {
-            Grammar::Keywords(&["solid", "double", "dotted", "dashed", "wavy"])
+            Grammar::Keywords(keywords![kSolid, kDouble, kDotted, kDashed, kWavy])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:6540
         CSSPropertyID::kTextSpacingTrim => {
-            Grammar::Keywords(&["normal", "space-all", "space-first", "trim-start"])
+            Grammar::Keywords(keywords![kNormal, kSpaceAll, kSpaceFirst, kTrimStart])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:6656
-        CSSPropertyID::kOverlay => Grammar::Keywords(&["none", "auto"]),
+        CSSPropertyID::kOverlay => Grammar::Keywords(keywords![kNone, kAuto]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:6698
-        CSSPropertyID::kTransformBox => Grammar::Keywords(&[
-            "content-box",
-            "border-box",
-            "fill-box",
-            "stroke-box",
-            "view-box",
+        CSSPropertyID::kTransformBox => Grammar::Keywords(keywords![
+            kContentBox,
+            kBorderBox,
+            kFillBox,
+            kStrokeBox,
+            kViewBox,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:6727
-        CSSPropertyID::kTransformStyle => Grammar::Keywords(&["flat", "preserve-3d"]),
+        CSSPropertyID::kTransformStyle => Grammar::Keywords(keywords![kFlat, kPreserve3d]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:6790
-        CSSPropertyID::kUnicodeBidi => Grammar::Keywords(&[
-            "normal",
-            "embed",
-            "bidi-override",
-            "isolate",
-            "plaintext",
-            "isolate-override",
+        CSSPropertyID::kUnicodeBidi => Grammar::Keywords(keywords![
+            kNormal,
+            kEmbed,
+            kBidiOverride,
+            kIsolate,
+            kPlaintext,
+            kIsolateOverride,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:6807
-        CSSPropertyID::kVectorEffect => Grammar::Keywords(&["none", "non-scaling-stroke"]),
+        CSSPropertyID::kVectorEffect => Grammar::Keywords(keywords![kNone, kNonScalingStroke]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:6911
-        CSSPropertyID::kViewTransitionScope => Grammar::Keywords(&["none", "all"]),
+        CSSPropertyID::kViewTransitionScope => Grammar::Keywords(keywords![kNone, kAll]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:6921
-        CSSPropertyID::kVisibility => Grammar::Keywords(&["visible", "hidden", "collapse"]),
+        CSSPropertyID::kVisibility => Grammar::Keywords(keywords![kVisible, kHidden, kCollapse]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:7000
-        CSSPropertyID::kWindowDrag => Grammar::Keywords(&["none", "move", "no-drag"]),
+        CSSPropertyID::kWindowDrag => Grammar::Keywords(keywords![kNone, kMove, kNoDrag]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:7064
         CSSPropertyID::kWebkitBoxAlign => {
-            Grammar::Keywords(&["stretch", "start", "center", "end", "baseline"])
+            Grammar::Keywords(keywords![kStretch, kStart, kCenter, kEnd, kBaseline])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:7082
-        CSSPropertyID::kWebkitBoxDirection => Grammar::Keywords(&["normal", "reverse"]),
+        CSSPropertyID::kWebkitBoxDirection => Grammar::Keywords(keywords![kNormal, kReverse]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:7113
-        CSSPropertyID::kWebkitBoxOrient => Grammar::Keywords(&["horizontal", "vertical"]),
+        CSSPropertyID::kWebkitBoxOrient => Grammar::Keywords(keywords![kHorizontal, kVertical]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:7122
-        CSSPropertyID::kWebkitBoxPack => Grammar::Keywords(&["start", "center", "end", "justify"]),
+        CSSPropertyID::kWebkitBoxPack => Grammar::Keywords(keywords![kStart, kCenter, kEnd, kJustify]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:7195
-        CSSPropertyID::kRuleOverlap => Grammar::Keywords(&["row-over-column", "column-over-row"]),
+        CSSPropertyID::kRuleOverlap => Grammar::Keywords(keywords![kRowOverColumn, kColumnOverRow]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:7206
-        CSSPropertyID::kColumnRuleBreak => Grammar::Keywords(&["none", "normal", "intersection"]),
+        CSSPropertyID::kColumnRuleBreak => Grammar::Keywords(keywords![kNone, kNormal, kIntersection]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:7218
-        CSSPropertyID::kRowRuleBreak => Grammar::Keywords(&["none", "normal", "intersection"]),
+        CSSPropertyID::kRowRuleBreak => Grammar::Keywords(keywords![kNone, kNormal, kIntersection]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:7418
         CSSPropertyID::kColumnRuleVisibilityItems => {
-            Grammar::Keywords(&["all", "normal", "around", "between"])
+            Grammar::Keywords(keywords![kAll, kNormal, kAround, kBetween])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:7430
         CSSPropertyID::kRowRuleVisibilityItems => {
-            Grammar::Keywords(&["all", "normal", "around", "between"])
+            Grammar::Keywords(keywords![kAll, kNormal, kAround, kBetween])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:7476
-        CSSPropertyID::kColumnSpan => Grammar::Keywords(&["none", "all"]),
+        CSSPropertyID::kColumnSpan => Grammar::Keywords(keywords![kNone, kAll]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:7521
-        CSSPropertyID::kColumnWrap => Grammar::Keywords(&["auto", "nowrap", "wrap"]),
+        CSSPropertyID::kColumnWrap => Grammar::Keywords(keywords![kAuto, kNowrap, kWrap]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:7552
-        CSSPropertyID::kLineBreak => Grammar::Keywords(&[
-            "auto",
-            "loose",
-            "normal",
-            "strict",
-            "anywhere",
-            "after-white-space",
+        CSSPropertyID::kLineBreak => Grammar::Keywords(keywords![
+            kAuto,
+            kLoose,
+            kNormal,
+            kStrict,
+            kAnywhere,
+            kAfterWhiteSpace,
         ]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:7583
-        CSSPropertyID::kBlockEllipsis => Grammar::Keywords(&["ellipsis", "no-ellipsis"]),
+        CSSPropertyID::kBlockEllipsis => Grammar::Keywords(keywords![kEllipsis, kNoEllipsis]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:7874
-        CSSPropertyID::kWebkitRtlOrdering => Grammar::Keywords(&["logical", "visual"]),
+        CSSPropertyID::kWebkitRtlOrdering => Grammar::Keywords(keywords![kLogical, kVisual]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:7887
         CSSPropertyID::kRubyAlign => {
-            Grammar::Keywords(&["space-around", "start", "center", "space-between"])
+            Grammar::Keywords(keywords![kSpaceAround, kStart, kCenter, kSpaceBetween])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:8032
         CSSPropertyID::kWebkitTextSecurity => {
-            Grammar::Keywords(&["none", "disc", "circle", "square"])
+            Grammar::Keywords(keywords![kNone, kDisc, kCircle, kSquare])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:8110
-        CSSPropertyID::kWebkitUserDrag => Grammar::Keywords(&["auto", "none", "element"]),
+        CSSPropertyID::kWebkitUserDrag => Grammar::Keywords(keywords![kAuto, kNone, kElement]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:8120
         CSSPropertyID::kWebkitUserModify => {
-            Grammar::Keywords(&["read-only", "read-write", "read-write-plaintext-only"])
+            Grammar::Keywords(keywords![kReadOnly, kReadWrite, kReadWritePlaintextOnly])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:8132
         CSSPropertyID::kUserSelect => {
-            Grammar::Keywords(&["auto", "none", "text", "all", "contain"])
+            Grammar::Keywords(keywords![kAuto, kNone, kText, kAll, kContain])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:8158
         CSSPropertyID::kWhiteSpaceCollapse => {
-            Grammar::Keywords(&["collapse", "preserve", "preserve-breaks", "break-spaces"])
+            Grammar::Keywords(keywords![kCollapse, kPreserve, kPreserveBreaks, kBreakSpaces])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:8182
-        CSSPropertyID::kTextWrapMode => Grammar::Keywords(&["wrap", "nowrap"]),
+        CSSPropertyID::kTextWrapMode => Grammar::Keywords(keywords![kWrap, kNowrap]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:8196
         CSSPropertyID::kTextWrapStyle => {
-            Grammar::Keywords(&["auto", "balance", "pretty", "stable"])
+            Grammar::Keywords(keywords![kAuto, kBalance, kPretty, kStable])
         },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:8265
-        CSSPropertyID::kWordBreak => Grammar::Keywords(&[
-            "normal",
-            "break-all",
-            "keep-all",
-            "break-word",
-            "auto-phrase",
+        CSSPropertyID::kWordBreak => Grammar::Keywords(keywords![
+            kNormal,
+            kBreakAll,
+            kKeepAll,
+            kBreakWord,
+            kAutoPhrase,
         ]),
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:215
         CSSPropertyID::kInternalVisitedColor => Grammar::Color,
@@ -542,13 +542,13 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
             percent: true,
             nonnegative: true,
             quirks: false,
-            keywords: &[
-                "auto",
-                "min-content",
-                "max-content",
-                "fit-content",
-                "stretch",
-                "-webkit-fill-available",
+            keywords: keywords![
+                kAuto,
+                kMinContent,
+                kMaxContent,
+                kFitContent,
+                kStretch,
+                kWebkitFillAvailable,
             ],
         },
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:3919
@@ -560,7 +560,7 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
             percent: false,
             nonnegative: true,
             quirks: true,
-            keywords: &["thin", "medium", "thick"],
+            keywords: keywords![kThin, kMedium, kThick],
         },
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:4687
         CSSPropertyID::kBorderInlineEndColor => Grammar::Color,
@@ -571,21 +571,21 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
             percent: false,
             nonnegative: true,
             quirks: true,
-            keywords: &["thin", "medium", "thick"],
+            keywords: keywords![kThin, kMedium, kThick],
         },
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:5109
         CSSPropertyID::kBorderRightWidth => Grammar::Length {
             percent: false,
             nonnegative: true,
             quirks: true,
-            keywords: &["thin", "medium", "thick"],
+            keywords: keywords![kThin, kMedium, kThick],
         },
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:5451
         CSSPropertyID::kBorderTopWidth => Grammar::Length {
             percent: false,
             nonnegative: true,
             quirks: true,
-            keywords: &["thin", "medium", "thick"],
+            keywords: keywords![kThin, kMedium, kThick],
         },
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:8183
         CSSPropertyID::kFloodColor => Grammar::Color,
@@ -594,13 +594,13 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
             percent: true,
             nonnegative: true,
             quirks: false,
-            keywords: &[
-                "auto",
-                "min-content",
-                "max-content",
-                "fit-content",
-                "stretch",
-                "-webkit-fill-available",
+            keywords: keywords![
+                kAuto,
+                kMinContent,
+                kMaxContent,
+                kFitContent,
+                kStretch,
+                kWebkitFillAvailable,
             ],
         },
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:9520
@@ -616,7 +616,7 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
             percent: true,
             nonnegative: false,
             quirks: true,
-            keywords: &["normal"],
+            keywords: keywords![kNormal],
         },
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:10002
         CSSPropertyID::kLightingColor => Grammar::Color,
@@ -625,13 +625,13 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
             percent: true,
             nonnegative: true,
             quirks: false,
-            keywords: &[
-                "none",
-                "min-content",
-                "max-content",
-                "fit-content",
-                "stretch",
-                "-webkit-fill-available",
+            keywords: keywords![
+                kNone,
+                kMinContent,
+                kMaxContent,
+                kFitContent,
+                kStretch,
+                kWebkitFillAvailable,
             ],
         },
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:11336
@@ -639,13 +639,13 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
             percent: true,
             nonnegative: true,
             quirks: false,
-            keywords: &[
-                "none",
-                "min-content",
-                "max-content",
-                "fit-content",
-                "stretch",
-                "-webkit-fill-available",
+            keywords: keywords![
+                kNone,
+                kMinContent,
+                kMaxContent,
+                kFitContent,
+                kStretch,
+                kWebkitFillAvailable,
             ],
         },
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:11983
@@ -661,56 +661,56 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
             percent: true,
             nonnegative: true,
             quirks: false,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:14799
         CSSPropertyID::kScrollPaddingBlockStart => Grammar::Length {
             percent: true,
             nonnegative: true,
             quirks: false,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:14834
         CSSPropertyID::kScrollPaddingBottom => Grammar::Length {
             percent: true,
             nonnegative: true,
             quirks: false,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:14889
         CSSPropertyID::kScrollPaddingInlineEnd => Grammar::Length {
             percent: true,
             nonnegative: true,
             quirks: false,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:14930
         CSSPropertyID::kScrollPaddingInlineStart => Grammar::Length {
             percent: true,
             nonnegative: true,
             quirks: false,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:14965
         CSSPropertyID::kScrollPaddingLeft => Grammar::Length {
             percent: true,
             nonnegative: true,
             quirks: false,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:15014
         CSSPropertyID::kScrollPaddingRight => Grammar::Length {
             percent: true,
             nonnegative: true,
             quirks: false,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:15063
         CSSPropertyID::kScrollPaddingTop => Grammar::Length {
             percent: true,
             nonnegative: true,
             quirks: false,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:15649
         CSSPropertyID::kStopColor => Grammar::Color,
@@ -729,42 +729,42 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
             percent: true,
             nonnegative: false,
             quirks: true,
-            keywords: &["normal"],
+            keywords: keywords![kNormal],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:1318
         CSSPropertyID::kBorderBlockEndWidth => Grammar::Length {
             percent: false,
             nonnegative: true,
             quirks: false,
-            keywords: &["thin", "medium", "thick"],
+            keywords: keywords![kThin, kMedium, kThick],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:1327
         CSSPropertyID::kBorderBlockStartWidth => Grammar::Length {
             percent: false,
             nonnegative: true,
             quirks: false,
-            keywords: &["thin", "medium", "thick"],
+            keywords: keywords![kThin, kMedium, kThick],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:1570
         CSSPropertyID::kBorderInlineEndWidth => Grammar::Length {
             percent: false,
             nonnegative: true,
             quirks: false,
-            keywords: &["thin", "medium", "thick"],
+            keywords: keywords![kThin, kMedium, kThick],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:1579
         CSSPropertyID::kBorderInlineStartWidth => Grammar::Length {
             percent: false,
             nonnegative: true,
             quirks: false,
-            keywords: &["thin", "medium", "thick"],
+            keywords: keywords![kThin, kMedium, kThick],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:1974
         CSSPropertyID::kBottom => Grammar::Length {
             percent: true,
             nonnegative: false,
             quirks: false,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:3142
         CSSPropertyID::kContent => Grammar::Content,
@@ -779,13 +779,13 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
             percent: true,
             nonnegative: true,
             quirks: true,
-            keywords: &[
-                "auto",
-                "min-content",
-                "max-content",
-                "fit-content",
-                "stretch",
-                "-webkit-fill-available",
+            keywords: keywords![
+                kAuto,
+                kMinContent,
+                kMaxContent,
+                kFitContent,
+                kStretch,
+                kWebkitFillAvailable,
             ],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:5426
@@ -793,104 +793,104 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
             percent: true,
             nonnegative: false,
             quirks: false,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:5440
         CSSPropertyID::kInsetBlockStart => Grammar::Length {
             percent: true,
             nonnegative: false,
             quirks: false,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:5454
         CSSPropertyID::kInsetInlineEnd => Grammar::Length {
             percent: true,
             nonnegative: false,
             quirks: false,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:5468
         CSSPropertyID::kInsetInlineStart => Grammar::Length {
             percent: true,
             nonnegative: false,
             quirks: false,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:6252
         CSSPropertyID::kLeft => Grammar::Length {
             percent: true,
             nonnegative: false,
             quirks: false,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:6702
         CSSPropertyID::kMarginBlockEnd => Grammar::Length {
             percent: true,
             nonnegative: false,
             quirks: false,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:6716
         CSSPropertyID::kMarginBlockStart => Grammar::Length {
             percent: true,
             nonnegative: false,
             quirks: false,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:6725
         CSSPropertyID::kMarginBottom => Grammar::Length {
             percent: true,
             nonnegative: false,
             quirks: true,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:6758
         CSSPropertyID::kMarginInlineEnd => Grammar::Length {
             percent: true,
             nonnegative: false,
             quirks: false,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:6772
         CSSPropertyID::kMarginInlineStart => Grammar::Length {
             percent: true,
             nonnegative: false,
             quirks: false,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:6781
         CSSPropertyID::kMarginLeft => Grammar::Length {
             percent: true,
             nonnegative: false,
             quirks: true,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:6810
         CSSPropertyID::kMarginRight => Grammar::Length {
             percent: true,
             nonnegative: false,
             quirks: true,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:6839
         CSSPropertyID::kMarginTop => Grammar::Length {
             percent: true,
             nonnegative: false,
             quirks: true,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:7132
         CSSPropertyID::kMaxHeight => Grammar::Length {
             percent: true,
             nonnegative: true,
             quirks: true,
-            keywords: &[
-                "none",
-                "min-content",
-                "max-content",
-                "fit-content",
-                "stretch",
-                "-webkit-fill-available",
+            keywords: keywords![
+                kNone,
+                kMinContent,
+                kMaxContent,
+                kFitContent,
+                kStretch,
+                kWebkitFillAvailable,
             ],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:7152
@@ -898,13 +898,13 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
             percent: true,
             nonnegative: true,
             quirks: true,
-            keywords: &[
-                "none",
-                "min-content",
-                "max-content",
-                "fit-content",
-                "stretch",
-                "-webkit-fill-available",
+            keywords: keywords![
+                kNone,
+                kMinContent,
+                kMaxContent,
+                kFitContent,
+                kStretch,
+                kWebkitFillAvailable,
             ],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:7172
@@ -912,13 +912,13 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
             percent: true,
             nonnegative: true,
             quirks: false,
-            keywords: &[
-                "auto",
-                "min-content",
-                "max-content",
-                "fit-content",
-                "stretch",
-                "-webkit-fill-available",
+            keywords: keywords![
+                kAuto,
+                kMinContent,
+                kMaxContent,
+                kFitContent,
+                kStretch,
+                kWebkitFillAvailable,
             ],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:7181
@@ -926,13 +926,13 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
             percent: true,
             nonnegative: true,
             quirks: true,
-            keywords: &[
-                "auto",
-                "min-content",
-                "max-content",
-                "fit-content",
-                "stretch",
-                "-webkit-fill-available",
+            keywords: keywords![
+                kAuto,
+                kMinContent,
+                kMaxContent,
+                kFitContent,
+                kStretch,
+                kWebkitFillAvailable,
             ],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:7204
@@ -940,13 +940,13 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
             percent: true,
             nonnegative: true,
             quirks: false,
-            keywords: &[
-                "auto",
-                "min-content",
-                "max-content",
-                "fit-content",
-                "stretch",
-                "-webkit-fill-available",
+            keywords: keywords![
+                kAuto,
+                kMinContent,
+                kMaxContent,
+                kFitContent,
+                kStretch,
+                kWebkitFillAvailable,
             ],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:7213
@@ -954,13 +954,13 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
             percent: true,
             nonnegative: true,
             quirks: true,
-            keywords: &[
-                "auto",
-                "min-content",
-                "max-content",
-                "fit-content",
-                "stretch",
-                "-webkit-fill-available",
+            keywords: keywords![
+                kAuto,
+                kMinContent,
+                kMaxContent,
+                kFitContent,
+                kStretch,
+                kWebkitFillAvailable,
             ],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:7327
@@ -982,7 +982,7 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
             percent: false,
             nonnegative: true,
             quirks: false,
-            keywords: &["thin", "medium", "thick"],
+            keywords: keywords![kThin, kMedium, kThick],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:7865
         CSSPropertyID::kPaddingBlockEnd => Grammar::Length {
@@ -1045,7 +1045,7 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
             percent: true,
             nonnegative: false,
             quirks: false,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:8946
         CSSPropertyID::kScrollMarginBlockEnd => Grammar::Length {
@@ -1117,7 +1117,7 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
             percent: true,
             nonnegative: false,
             quirks: false,
-            keywords: &["auto"],
+            keywords: keywords![kAuto],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:11033
         CSSPropertyID::kWebkitBorderHorizontalSpacing => Grammar::Length {
@@ -1147,7 +1147,7 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
             percent: false,
             nonnegative: true,
             quirks: false,
-            keywords: &["thin", "medium", "thick"],
+            keywords: keywords![kThin, kMedium, kThick],
         },
         // cpp: third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc:12321
         CSSPropertyID::kWebkitTransformOriginZ => Grammar::Length {
@@ -1161,13 +1161,13 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
             percent: true,
             nonnegative: true,
             quirks: true,
-            keywords: &[
-                "auto",
-                "min-content",
-                "max-content",
-                "fit-content",
-                "stretch",
-                "-webkit-fill-available",
+            keywords: keywords![
+                kAuto,
+                kMinContent,
+                kMaxContent,
+                kFitContent,
+                kStretch,
+                kWebkitFillAvailable,
             ],
         },
         _ => Grammar::Unsupported,

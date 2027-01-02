@@ -46,14 +46,14 @@ impl CSSMathFunctionValue {
     }
     pub fn ComputeValue(
         &self,
-        resolver: &mut impl CSSMathLengthResolver,
+        resolver: &mut dyn CSSMathLengthResolver,
         percentage_basis: Option<f64>,
     ) -> Result<f64, MathError> {
         Ok(self.ClampToPermittedRange(self.expression.ComputeValue(resolver, percentage_basis)?))
     }
     pub fn ConvertToLength(
         &self,
-        resolver: &mut impl CSSMathLengthResolver,
+        resolver: &mut dyn CSSMathLengthResolver,
     ) -> Result<Length, MathError> {
         self.ConvertToLengthWithPercentageReference(resolver, false)
     }
@@ -63,7 +63,7 @@ impl CSSMathFunctionValue {
     // percentage comparison must wait until the used value is known.
     pub fn ConvertToLengthWithPercentageReference(
         &self,
-        resolver: &mut impl CSSMathLengthResolver,
+        resolver: &mut dyn CSSMathLengthResolver,
         allows_negative_percentage_reference: bool,
     ) -> Result<Length, MathError> {
         use CalculationResultCategory::*;

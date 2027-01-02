@@ -14,6 +14,13 @@ style
         = RuleSetInvalidationEngine
 ```
 
+For each new sheet the document calls
+[`SelectorDependencies`](invalidator/src/engine.rs) on the selected
+invalidator. Reused sheets keep the previous result. A shared typed
+sheet is scanned once. A quirks-mode sheet or a CSSOM edit may require
+parsing selector text instead. The document keeps the cache, merges
+the resulting flags and retains their scope and sheet order.
+
 | Owner | Responsibility |
 | --- | --- |
 | [Document](../style/src/engine/active_sheets.rs) | Synchronize active sheets, retain previous rule owners, lend the document's matcher, selector state and match signatures. Commit a successful update and keep pending interaction changes for retries. |

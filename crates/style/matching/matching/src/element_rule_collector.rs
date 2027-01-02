@@ -72,7 +72,6 @@ use crate::style_scope_frame::{StyleScope as SelectorStyleScope, StyleScopeFrame
 use style_model::css_selector::{GetPseudoId, MatchType};
 use style_model::properties::css_property::CSSProperty;
 use style_model::valid_property_filter::ValidPropertyFilter;
-use style_sheets::active_style_sheets::ActiveStyleSheet;
 use style_sheets::cascade_layer_map::CascadeLayerMap;
 use style_sheets::rule_set::{Interval, RuleData, RuleSet};
 use style_sheets::selector_filter::SelectorFilter;
@@ -1717,11 +1716,9 @@ fn PrepareRuleSetInputs(
 }
 
 fn CascadeLayerMapFor(inputs: &[RuleSetInput]) -> Rc<CascadeLayerMap> {
-    let active = inputs
-        .iter()
-        .map(|input| ActiveStyleSheet::new(Rc::new(()), Some(input.rule_set.clone())))
-        .collect::<Vec<_>>();
-    Rc::new(CascadeLayerMap::new(&active))
+    Rc::new(CascadeLayerMap::FromRuleSets(
+        inputs.iter().map(|input| input.rule_set.as_ref()),
+    ))
 }
 
 fn TransferredRules(

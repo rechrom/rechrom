@@ -90,8 +90,6 @@ impl EnvironmentVariableResolver for CascadeEnvironment<'_> {
         }
         // StyleEnvironmentVariables::ResolveVariable. Insets belong to the
         // view. An unobstructed view supplies zero for each of the four sides.
-        use crate::css_value::CSSValuePayload;
-        use crate::parser::{css_parser_mode::CSSParserMode, property_parser::ParseCustomProperty};
         if !indices.is_empty() {
             return None;
         }
@@ -100,14 +98,12 @@ impl EnvironmentVariableResolver for CascadeEnvironment<'_> {
             "safe-area-inset-bottom", "safe-area-inset-left",
         ].iter().position(|key| name == &foundation::AtomicString::from_str(key))?;
         let text = format!("{}px", self.insets[index]);
-        let property = ParseCustomProperty(
-            "--safe-area", &foundation::String::from(text.as_str()), false,
-            CSSParserMode::kHTMLStandardMode,
-        ).ok()?;
-        let CSSValuePayload::kUnparsedDeclarationClass(value) = property.Value().Payload() else {
-            return None;
-        };
-        Some(value.data.clone())
+        // An unsigned integer in px is a single, untainted dimension with
+        // no relative units or references. Keep the exact token and spelling
+        // without synthesizing a custom-property declaration to parse.
+        Some(Rc::new(crate::css_values::CSSVariableData::Create(
+            foundation::String::from(text.as_str()), false, false, 0,
+        )))
     }
     fn HasEnvironmentVariableReference(&self) -> bool {
         self.has_env.get()
@@ -138,28 +134,8 @@ impl TextLinkColors {
     }
 }
 
-pub(super) fn ParseLegacyHTMLColor(value: &str) -> Option<foundation::Color> {
-    let properties = ParseProperty(
-        CSSPropertyID::kColor,
-        &foundation::String::from(value),
-        false,
-        CSSParserMode::kHTMLQuirksMode,
-    )
-    .ok()?;
-    let value = properties
-        .iter()
-        .find(|property| property.PropertyID() == CSSPropertyID::kColor)?
-        .Value();
-    match value.Payload() {
-        CSSValuePayload::kColorClass(color) => Some(color.0.clone()),
-        CSSValuePayload::kIdentifierClass(identifier) => {
-            crate::css_values::NamedColor(identifier.0)
-        }
-        _ => None,
-    }
-}
-
 pub(super) fn DocumentBodyLinkColors(
+    resolver: &dyn IStyleResolverEngine,
     document: &StyleDocument,
 ) -> (
     Option<foundation::Color>,
@@ -186,7 +162,7 @@ pub(super) fn DocumentBodyLinkColors(
         document
             .Query(body).node
             .FindAttribute(name)
-            .and_then(|attribute| ParseLegacyHTMLColor(&attribute.value))
+            .and_then(|attribute| resolver.ParseLegacyHTMLColor(&attribute.value))
     };
     (color("link"), color("vlink"), color("alink"))
 }

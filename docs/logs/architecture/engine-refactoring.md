@@ -460,7 +460,7 @@ with its own coordinates. Neither algorithm needs to construct the other.
 ### Worked example with Style
 
 **Label the directories, then follow the constructors.** [Style](../../../crates/style/README.md)
-has 20 engine packages and nine shared packages. The tree marks grouping directories with 📁 and Cargo
+has 22 engine packages and nine shared packages. The tree marks grouping directories with 📁 and Cargo
 packages with 📦. Each package has its own `Cargo.toml` and an entry in
 the [workspace](../../../Cargo.toml). The right column identifies the
 engine interface or shared capability.
@@ -470,6 +470,8 @@ engine interface or shared capability.
 ├── 📦 style/                        IStyleEngine
 ├── 📁 sheets/
 │   ├── 📦 sheet_update/             IStyleSheetEngine
+│   ├── 📦 user_agent_sheets/        IUserAgentStyleSheetEngine
+│   ├── 📦 sheet_sources/            IStyleSheetSourceEngine
 │   ├── 📦 active_sheets/            IActiveStyleSheetsEngine
 │   └── 📦 rule_sync/                IRuleSetSynchronizationEngine
 ├── 📁 invalidation/

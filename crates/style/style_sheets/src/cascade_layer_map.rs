@@ -7,6 +7,7 @@
 
 use crate::active_style_sheets::ActiveStyleSheet;
 use crate::cascade_layer::CascadeLayer;
+use crate::rule_set::RuleSet;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
@@ -44,19 +45,26 @@ impl CascadeLayerMap {
     pub const kImplicitOuterLayerOrder: u16 = u16::MAX;
 
     pub fn new<S>(sheets: &[ActiveStyleSheet<S>]) -> Self {
+        Self::FromRuleSets(sheets.iter().filter_map(|sheet| sheet.rule_set.as_deref()))
+    }
+
+    /// Only the ordered RuleSets participate in layer order. Callers that
+    /// already have them can borrow them directly without creating sheet owners.
+    pub fn FromRuleSets<'a>(rules: impl Iterator<Item = &'a RuleSet>) -> Self {
         let canonical_root_layer = CascadeLayer::default();
         let mut canonical_layer_map = HashMap::new();
-        for sheet in sheets {
-            if let Some(root) = sheet
-                .rule_set
-                .as_ref()
-                .filter(|rule_set| rule_set.HasCascadeLayers())
-                .map(|rule_set| rule_set.CascadeLayers())
-            {
-                AddLayers(&canonical_root_layer, root, &mut canonical_layer_map);
+        for rule_set in rules {
+            if rule_set.HasCascadeLayers() {
+                AddLayers(&canonical_root_layer, rule_set.CascadeLayers(), &mut canonical_layer_map);
             }
         }
+        Self::FromCanonicalLayers(canonical_root_layer, canonical_layer_map)
+    }
 
+    fn FromCanonicalLayers(
+        canonical_root_layer: CascadeLayer,
+        canonical_layer_map: HashMap<CascadeLayer, CascadeLayer>,
+    ) -> Self {
         let mut next = 0;
         let mut canonical_orders = HashMap::new();
         ComputeLayerOrder(&canonical_root_layer, &mut next, &mut canonical_orders);

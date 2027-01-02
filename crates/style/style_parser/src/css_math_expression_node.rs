@@ -94,41 +94,36 @@ fn Function<T: TokenStreamTokenizer>(
             operands.push(Some(Sum(&mut guard, depth + 1, channels)?.0));
         }
     }
-    let node = match id.unwrap() {
-        CSSValueID::kCalc | CSSValueID::kWebkitCalc => {
-            if operands.len() != 1 {
-                return Err(MathError::Invalid);
-            }
-            operands.pop().flatten().ok_or(MathError::Invalid)?
+    BuildMathFunction(id.unwrap(), round_operator, operands)
+}
+
+// Both tokenized CSS and replayed variable values use the same arity checks
+// and typed expression construction once their arguments have been parsed.
+fn BuildMathFunction(
+    id: CSSValueID,
+    round_operator: CSSMathOperator,
+    mut operands: Vec<Option<CSSMathExpressionNode>>,
+) -> Result<CSSMathExpressionNode, MathError> {
+    use CSSMathOperator::*;
+    let count = operands.len();
+    let operator = match id {
+        CSSValueID::kCalc | CSSValueID::kWebkitCalc if count == 1 => {
+            return operands.pop().flatten().ok_or(MathError::Invalid);
         }
-        CSSValueID::kClamp => {
-            if operands.len() != 3 || operands[1].is_none() {
-                return Err(MathError::Invalid);
-            }
+        CSSValueID::kClamp if count == 3 => {
             // none bounds are removed rather than fabricated numeric values.
-            let center = operands[1].take().unwrap();
-            let low = operands[0].take();
-            let high = operands[2].take();
-            match (low, high) {
-                (None, None) => center,
-                (None, Some(h)) => CSSMathExpressionNode::Operation(Min, vec![center, h])?,
-                (Some(l), None) => CSSMathExpressionNode::Operation(Max, vec![l, center])?,
-                (Some(l), Some(h)) => CSSMathExpressionNode::Operation(Clamp, vec![l, center, h])?,
-            }
+            let center = operands[1].take().ok_or(MathError::Invalid)?;
+            return match (operands[0].take(), operands[2].take()) {
+                (None, None) => Ok(center),
+                (None, Some(h)) => CSSMathExpressionNode::Operation(Min, vec![center, h]),
+                (Some(l), None) => CSSMathExpressionNode::Operation(Max, vec![l, center]),
+                (Some(l), Some(h)) => CSSMathExpressionNode::Operation(Clamp, vec![l, center, h]),
+            };
         }
-        CSSValueID::kMin | CSSValueID::kMax => CSSMathExpressionNode::Operation(
-            if id == Some(CSSValueID::kMin) {
-                Min
-            } else {
-                Max
-            },
-            operands
-                .into_iter()
-                .collect::<Option<Vec<_>>>()
-                .ok_or(MathError::Invalid)?,
-        )?,
+        CSSValueID::kMin => Min,
+        CSSValueID::kMax => Max,
         CSSValueID::kRound => {
-            if operands.len() == 1
+            if count == 1
                 && operands[0]
                     .as_ref()
                     .is_some_and(|n| n.Category() == CalculationResultCategory::Number)
@@ -140,91 +135,31 @@ fn Function<T: TokenStreamTokenizer>(
             if operands.len() != 2 {
                 return Err(MathError::Invalid);
             }
-            CSSMathExpressionNode::Operation(
-                round_operator,
-                operands
-                    .into_iter()
-                    .collect::<Option<Vec<_>>>()
-                    .ok_or(MathError::Invalid)?,
-            )?
+            round_operator
         }
-        CSSValueID::kMod | CSSValueID::kRem | CSSValueID::kPow | CSSValueID::kAtan2 => {
-            if operands.len() != 2 {
-                return Err(MathError::Invalid);
-            }
-            CSSMathExpressionNode::Operation(
-                match id.unwrap() {
-                    CSSValueID::kMod => Mod,
-                    CSSValueID::kRem => Rem,
-                    CSSValueID::kPow => Pow,
-                    _ => Atan2,
-                },
-                operands
-                    .into_iter()
-                    .collect::<Option<Vec<_>>>()
-                    .ok_or(MathError::Invalid)?,
-            )?
-        }
-        CSSValueID::kHypot => {
-            if operands.is_empty() {
-                return Err(MathError::Invalid);
-            }
-            CSSMathExpressionNode::Operation(
-                Hypot,
-                operands
-                    .into_iter()
-                    .collect::<Option<Vec<_>>>()
-                    .ok_or(MathError::Invalid)?,
-            )?
-        }
-        CSSValueID::kLog => {
-            if !(1..=2).contains(&operands.len()) {
-                return Err(MathError::Invalid);
-            }
-            CSSMathExpressionNode::Operation(
-                Log,
-                operands
-                    .into_iter()
-                    .collect::<Option<Vec<_>>>()
-                    .ok_or(MathError::Invalid)?,
-            )?
-        }
-        CSSValueID::kAbs
-        | CSSValueID::kSign
-        | CSSValueID::kExp
-        | CSSValueID::kSqrt
-        | CSSValueID::kSin
-        | CSSValueID::kCos
-        | CSSValueID::kTan
-        | CSSValueID::kAsin
-        | CSSValueID::kAcos
-        | CSSValueID::kAtan => {
-            if operands.len() != 1 {
-                return Err(MathError::Invalid);
-            }
-            CSSMathExpressionNode::Operation(
-                match id.unwrap() {
-                    CSSValueID::kAbs => Abs,
-                    CSSValueID::kSign => Sign,
-                    CSSValueID::kExp => Exp,
-                    CSSValueID::kSqrt => Sqrt,
-                    CSSValueID::kSin => Sin,
-                    CSSValueID::kCos => Cos,
-                    CSSValueID::kTan => Tan,
-                    CSSValueID::kAsin => Asin,
-                    CSSValueID::kAcos => Acos,
-                    _ => Atan,
-                },
-                operands
-                    .into_iter()
-                    .collect::<Option<Vec<_>>>()
-                    .ok_or(MathError::Invalid)?,
-            )?
-        }
-        _ => unreachable!(),
+        CSSValueID::kMod if count == 2 => Mod,
+        CSSValueID::kRem if count == 2 => Rem,
+        CSSValueID::kPow if count == 2 => Pow,
+        CSSValueID::kAtan2 if count == 2 => Atan2,
+        CSSValueID::kHypot if count > 0 => Hypot,
+        CSSValueID::kLog if (1..=2).contains(&count) => Log,
+        CSSValueID::kAbs if count == 1 => Abs,
+        CSSValueID::kSign if count == 1 => Sign,
+        CSSValueID::kExp if count == 1 => Exp,
+        CSSValueID::kSqrt if count == 1 => Sqrt,
+        CSSValueID::kSin if count == 1 => Sin,
+        CSSValueID::kCos if count == 1 => Cos,
+        CSSValueID::kTan if count == 1 => Tan,
+        CSSValueID::kAsin if count == 1 => Asin,
+        CSSValueID::kAcos if count == 1 => Acos,
+        CSSValueID::kAtan if count == 1 => Atan,
+        _ => return Err(MathError::Invalid),
     };
-    drop(guard);
-    Ok(node)
+    let operands = operands
+        .into_iter()
+        .collect::<Option<Vec<_>>>()
+        .ok_or(MathError::Invalid)?;
+    CSSMathExpressionNode::Operation(operator, operands)
 }
 fn Term<T: TokenStreamTokenizer>(
     s: &mut CSSParserTokenStream<'_, T>,

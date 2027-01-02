@@ -4,7 +4,7 @@
 use foundation::{RuntimeEnabledFeatures};
 use style_values::{CSSPropertyID};
 
-pub fn IsExposed(id: CSSPropertyID) -> bool {
+pub const fn IsExposed(id: CSSPropertyID) -> bool {
     use CSSPropertyID::*;
     let line = RuntimeEnabledFeatures::CSSLineClampEnabled();
     let shorthand = RuntimeEnabledFeatures::CSSLineClampAsShorthandEnabled();

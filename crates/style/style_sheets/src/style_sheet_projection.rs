@@ -335,7 +335,7 @@ pub fn ParseUserAgentCSSWithRole(
     ParseUserAgentCSSIn(text, role, &Default::default())
 }
 
-pub(crate) fn ParseUserAgentCSSIn(
+pub fn ParseUserAgentCSSIn(
     text: &str,
     role: cssom::CSSUserAgentStyleSheetRole,
     allocators: &cssom::StyleSheetAllocators,

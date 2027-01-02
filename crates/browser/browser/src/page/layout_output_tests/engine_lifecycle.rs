@@ -658,6 +658,18 @@ pub(super) struct FixtureResolver {
 }
 
 impl crate::IStyleResolverEngine for FixtureResolver {
+    fn ResolveSVGLengths(&self, request: crate::SVGLengthRequest<'_>) -> crate::SVGLengthResult {
+        self.inner.ResolveSVGLengths(request)
+    }
+
+    fn ParseInterpolations(&self, request: crate::SampledStyle<'_>) -> crate::InterpolationResult {
+        self.inner.ParseInterpolations(request)
+    }
+
+    fn ParseLegacyHTMLColor(&self, value: &str) -> Option<foundation::Color> {
+        self.inner.ParseLegacyHTMLColor(value)
+    }
+
     fn ResolvePageStyle(
         &self,
         request: crate::PageStyleRequest<'_>,
@@ -977,7 +989,12 @@ fn injected_engines_drive_updates_after_navigation() {
         let style = traced_style(
             document.arena(),
             crate::StyleComponents {
-                style_sheets: Rc::new(crate::StyleSheetEngine::new(sheets.clone(), sync.clone())),
+                style_sheets: Rc::new(crate::StyleSheetEngine::new(
+                    Some(Rc::new(crate::UserAgentStyleSheetEngine::default())),
+                    Some(Rc::new(crate::StyleSheetSourceEngine)),
+                    sheets.clone(),
+                    sync.clone(),
+                )),
                 invalidation: invalidation.clone(),
                 recalc: recalc.clone(),
                 resolver: resolver.clone(),

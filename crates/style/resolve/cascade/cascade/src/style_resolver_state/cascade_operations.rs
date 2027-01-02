@@ -2425,15 +2425,29 @@ impl<'a> StyleResolverState<'a> {
 // keyed by UTF-8 text, so the per-lookup `AtomicString::Utf8` copy is avoided
 // by encoding into a stack buffer (same lossy conversion as `Utf8`).
 pub(crate) fn WithUtf8Name<R>(name: &AtomicString, f: impl FnOnce(&str) -> R) -> R {
-    let units = name.utf16_units().unwrap_or_default();
     let mut buffer = [0u8; 256];
+    let owned;
+    let text = match EncodeName(name, &mut buffer) {
+        Some(text) => text,
+        None => {
+            owned = name.Utf8();
+            &owned
+        }
+    };
+    f(text)
+}
+
+// Keep the UTF-16 decoder independent of each lookup's callback and result.
+#[inline(never)]
+fn EncodeName<'a>(name: &AtomicString, buffer: &'a mut [u8]) -> Option<&'a str> {
+    let units = name.utf16_units().unwrap_or_default();
     let mut length = 0;
     for character in char::decode_utf16(units.iter().copied()) {
         let character = character.unwrap_or(char::REPLACEMENT_CHARACTER);
         if length + character.len_utf8() > buffer.len() {
-            return f(&name.Utf8());
+            return None;
         }
         length += character.encode_utf8(&mut buffer[length..]).len();
     }
-    f(std::str::from_utf8(&buffer[..length]).expect("encoded UTF-8 is valid"))
+    Some(std::str::from_utf8(&buffer[..length]).expect("encoded UTF-8 is valid"))
 }

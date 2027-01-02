@@ -2437,7 +2437,7 @@ pub fn list_in(values: Vec<ValueRef>, separator: ListSeparator, owner: &MemoryAl
 }
 /// Source named-color table; excludes context-dependent system/current colors.
 pub fn NamedColor(id: CSSValueID) -> Option<Color> {
-    crate::property_parser_metadata::NamedColor(GetCSSValueName(id))
+    style_model::property_metadata::NamedColorForID(id)
 }
 
 pub fn math(

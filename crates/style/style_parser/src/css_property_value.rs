@@ -100,7 +100,7 @@ impl CSSPropertyValue {
         if !self.IsSetFromShorthand() {
             return CSSPropertyID::kInvalid;
         }
-        let shorthands = crate::property_parser_metadata::MatchingShorthands(self.PropertyID());
+        let shorthands = crate::property_parser_metadata::MatchingShorthandIds(self.PropertyID());
         shorthands[((self.bits_ >> Self::INDEX_SHIFT) & 3) as usize]
     }
     pub fn IsImportant(&self) -> bool {

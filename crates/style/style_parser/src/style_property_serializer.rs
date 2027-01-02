@@ -258,7 +258,7 @@ impl<'a> StylePropertySerializer<'a> {
                 continue;
             }
             let mut as_shorthand = false;
-            for shorthand_id in style_model::property_metadata::MatchingShorthands(id) {
+            for &shorthand_id in style_model::property_metadata::MatchingShorthandIds(id) {
                 let shorthand = Shorthand::For(shorthand_id);
                 if shorthand.properties.len() == 1 || !appeared.insert(shorthand_id) {
                     continue;

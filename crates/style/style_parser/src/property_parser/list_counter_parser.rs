@@ -196,7 +196,7 @@ pub(super) fn Consume<
         kListStyleType => ListType(id, stream, mode),
         kListStyleImage => ListImage(id, stream, mode, context),
         kListStylePosition => {
-            ConsumeLiteral(id, stream, mode, Grammar::Keywords(&["inside", "outside"]))
+            ConsumeLiteral(id, stream, mode, Grammar::Keywords(keywords![kInside, kOutside]))
         }
         _ => Err(unsupported(id, "list/counter consumer")),
     }

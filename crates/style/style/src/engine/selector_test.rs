@@ -208,6 +208,8 @@ fn shared_selector_sessions_refresh_scope_and_shadow_tree_state() {
         Default::default(),
         StyleComponents {
             style_sheets: Rc::new(StyleSheetEngine::new(
+                Some(Rc::new(crate::embedder::UserAgentStyleSheetEngine::default())),
+                Some(Rc::new(crate::embedder::StyleSheetSourceEngine)),
                 collection.clone(),
                 Rc::new(RuleSetSynchronizationEngine),
             )),
@@ -465,7 +467,7 @@ fn canonical_candidate_signatures_preserve_cascade_and_diagnostic_fallbacks() {
     // Built-in UA special pseudos remain conservative. The warm discarded
     // ordinary probe may be omitted, but ordinary resolution must still run.
     let ua = vec![crate::ParseUserAgentCSS(include_str!(
-        "../../../style_sheets/resources/user_agent/html.css"
+        "../../../sheets/user_agent_sheets/resources/user_agent/html.css"
     ))];
     engine.UpdateWith(&mut owner, &media(), &ua).unwrap();
     assert!(!engine.matches[&target].complete);
@@ -922,6 +924,8 @@ fn standalone_host_recalculates_without_a_browser_document() {
     let collections = Rc::new(CountCollections::default());
     let components = StyleComponents {
         style_sheets: Rc::new(StyleSheetEngine::new(
+            Some(Rc::new(crate::embedder::UserAgentStyleSheetEngine::default())),
+            Some(Rc::new(crate::embedder::StyleSheetSourceEngine)),
             collections.clone(),
             Rc::new(RuleSetSynchronizationEngine),
         )),

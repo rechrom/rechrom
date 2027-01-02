@@ -15,15 +15,35 @@ pub struct StyleComponents {
     pub matching: Rc<dyn IStyleRuleMatchingEngine>,
 }
 
+impl StyleComponents {
+    pub fn new(
+        style_sheets: Rc<dyn IStyleSheetEngine>,
+        invalidation: Rc<dyn IStyleInvalidationEngine>,
+        recalc: Rc<dyn IStyleRecalcEngine>,
+        resolver: Rc<dyn IStyleResolverEngine>,
+        container_query: Rc<dyn IContainerQueryEngine>,
+        matching: Rc<dyn IStyleRuleMatchingEngine>,
+    ) -> Self {
+        Self {
+            style_sheets,
+            invalidation,
+            recalc,
+            resolver,
+            container_query,
+            matching,
+        }
+    }
+}
+
 impl Default for StyleComponents {
     fn default() -> Self {
-        Self {
-            style_sheets: Rc::new(StyleSheetEngine::default()),
-            invalidation: Rc::new(StyleInvalidationEngine::default()),
-            recalc: Rc::new(StyleRecalcEngine),
-            resolver: Rc::new(StyleResolverEngine::default()),
-            container_query: Rc::new(ContainerQueryEngine::default()),
-            matching: Rc::new(StyleRuleMatchingEngine::default()),
-        }
+        Self::new(
+            Rc::new(StyleSheetEngine::default()),
+            Rc::new(StyleInvalidationEngine::default()),
+            Rc::new(StyleRecalcEngine),
+            Rc::new(StyleResolverEngine::default()),
+            Rc::new(ContainerQueryEngine::default()),
+            Rc::new(StyleRuleMatchingEngine::default()),
+        )
     }
 }

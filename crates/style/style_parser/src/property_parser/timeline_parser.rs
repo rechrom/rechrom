@@ -80,7 +80,7 @@ fn Side<T: TokenStreamTokenizer>(
     s: &mut Stream<T>,
     mode: CSSParserMode,
 ) -> Result<ValueRef, PropertyParseError> {
-    svg_parser::ConsumeLength(id, s, mode, true, false, &["auto"])
+    svg_parser::ConsumeLength(id, s, mode, true, false, keywords![kAuto])
 }
 
 // ConsumeSingleTimelineInset returns a pair even when the sides are identical.

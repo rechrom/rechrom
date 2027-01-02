@@ -46,7 +46,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                 percent: false,
                 nonnegative: true,
                 quirks: false,
-                keywords: &["auto"],
+                keywords: keywords![kAuto],
             },
         ),
         kContainIntrinsicWidth
@@ -66,7 +66,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                     percent: false,
                     nonnegative: true,
                     quirks: false,
-                    keywords: &["none"],
+                    keywords: keywords![kNone],
                 },
             )?;
             Ok(if has_auto {
@@ -258,7 +258,7 @@ pub(super) fn ParseShorthand<T: TokenStreamTokenizer>(
                     percent: false,
                     nonnegative: true,
                     quirks: false,
-                    keywords: &["auto"],
+                    keywords: keywords![kAuto],
                 },
             )?
         } else {

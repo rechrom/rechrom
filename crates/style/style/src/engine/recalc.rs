@@ -611,10 +611,11 @@ impl DocumentStyleEngine {
                         let animation_interpolations = if animation_samples.is_empty() {
                             Ok(None)
                         } else {
-                            crate::resolver::document_cascade::ParseAnimationInterpolations(
-                                animation_samples,
-                                DocumentParserMode(document),
-                            )
+                            self.resolver.ParseInterpolations(::resolver::SampledStyle {
+                                samples: animation_samples,
+                                mode: DocumentParserMode(document),
+                                kind: ::resolver::style_cascade::InterpolationKind::Invalidatable,
+                            })
                             .map(Some)
                         };
                         let animation_interpolations = match animation_interpolations {
@@ -638,16 +639,16 @@ impl DocumentStyleEngine {
                                 ));
                             }
                         };
-                        let transition_samples =
-                            view.TransitionStyles();
+                        let transition_samples = view.TransitionStyles();
                         let transition_interpolations = if transition_samples.is_empty() {
                             Ok(None)
                         } else {
-                            crate::resolver::document_cascade::ParseTransitionInterpolations(
-                                    transition_samples,
-                                    DocumentParserMode(document),
-                                )
-                                .map(Some)
+                            self.resolver.ParseInterpolations(::resolver::SampledStyle {
+                                samples: transition_samples,
+                                mode: DocumentParserMode(document),
+                                kind: ::resolver::style_cascade::InterpolationKind::Transition,
+                            })
+                            .map(Some)
                         };
                         let transition_interpolations = match transition_interpolations {
                             Ok(interpolations) => interpolations,

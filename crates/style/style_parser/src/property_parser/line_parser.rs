@@ -209,7 +209,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
             id,
             s,
             mode,
-            Grammar::Keywords(&["normal", "collapse", "-webkit-legacy"]),
+            Grammar::Keywords(keywords![kNormal, kCollapse, kWebkitLegacy]),
         ),
         kBlockEllipsis | kBreakBefore | kBreakAfter | kBreakInside => {
             ConsumeLiteral(id, s, mode, GrammarFor(id))

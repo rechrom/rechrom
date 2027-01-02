@@ -232,7 +232,7 @@ fn ConsumeGridBreadth<T: TokenStreamTokenizer>(
     if !(matches!(
         stream.Peek().GetType(),
         kDimensionToken | kNumberToken | kPercentageToken
-    ) || matches(stream.Peek().Id(), &["auto", "min-content", "max-content"])
+    ) || matches(stream.Peek().Id(), keywords![kAuto, kMinContent, kMaxContent])
         || IsMathFunction(stream))
     {
         return Ok(None);
@@ -245,7 +245,7 @@ fn ConsumeGridBreadth<T: TokenStreamTokenizer>(
             percent: true,
             nonnegative: true,
             quirks: false,
-            keywords: &["auto", "min-content", "max-content"],
+            keywords: keywords![kAuto, kMinContent, kMaxContent],
         },
     )
     .map(Some)

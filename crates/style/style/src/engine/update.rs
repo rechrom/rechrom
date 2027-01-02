@@ -15,11 +15,11 @@ impl DocumentStyleEngine {
         document: &mut StyleDocument,
     ) -> Result<crate::StyleUpdateResult, DocumentStyleError> {
         let dirty = self.ReadEnvironment(document)?;
-        CommitCSSOMEdits(document);
+        CommitCSSOMEdits(self.style_sheets.as_ref(), document)?;
         self.ConsumeFontsNeedUpdate(document);
         let media = self.media_values.clone();
-        let user_agent = self.UserAgentStyleSheets();
-        let sheets = user_agent.ForDocument(document, media.theme.mobile_media_controls);
+        let engine = self.style_sheets.clone();
+        let sheets = engine.UserAgentStyleSheets(document, media.theme.mobile_media_controls);
         let impact = self.UpdateForStyleRequest(document, &media, sheets.into(), None, None)?;
         self.inputs.ClearDirty(dirty);
         Ok(impact)
@@ -48,27 +48,17 @@ impl DocumentStyleEngine {
         let Some(node) = element.StyleIndex(document) else {
             return Ok(());
         };
-        CommitCSSOMEdits(document);
+        CommitCSSOMEdits(self.style_sheets.as_ref(), document)?;
         self.ConsumeFontsNeedUpdate(document);
         let media = self.media_values.clone();
-        let user_agent = self.UserAgentStyleSheets();
-        let sheets = user_agent.ForDocument(document, media.theme.mobile_media_controls);
+        let engine = self.style_sheets.clone();
+        let sheets = engine.UserAgentStyleSheets(document, media.theme.mobile_media_controls);
         self.EnsureComputedStyle(document, &media, sheets, node)
     }
 
     /// The read door: a borrowed view over this live owner.
     pub fn Query(&self) -> crate::queries::StyleQuery<'_> {
         self
-    }
-
-    /// cpp: css_default_style_sheets.cc:76-81 CSSDefaultStyleSheets::Instance():
-    /// the default sheets are created on first use and shared afterwards.
-    fn UserAgentStyleSheets(&mut self) -> Rc<crate::user_agent_style_sheets::UserAgentStyleSheets> {
-        self.user_agent_style_sheets
-            .get_or_insert_with(|| {
-                Rc::new(crate::user_agent_style_sheets::UserAgentStyleSheets::new())
-            })
-            .clone()
     }
 
     /// Whether the last Update consumed a provisional font metric (a
@@ -425,19 +415,18 @@ impl DocumentStyleEngine {
 /// CSSOM rule edits changed in place (`cssom_rules`' live StyleSheetContents)
 /// are committed once, here, before the active sheets and their RuleSets are
 /// read, however many edits script made since the last update.
-fn CommitCSSOMEdits(document: &mut StyleDocument) {
-    if !CSS_REGISTRY.Contains(CSSModule::CSSOMEditing) {
-        return;
-    }
-    if document.StyleSheets().HasPendingEdits() {
+fn CommitCSSOMEdits(engine: &dyn IStyleSheetEngine, document: &mut StyleDocument) -> Result<(), DocumentStyleError> {
+    if CSS_REGISTRY.Contains(CSSModule::CSSOMEditing) && document.StyleSheets().HasPendingEdits() {
+        let parser = engine.Sources().ok_or(DocumentStyleError::Unsupported("cssom-sheet-source"))?;
         let mut trace = trace_event::span("style_rules", "StyleEngine.CommitCSSOMEdits");
         let mut committed = 0;
         document.SetStyleSheet(StyleSheetUpdate::LiveEdits(&mut |sheet| {
             committed += 1;
-            crate::cssom_rules::MaterializeLiveEdits(sheet)
+            parser.MaterializeLiveEdits(sheet)
         }));
         trace.set("sheets", committed as f64);
     }
+    Ok(())
 }
 
 impl DocumentStyleEngine {

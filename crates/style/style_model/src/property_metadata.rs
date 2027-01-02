@@ -3,7 +3,7 @@
 // the same immutable Chromium tables. Grammar and source-location metadata stay
 // in style_parser.
 #![allow(non_snake_case)]
-use style_values::CSSPropertyID;
+use style_values::{CSSPropertyID, CSSValueID};
 
 pub fn UnresolvedPropertyIDFromInteger(value: i32) -> CSSPropertyID {
     if value > style_values::kIntLastCSSProperty {
@@ -871,252 +871,265 @@ pub fn ShorthandFor(id: CSSPropertyID) -> &'static [CSSPropertyID] {
     })
 }
 
+// Exposure precedes the two-bit shorthand index in CSSPropertyValue.
+// Both feature sets have const exposure checks. Keep the generated order
+// and build the exposed prefix once, with no allocation per declaration.
+macro_rules! exposed_shorthands {
+    ($features:ident, $($id:expr),+ $(,)?) => {{
+        const IDS: &[CSSPropertyID] = &[$($id),+];
+        const EXPOSED: ([CSSPropertyID; IDS.len()], usize) = {
+            let mut ids = [CSSPropertyID::kInvalid; IDS.len()];
+            let mut i = 0;
+            let mut len = 0;
+            while i < IDS.len() {
+                if crate::$features::IsExposed(IDS[i]) {
+                    ids[len] = IDS[i];
+                    len += 1;
+                }
+                i += 1;
+            }
+            (ids, len)
+        };
+        const { EXPOSED.0.split_at(EXPOSED.1).0 }
+    }};
+}
+
 pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
+    MatchingShorthandIds(id).to_vec()
+}
+
+pub fn MatchingShorthandIds(id: CSSPropertyID) -> &'static [CSSPropertyID] {
     crate::match_css_property!(id, {
-        CSSPropertyID::kMaxLines => vec![
+        CSSPropertyID::kMaxLines => exposed_shorthands!(
+            line_features,
             CSSPropertyID::kAlternativeLineClampShorthand,
             CSSPropertyID::kAlternativeWebkitLineClampShorthand,
-        ]
-        .into_iter()
-        .filter(|&id| crate::line_features::IsExposed(id))
-        .collect(),
-        CSSPropertyID::kBlockEllipsis => vec![
+        ),
+        CSSPropertyID::kBlockEllipsis => exposed_shorthands!(
+            line_features,
             CSSPropertyID::kAlternativeLineClampShorthand,
             CSSPropertyID::kAlternativeWebkitLineClampShorthand,
-        ]
-        .into_iter()
-        .filter(|&id| crate::line_features::IsExposed(id))
-        .collect(),
-        CSSPropertyID::kContinue => vec![
+        ),
+        CSSPropertyID::kContinue => exposed_shorthands!(
+            line_features,
             CSSPropertyID::kAlternativeLineClampShorthand,
             CSSPropertyID::kAlternativeWebkitLineClampShorthand,
-        ]
-        .into_iter()
-        .filter(|&id| crate::line_features::IsExposed(id))
-        .collect(),
-        CSSPropertyID::kAnimationDuration => vec![CSSPropertyID::kAnimation],
-        CSSPropertyID::kAnimationTimingFunction => vec![CSSPropertyID::kAnimation],
-        CSSPropertyID::kAnimationDelay => vec![CSSPropertyID::kAnimation],
-        CSSPropertyID::kAnimationIterationCount => vec![CSSPropertyID::kAnimation],
-        CSSPropertyID::kAnimationDirection => vec![CSSPropertyID::kAnimation],
-        CSSPropertyID::kAnimationFillMode => vec![CSSPropertyID::kAnimation],
-        CSSPropertyID::kAnimationPlayState => vec![CSSPropertyID::kAnimation],
-        CSSPropertyID::kAnimationName => vec![CSSPropertyID::kAnimation],
-        CSSPropertyID::kAnimationTimeline => vec![CSSPropertyID::kAnimation],
+        ),
+        CSSPropertyID::kAnimationDuration => &[CSSPropertyID::kAnimation],
+        CSSPropertyID::kAnimationTimingFunction => &[CSSPropertyID::kAnimation],
+        CSSPropertyID::kAnimationDelay => &[CSSPropertyID::kAnimation],
+        CSSPropertyID::kAnimationIterationCount => &[CSSPropertyID::kAnimation],
+        CSSPropertyID::kAnimationDirection => &[CSSPropertyID::kAnimation],
+        CSSPropertyID::kAnimationFillMode => &[CSSPropertyID::kAnimation],
+        CSSPropertyID::kAnimationPlayState => &[CSSPropertyID::kAnimation],
+        CSSPropertyID::kAnimationName => &[CSSPropertyID::kAnimation],
+        CSSPropertyID::kAnimationTimeline => &[CSSPropertyID::kAnimation],
         CSSPropertyID::kAnimationRangeStart => {
-            vec![CSSPropertyID::kAnimation, CSSPropertyID::kAnimationRange]
+            &[CSSPropertyID::kAnimation, CSSPropertyID::kAnimationRange]
         },
         CSSPropertyID::kAnimationRangeEnd => {
-            vec![CSSPropertyID::kAnimation, CSSPropertyID::kAnimationRange]
+            &[CSSPropertyID::kAnimation, CSSPropertyID::kAnimationRange]
         },
-        CSSPropertyID::kBackgroundImage => vec![CSSPropertyID::kBackground],
-        CSSPropertyID::kBackgroundPositionX => vec![
+        CSSPropertyID::kBackgroundImage => &[CSSPropertyID::kBackground],
+        CSSPropertyID::kBackgroundPositionX => &[
             CSSPropertyID::kBackground,
             CSSPropertyID::kBackgroundPosition,
         ],
-        CSSPropertyID::kBackgroundPositionY => vec![
+        CSSPropertyID::kBackgroundPositionY => &[
             CSSPropertyID::kBackground,
             CSSPropertyID::kBackgroundPosition,
         ],
-        CSSPropertyID::kBackgroundSize => vec![CSSPropertyID::kBackground],
-        CSSPropertyID::kBackgroundRepeat => vec![CSSPropertyID::kBackground],
-        CSSPropertyID::kBackgroundAttachment => vec![CSSPropertyID::kBackground],
-        CSSPropertyID::kBackgroundOrigin => vec![CSSPropertyID::kBackground],
-        CSSPropertyID::kBackgroundClip => vec![CSSPropertyID::kBackground],
-        CSSPropertyID::kBackgroundColor => vec![CSSPropertyID::kBackground],
-        CSSPropertyID::kBorderTopColor => vec![
+        CSSPropertyID::kBackgroundSize => &[CSSPropertyID::kBackground],
+        CSSPropertyID::kBackgroundRepeat => &[CSSPropertyID::kBackground],
+        CSSPropertyID::kBackgroundAttachment => &[CSSPropertyID::kBackground],
+        CSSPropertyID::kBackgroundOrigin => &[CSSPropertyID::kBackground],
+        CSSPropertyID::kBackgroundClip => &[CSSPropertyID::kBackground],
+        CSSPropertyID::kBackgroundColor => &[CSSPropertyID::kBackground],
+        CSSPropertyID::kBorderTopColor => &[
             CSSPropertyID::kBorder,
             CSSPropertyID::kBorderColor,
             CSSPropertyID::kBorderTop,
         ],
-        CSSPropertyID::kBorderTopStyle => vec![
+        CSSPropertyID::kBorderTopStyle => &[
             CSSPropertyID::kBorder,
             CSSPropertyID::kBorderStyle,
             CSSPropertyID::kBorderTop,
         ],
-        CSSPropertyID::kBorderTopWidth => vec![
+        CSSPropertyID::kBorderTopWidth => &[
             CSSPropertyID::kBorder,
             CSSPropertyID::kBorderWidth,
             CSSPropertyID::kBorderTop,
         ],
-        CSSPropertyID::kBorderRightColor => vec![
+        CSSPropertyID::kBorderRightColor => &[
             CSSPropertyID::kBorder,
             CSSPropertyID::kBorderColor,
             CSSPropertyID::kBorderRight,
         ],
-        CSSPropertyID::kBorderRightStyle => vec![
+        CSSPropertyID::kBorderRightStyle => &[
             CSSPropertyID::kBorder,
             CSSPropertyID::kBorderStyle,
             CSSPropertyID::kBorderRight,
         ],
-        CSSPropertyID::kBorderRightWidth => vec![
+        CSSPropertyID::kBorderRightWidth => &[
             CSSPropertyID::kBorder,
             CSSPropertyID::kBorderWidth,
             CSSPropertyID::kBorderRight,
         ],
-        CSSPropertyID::kBorderBottomColor => vec![
+        CSSPropertyID::kBorderBottomColor => &[
             CSSPropertyID::kBorder,
             CSSPropertyID::kBorderColor,
             CSSPropertyID::kBorderBottom,
         ],
-        CSSPropertyID::kBorderBottomStyle => vec![
+        CSSPropertyID::kBorderBottomStyle => &[
             CSSPropertyID::kBorder,
             CSSPropertyID::kBorderStyle,
             CSSPropertyID::kBorderBottom,
         ],
-        CSSPropertyID::kBorderBottomWidth => vec![
+        CSSPropertyID::kBorderBottomWidth => &[
             CSSPropertyID::kBorder,
             CSSPropertyID::kBorderWidth,
             CSSPropertyID::kBorderBottom,
         ],
-        CSSPropertyID::kBorderLeftColor => vec![
+        CSSPropertyID::kBorderLeftColor => &[
             CSSPropertyID::kBorder,
             CSSPropertyID::kBorderColor,
             CSSPropertyID::kBorderLeft,
         ],
-        CSSPropertyID::kBorderLeftStyle => vec![
+        CSSPropertyID::kBorderLeftStyle => &[
             CSSPropertyID::kBorder,
             CSSPropertyID::kBorderStyle,
             CSSPropertyID::kBorderLeft,
         ],
-        CSSPropertyID::kBorderLeftWidth => vec![
+        CSSPropertyID::kBorderLeftWidth => &[
             CSSPropertyID::kBorder,
             CSSPropertyID::kBorderWidth,
             CSSPropertyID::kBorderLeft,
         ],
         CSSPropertyID::kBorderImageSource => {
-            vec![CSSPropertyID::kBorder, CSSPropertyID::kBorderImage]
+            &[CSSPropertyID::kBorder, CSSPropertyID::kBorderImage]
         },
         CSSPropertyID::kBorderImageSlice => {
-            vec![CSSPropertyID::kBorder, CSSPropertyID::kBorderImage]
+            &[CSSPropertyID::kBorder, CSSPropertyID::kBorderImage]
         },
         CSSPropertyID::kBorderImageWidth => {
-            vec![CSSPropertyID::kBorder, CSSPropertyID::kBorderImage]
+            &[CSSPropertyID::kBorder, CSSPropertyID::kBorderImage]
         },
         CSSPropertyID::kBorderImageOutset => {
-            vec![CSSPropertyID::kBorder, CSSPropertyID::kBorderImage]
+            &[CSSPropertyID::kBorder, CSSPropertyID::kBorderImage]
         },
         CSSPropertyID::kBorderImageRepeat => {
-            vec![CSSPropertyID::kBorder, CSSPropertyID::kBorderImage]
+            &[CSSPropertyID::kBorder, CSSPropertyID::kBorderImage]
         },
-        CSSPropertyID::kBorderBlockStartColor => vec![
+        CSSPropertyID::kBorderBlockStartColor => &[
             CSSPropertyID::kBorderBlock,
             CSSPropertyID::kBorderBlockStart,
             CSSPropertyID::kBorderBlockColor,
         ],
-        CSSPropertyID::kBorderBlockStartStyle => vec![
+        CSSPropertyID::kBorderBlockStartStyle => &[
             CSSPropertyID::kBorderBlock,
             CSSPropertyID::kBorderBlockStart,
             CSSPropertyID::kBorderBlockStyle,
         ],
-        CSSPropertyID::kBorderBlockStartWidth => vec![
+        CSSPropertyID::kBorderBlockStartWidth => &[
             CSSPropertyID::kBorderBlock,
             CSSPropertyID::kBorderBlockStart,
             CSSPropertyID::kBorderBlockWidth,
         ],
-        CSSPropertyID::kBorderBlockEndColor => vec![
+        CSSPropertyID::kBorderBlockEndColor => &[
             CSSPropertyID::kBorderBlock,
             CSSPropertyID::kBorderBlockEnd,
             CSSPropertyID::kBorderBlockColor,
         ],
-        CSSPropertyID::kBorderBlockEndStyle => vec![
+        CSSPropertyID::kBorderBlockEndStyle => &[
             CSSPropertyID::kBorderBlock,
             CSSPropertyID::kBorderBlockEnd,
             CSSPropertyID::kBorderBlockStyle,
         ],
-        CSSPropertyID::kBorderBlockEndWidth => vec![
+        CSSPropertyID::kBorderBlockEndWidth => &[
             CSSPropertyID::kBorderBlock,
             CSSPropertyID::kBorderBlockEnd,
             CSSPropertyID::kBorderBlockWidth,
         ],
-        CSSPropertyID::kBorderInlineStartColor => vec![
+        CSSPropertyID::kBorderInlineStartColor => &[
             CSSPropertyID::kBorderInline,
             CSSPropertyID::kBorderInlineStart,
             CSSPropertyID::kBorderInlineColor,
         ],
-        CSSPropertyID::kBorderInlineStartStyle => vec![
+        CSSPropertyID::kBorderInlineStartStyle => &[
             CSSPropertyID::kBorderInline,
             CSSPropertyID::kBorderInlineStart,
             CSSPropertyID::kBorderInlineStyle,
         ],
-        CSSPropertyID::kBorderInlineStartWidth => vec![
+        CSSPropertyID::kBorderInlineStartWidth => &[
             CSSPropertyID::kBorderInline,
             CSSPropertyID::kBorderInlineStart,
             CSSPropertyID::kBorderInlineWidth,
         ],
-        CSSPropertyID::kBorderInlineEndColor => vec![
+        CSSPropertyID::kBorderInlineEndColor => &[
             CSSPropertyID::kBorderInline,
             CSSPropertyID::kBorderInlineEnd,
             CSSPropertyID::kBorderInlineColor,
         ],
-        CSSPropertyID::kBorderInlineEndStyle => vec![
+        CSSPropertyID::kBorderInlineEndStyle => &[
             CSSPropertyID::kBorderInline,
             CSSPropertyID::kBorderInlineEnd,
             CSSPropertyID::kBorderInlineStyle,
         ],
-        CSSPropertyID::kBorderInlineEndWidth => vec![
+        CSSPropertyID::kBorderInlineEndWidth => &[
             CSSPropertyID::kBorderInline,
             CSSPropertyID::kBorderInlineEnd,
             CSSPropertyID::kBorderInlineWidth,
         ],
-        CSSPropertyID::kBorderTopLeftRadius => vec![
+        CSSPropertyID::kBorderTopLeftRadius => exposed_shorthands!(
+            corner_features,
             CSSPropertyID::kCorner,
             CSSPropertyID::kBorderRadius,
             CSSPropertyID::kCornerLeft,
             CSSPropertyID::kCornerTop,
             CSSPropertyID::kCornerTopLeft,
-        ]
-        .into_iter()
-        .filter(|&id| crate::corner_features::IsExposed(id))
-        .collect(),
-        CSSPropertyID::kBorderTopRightRadius => vec![
+        ),
+        CSSPropertyID::kBorderTopRightRadius => exposed_shorthands!(
+            corner_features,
             CSSPropertyID::kCorner,
             CSSPropertyID::kBorderRadius,
             CSSPropertyID::kCornerRight,
             CSSPropertyID::kCornerTop,
             CSSPropertyID::kCornerTopRight,
-        ]
-        .into_iter()
-        .filter(|&id| crate::corner_features::IsExposed(id))
-        .collect(),
-        CSSPropertyID::kBorderBottomRightRadius => vec![
+        ),
+        CSSPropertyID::kBorderBottomRightRadius => exposed_shorthands!(
+            corner_features,
             CSSPropertyID::kCorner,
             CSSPropertyID::kBorderRadius,
             CSSPropertyID::kCornerBottom,
             CSSPropertyID::kCornerRight,
             CSSPropertyID::kCornerBottomRight,
-        ]
-        .into_iter()
-        .filter(|&id| crate::corner_features::IsExposed(id))
-        .collect(),
-        CSSPropertyID::kBorderBottomLeftRadius => vec![
+        ),
+        CSSPropertyID::kBorderBottomLeftRadius => exposed_shorthands!(
+            corner_features,
             CSSPropertyID::kCorner,
             CSSPropertyID::kBorderRadius,
             CSSPropertyID::kCornerBottom,
             CSSPropertyID::kCornerLeft,
             CSSPropertyID::kCornerBottomLeft,
-        ]
-        .into_iter()
-        .filter(|&id| crate::corner_features::IsExposed(id))
-        .collect(),
-        CSSPropertyID::kWebkitBorderHorizontalSpacing => vec![CSSPropertyID::kBorderSpacing],
-        CSSPropertyID::kWebkitBorderVerticalSpacing => vec![CSSPropertyID::kBorderSpacing],
-        CSSPropertyID::kColumnRuleWidth => vec![
+        ),
+        CSSPropertyID::kWebkitBorderHorizontalSpacing => &[CSSPropertyID::kBorderSpacing],
+        CSSPropertyID::kWebkitBorderVerticalSpacing => &[CSSPropertyID::kBorderSpacing],
+        CSSPropertyID::kColumnRuleWidth => &[
             CSSPropertyID::kRule,
             CSSPropertyID::kColumnRule,
             CSSPropertyID::kRuleWidth,
         ],
-        CSSPropertyID::kColumnRuleStyle => vec![
+        CSSPropertyID::kColumnRuleStyle => &[
             CSSPropertyID::kRule,
             CSSPropertyID::kColumnRule,
             CSSPropertyID::kRuleStyle,
         ],
-        CSSPropertyID::kColumnRuleColor => vec![
+        CSSPropertyID::kColumnRuleColor => &[
             CSSPropertyID::kRule,
             CSSPropertyID::kColumnRule,
             CSSPropertyID::kRuleColor,
         ],
-        CSSPropertyID::kColumnRuleInsetCapStart => vec![
+        CSSPropertyID::kColumnRuleInsetCapStart => &[
             CSSPropertyID::kRuleInset,
             CSSPropertyID::kColumnRuleInset,
             CSSPropertyID::kRuleInsetCap,
@@ -1124,7 +1137,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kColumnRuleInsetCap,
             CSSPropertyID::kColumnRuleInsetStart,
         ],
-        CSSPropertyID::kColumnRuleInsetCapEnd => vec![
+        CSSPropertyID::kColumnRuleInsetCapEnd => &[
             CSSPropertyID::kRuleInset,
             CSSPropertyID::kColumnRuleInset,
             CSSPropertyID::kRuleInsetCap,
@@ -1132,7 +1145,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kColumnRuleInsetCap,
             CSSPropertyID::kColumnRuleInsetEnd,
         ],
-        CSSPropertyID::kColumnRuleInsetJunctionStart => vec![
+        CSSPropertyID::kColumnRuleInsetJunctionStart => &[
             CSSPropertyID::kRuleInset,
             CSSPropertyID::kColumnRuleInset,
             CSSPropertyID::kRuleInsetJunction,
@@ -1140,7 +1153,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kColumnRuleInsetJunction,
             CSSPropertyID::kColumnRuleInsetStart,
         ],
-        CSSPropertyID::kColumnRuleInsetJunctionEnd => vec![
+        CSSPropertyID::kColumnRuleInsetJunctionEnd => &[
             CSSPropertyID::kRuleInset,
             CSSPropertyID::kColumnRuleInset,
             CSSPropertyID::kRuleInsetEnd,
@@ -1148,15 +1161,16 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kColumnRuleInsetEnd,
             CSSPropertyID::kColumnRuleInsetJunction,
         ],
-        CSSPropertyID::kColumnWidth => vec![CSSPropertyID::kColumns],
-        CSSPropertyID::kColumnCount => vec![CSSPropertyID::kColumns],
-        CSSPropertyID::kColumnHeight => vec![CSSPropertyID::kColumns],
-        CSSPropertyID::kColumnWrap => vec![CSSPropertyID::kColumns],
-        CSSPropertyID::kContainIntrinsicWidth => vec![CSSPropertyID::kContainIntrinsicSize],
-        CSSPropertyID::kContainIntrinsicHeight => vec![CSSPropertyID::kContainIntrinsicSize],
-        CSSPropertyID::kContainerName => vec![CSSPropertyID::kContainer],
-        CSSPropertyID::kContainerType => vec![CSSPropertyID::kContainer],
-        CSSPropertyID::kCornerTopLeftShape => vec![
+        CSSPropertyID::kColumnWidth => &[CSSPropertyID::kColumns],
+        CSSPropertyID::kColumnCount => &[CSSPropertyID::kColumns],
+        CSSPropertyID::kColumnHeight => &[CSSPropertyID::kColumns],
+        CSSPropertyID::kColumnWrap => &[CSSPropertyID::kColumns],
+        CSSPropertyID::kContainIntrinsicWidth => &[CSSPropertyID::kContainIntrinsicSize],
+        CSSPropertyID::kContainIntrinsicHeight => &[CSSPropertyID::kContainIntrinsicSize],
+        CSSPropertyID::kContainerName => &[CSSPropertyID::kContainer],
+        CSSPropertyID::kContainerType => &[CSSPropertyID::kContainer],
+        CSSPropertyID::kCornerTopLeftShape => exposed_shorthands!(
+            corner_features,
             CSSPropertyID::kCorner,
             CSSPropertyID::kCornerLeft,
             CSSPropertyID::kCornerShape,
@@ -1164,11 +1178,9 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kCornerLeftShape,
             CSSPropertyID::kCornerTopLeft,
             CSSPropertyID::kCornerTopShape,
-        ]
-        .into_iter()
-        .filter(|&id| crate::corner_features::IsExposed(id))
-        .collect(),
-        CSSPropertyID::kCornerTopRightShape => vec![
+        ),
+        CSSPropertyID::kCornerTopRightShape => exposed_shorthands!(
+            corner_features,
             CSSPropertyID::kCorner,
             CSSPropertyID::kCornerRight,
             CSSPropertyID::kCornerShape,
@@ -1176,11 +1188,9 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kCornerRightShape,
             CSSPropertyID::kCornerTopRight,
             CSSPropertyID::kCornerTopShape,
-        ]
-        .into_iter()
-        .filter(|&id| crate::corner_features::IsExposed(id))
-        .collect(),
-        CSSPropertyID::kCornerBottomRightShape => vec![
+        ),
+        CSSPropertyID::kCornerBottomRightShape => exposed_shorthands!(
+            corner_features,
             CSSPropertyID::kCorner,
             CSSPropertyID::kCornerBottom,
             CSSPropertyID::kCornerRight,
@@ -1188,11 +1198,9 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kCornerBottomRight,
             CSSPropertyID::kCornerBottomShape,
             CSSPropertyID::kCornerRightShape,
-        ]
-        .into_iter()
-        .filter(|&id| crate::corner_features::IsExposed(id))
-        .collect(),
-        CSSPropertyID::kCornerBottomLeftShape => vec![
+        ),
+        CSSPropertyID::kCornerBottomLeftShape => exposed_shorthands!(
+            corner_features,
             CSSPropertyID::kCorner,
             CSSPropertyID::kCornerBottom,
             CSSPropertyID::kCornerLeft,
@@ -1200,239 +1208,220 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kCornerBottomLeft,
             CSSPropertyID::kCornerBottomShape,
             CSSPropertyID::kCornerLeftShape,
-        ]
-        .into_iter()
-        .filter(|&id| crate::corner_features::IsExposed(id))
-        .collect(),
-        CSSPropertyID::kBorderEndStartRadius => vec![
+        ),
+        CSSPropertyID::kBorderEndStartRadius => exposed_shorthands!(
+            corner_features,
             CSSPropertyID::kCornerBlockEnd,
             CSSPropertyID::kCornerInlineStart,
             CSSPropertyID::kCornerEndStart,
-        ]
-        .into_iter()
-        .filter(|&id| crate::corner_features::IsExposed(id))
-        .collect(),
-        CSSPropertyID::kCornerEndStartShape => vec![
+        ),
+        CSSPropertyID::kCornerEndStartShape => exposed_shorthands!(
+            corner_features,
             CSSPropertyID::kCornerBlockEnd,
             CSSPropertyID::kCornerInlineStart,
             CSSPropertyID::kCornerBlockEndShape,
             CSSPropertyID::kCornerEndStart,
             CSSPropertyID::kCornerInlineStartShape,
-        ]
-        .into_iter()
-        .filter(|&id| crate::corner_features::IsExposed(id))
-        .collect(),
-        CSSPropertyID::kBorderEndEndRadius => vec![
+        ),
+        CSSPropertyID::kBorderEndEndRadius => exposed_shorthands!(
+            corner_features,
             CSSPropertyID::kCornerBlockEnd,
             CSSPropertyID::kCornerInlineEnd,
             CSSPropertyID::kCornerEndEnd,
-        ]
-        .into_iter()
-        .filter(|&id| crate::corner_features::IsExposed(id))
-        .collect(),
-        CSSPropertyID::kCornerEndEndShape => vec![
+        ),
+        CSSPropertyID::kCornerEndEndShape => exposed_shorthands!(
+            corner_features,
             CSSPropertyID::kCornerBlockEnd,
             CSSPropertyID::kCornerInlineEnd,
             CSSPropertyID::kCornerBlockEndShape,
             CSSPropertyID::kCornerEndEnd,
             CSSPropertyID::kCornerInlineEndShape,
-        ]
-        .into_iter()
-        .filter(|&id| crate::corner_features::IsExposed(id))
-        .collect(),
-        CSSPropertyID::kBorderStartStartRadius => vec![
+        ),
+        CSSPropertyID::kBorderStartStartRadius => exposed_shorthands!(
+            corner_features,
             CSSPropertyID::kCornerBlockStart,
             CSSPropertyID::kCornerInlineStart,
             CSSPropertyID::kCornerStartStart,
-        ]
-        .into_iter()
-        .filter(|&id| crate::corner_features::IsExposed(id))
-        .collect(),
-        CSSPropertyID::kCornerStartStartShape => vec![
+        ),
+        CSSPropertyID::kCornerStartStartShape => exposed_shorthands!(
+            corner_features,
             CSSPropertyID::kCornerBlockStart,
             CSSPropertyID::kCornerInlineStart,
             CSSPropertyID::kCornerBlockStartShape,
             CSSPropertyID::kCornerInlineStartShape,
             CSSPropertyID::kCornerStartStart,
-        ]
-        .into_iter()
-        .filter(|&id| crate::corner_features::IsExposed(id))
-        .collect(),
-        CSSPropertyID::kBorderStartEndRadius => vec![
+        ),
+        CSSPropertyID::kBorderStartEndRadius => exposed_shorthands!(
+            corner_features,
             CSSPropertyID::kCornerBlockStart,
             CSSPropertyID::kCornerInlineEnd,
             CSSPropertyID::kCornerStartEnd,
-        ]
-        .into_iter()
-        .filter(|&id| crate::corner_features::IsExposed(id))
-        .collect(),
-        CSSPropertyID::kCornerStartEndShape => vec![
+        ),
+        CSSPropertyID::kCornerStartEndShape => exposed_shorthands!(
+            corner_features,
             CSSPropertyID::kCornerBlockStart,
             CSSPropertyID::kCornerInlineEnd,
             CSSPropertyID::kCornerBlockStartShape,
             CSSPropertyID::kCornerInlineEndShape,
             CSSPropertyID::kCornerStartEnd,
-        ]
-        .into_iter()
-        .filter(|&id| crate::corner_features::IsExposed(id))
-        .collect(),
-        CSSPropertyID::kFlexGrow => vec![CSSPropertyID::kFlex],
-        CSSPropertyID::kFlexShrink => vec![CSSPropertyID::kFlex],
-        CSSPropertyID::kFlexBasis => vec![CSSPropertyID::kFlex],
-        CSSPropertyID::kFlexDirection => vec![CSSPropertyID::kFlexFlow],
-        CSSPropertyID::kFlexWrap => vec![CSSPropertyID::kFlexFlow],
-        CSSPropertyID::kFontStyle => vec![CSSPropertyID::kFont],
+        ),
+        CSSPropertyID::kFlexGrow => &[CSSPropertyID::kFlex],
+        CSSPropertyID::kFlexShrink => &[CSSPropertyID::kFlex],
+        CSSPropertyID::kFlexBasis => &[CSSPropertyID::kFlex],
+        CSSPropertyID::kFlexDirection => &[CSSPropertyID::kFlexFlow],
+        CSSPropertyID::kFlexWrap => &[CSSPropertyID::kFlexFlow],
+        CSSPropertyID::kFontStyle => &[CSSPropertyID::kFont],
         CSSPropertyID::kFontVariantLigatures => {
-            vec![CSSPropertyID::kFont, CSSPropertyID::kFontVariant]
+            &[CSSPropertyID::kFont, CSSPropertyID::kFontVariant]
         },
-        CSSPropertyID::kFontVariantCaps => vec![CSSPropertyID::kFont, CSSPropertyID::kFontVariant],
+        CSSPropertyID::kFontVariantCaps => &[CSSPropertyID::kFont, CSSPropertyID::kFontVariant],
         CSSPropertyID::kFontVariantNumeric => {
-            vec![CSSPropertyID::kFont, CSSPropertyID::kFontVariant]
+            &[CSSPropertyID::kFont, CSSPropertyID::kFontVariant]
         },
         CSSPropertyID::kFontVariantEastAsian => {
-            vec![CSSPropertyID::kFont, CSSPropertyID::kFontVariant]
+            &[CSSPropertyID::kFont, CSSPropertyID::kFontVariant]
         },
         CSSPropertyID::kFontVariantAlternates => {
-            vec![CSSPropertyID::kFont, CSSPropertyID::kFontVariant]
+            &[CSSPropertyID::kFont, CSSPropertyID::kFontVariant]
         },
         CSSPropertyID::kFontVariantPosition => {
-            vec![CSSPropertyID::kFont, CSSPropertyID::kFontVariant]
+            &[CSSPropertyID::kFont, CSSPropertyID::kFontVariant]
         },
-        CSSPropertyID::kFontVariantEmoji => vec![CSSPropertyID::kFont, CSSPropertyID::kFontVariant],
-        CSSPropertyID::kFontWeight => vec![CSSPropertyID::kFont],
-        CSSPropertyID::kFontStretch => vec![CSSPropertyID::kFont],
-        CSSPropertyID::kFontSize => vec![CSSPropertyID::kFont],
-        CSSPropertyID::kLineHeight => vec![CSSPropertyID::kFont],
-        CSSPropertyID::kFontFamily => vec![CSSPropertyID::kFont],
-        CSSPropertyID::kFontOpticalSizing => vec![CSSPropertyID::kFont],
-        CSSPropertyID::kFontSizeAdjust => vec![CSSPropertyID::kFont],
-        CSSPropertyID::kFontKerning => vec![CSSPropertyID::kFont],
-        CSSPropertyID::kFontFeatureSettings => vec![CSSPropertyID::kFont],
-        CSSPropertyID::kFontVariationSettings => vec![CSSPropertyID::kFont],
-        CSSPropertyID::kFontLanguageOverride => vec![CSSPropertyID::kFont],
-        CSSPropertyID::kFontSynthesisWeight => vec![CSSPropertyID::kFontSynthesis],
-        CSSPropertyID::kFontSynthesisStyle => vec![CSSPropertyID::kFontSynthesis],
-        CSSPropertyID::kFontSynthesisSmallCaps => vec![CSSPropertyID::kFontSynthesis],
-        CSSPropertyID::kRowGap => vec![CSSPropertyID::kGap],
-        CSSPropertyID::kColumnGap => vec![CSSPropertyID::kGap],
-        CSSPropertyID::kGridTemplateRows => vec![
+        CSSPropertyID::kFontVariantEmoji => &[CSSPropertyID::kFont, CSSPropertyID::kFontVariant],
+        CSSPropertyID::kFontWeight => &[CSSPropertyID::kFont],
+        CSSPropertyID::kFontStretch => &[CSSPropertyID::kFont],
+        CSSPropertyID::kFontSize => &[CSSPropertyID::kFont],
+        CSSPropertyID::kLineHeight => &[CSSPropertyID::kFont],
+        CSSPropertyID::kFontFamily => &[CSSPropertyID::kFont],
+        CSSPropertyID::kFontOpticalSizing => &[CSSPropertyID::kFont],
+        CSSPropertyID::kFontSizeAdjust => &[CSSPropertyID::kFont],
+        CSSPropertyID::kFontKerning => &[CSSPropertyID::kFont],
+        CSSPropertyID::kFontFeatureSettings => &[CSSPropertyID::kFont],
+        CSSPropertyID::kFontVariationSettings => &[CSSPropertyID::kFont],
+        CSSPropertyID::kFontLanguageOverride => &[CSSPropertyID::kFont],
+        CSSPropertyID::kFontSynthesisWeight => &[CSSPropertyID::kFontSynthesis],
+        CSSPropertyID::kFontSynthesisStyle => &[CSSPropertyID::kFontSynthesis],
+        CSSPropertyID::kFontSynthesisSmallCaps => &[CSSPropertyID::kFontSynthesis],
+        CSSPropertyID::kRowGap => &[CSSPropertyID::kGap],
+        CSSPropertyID::kColumnGap => &[CSSPropertyID::kGap],
+        CSSPropertyID::kGridTemplateRows => &[
             CSSPropertyID::kGrid,
             CSSPropertyID::kGridLanes,
             CSSPropertyID::kGridTemplate,
         ],
-        CSSPropertyID::kGridTemplateColumns => vec![
+        CSSPropertyID::kGridTemplateColumns => &[
             CSSPropertyID::kGrid,
             CSSPropertyID::kGridLanes,
             CSSPropertyID::kGridTemplate,
         ],
-        CSSPropertyID::kGridTemplateAreas => vec![
+        CSSPropertyID::kGridTemplateAreas => &[
             CSSPropertyID::kGrid,
             CSSPropertyID::kGridLanes,
             CSSPropertyID::kGridTemplate,
         ],
-        CSSPropertyID::kGridAutoFlow => vec![CSSPropertyID::kGrid],
-        CSSPropertyID::kGridAutoRows => vec![CSSPropertyID::kGrid],
-        CSSPropertyID::kGridAutoColumns => vec![CSSPropertyID::kGrid],
-        CSSPropertyID::kGridRowStart => vec![CSSPropertyID::kGridArea, CSSPropertyID::kGridRow],
+        CSSPropertyID::kGridAutoFlow => &[CSSPropertyID::kGrid],
+        CSSPropertyID::kGridAutoRows => &[CSSPropertyID::kGrid],
+        CSSPropertyID::kGridAutoColumns => &[CSSPropertyID::kGrid],
+        CSSPropertyID::kGridRowStart => &[CSSPropertyID::kGridArea, CSSPropertyID::kGridRow],
         CSSPropertyID::kGridColumnStart => {
-            vec![CSSPropertyID::kGridArea, CSSPropertyID::kGridColumn]
+            &[CSSPropertyID::kGridArea, CSSPropertyID::kGridColumn]
         },
-        CSSPropertyID::kGridRowEnd => vec![CSSPropertyID::kGridArea, CSSPropertyID::kGridRow],
-        CSSPropertyID::kGridColumnEnd => vec![CSSPropertyID::kGridArea, CSSPropertyID::kGridColumn],
-        CSSPropertyID::kGridLanesDirection => vec![CSSPropertyID::kGridLanes],
-        CSSPropertyID::kTop => vec![CSSPropertyID::kInset],
-        CSSPropertyID::kRight => vec![CSSPropertyID::kInset],
-        CSSPropertyID::kBottom => vec![CSSPropertyID::kInset],
-        CSSPropertyID::kLeft => vec![CSSPropertyID::kInset],
-        CSSPropertyID::kInsetBlockStart => vec![CSSPropertyID::kInsetBlock],
-        CSSPropertyID::kInsetBlockEnd => vec![CSSPropertyID::kInsetBlock],
-        CSSPropertyID::kInsetInlineStart => vec![CSSPropertyID::kInsetInline],
-        CSSPropertyID::kInsetInlineEnd => vec![CSSPropertyID::kInsetInline],
-        CSSPropertyID::kInterestDelayStart => vec![CSSPropertyID::kInterestDelay],
-        CSSPropertyID::kInterestDelayEnd => vec![CSSPropertyID::kInterestDelay],
-        CSSPropertyID::kListStylePosition => vec![CSSPropertyID::kListStyle],
-        CSSPropertyID::kListStyleImage => vec![CSSPropertyID::kListStyle],
-        CSSPropertyID::kListStyleType => vec![CSSPropertyID::kListStyle],
-        CSSPropertyID::kMarginTop => vec![CSSPropertyID::kMargin],
-        CSSPropertyID::kMarginRight => vec![CSSPropertyID::kMargin],
-        CSSPropertyID::kMarginBottom => vec![CSSPropertyID::kMargin],
-        CSSPropertyID::kMarginLeft => vec![CSSPropertyID::kMargin],
-        CSSPropertyID::kMarginBlockStart => vec![CSSPropertyID::kMarginBlock],
-        CSSPropertyID::kMarginBlockEnd => vec![CSSPropertyID::kMarginBlock],
-        CSSPropertyID::kMarginInlineStart => vec![CSSPropertyID::kMarginInline],
-        CSSPropertyID::kMarginInlineEnd => vec![CSSPropertyID::kMarginInline],
-        CSSPropertyID::kMarkerStart => vec![CSSPropertyID::kMarker],
-        CSSPropertyID::kMarkerMid => vec![CSSPropertyID::kMarker],
-        CSSPropertyID::kMarkerEnd => vec![CSSPropertyID::kMarker],
-        CSSPropertyID::kMaskImage => vec![CSSPropertyID::kMask],
+        CSSPropertyID::kGridRowEnd => &[CSSPropertyID::kGridArea, CSSPropertyID::kGridRow],
+        CSSPropertyID::kGridColumnEnd => &[CSSPropertyID::kGridArea, CSSPropertyID::kGridColumn],
+        CSSPropertyID::kGridLanesDirection => &[CSSPropertyID::kGridLanes],
+        CSSPropertyID::kTop => &[CSSPropertyID::kInset],
+        CSSPropertyID::kRight => &[CSSPropertyID::kInset],
+        CSSPropertyID::kBottom => &[CSSPropertyID::kInset],
+        CSSPropertyID::kLeft => &[CSSPropertyID::kInset],
+        CSSPropertyID::kInsetBlockStart => &[CSSPropertyID::kInsetBlock],
+        CSSPropertyID::kInsetBlockEnd => &[CSSPropertyID::kInsetBlock],
+        CSSPropertyID::kInsetInlineStart => &[CSSPropertyID::kInsetInline],
+        CSSPropertyID::kInsetInlineEnd => &[CSSPropertyID::kInsetInline],
+        CSSPropertyID::kInterestDelayStart => &[CSSPropertyID::kInterestDelay],
+        CSSPropertyID::kInterestDelayEnd => &[CSSPropertyID::kInterestDelay],
+        CSSPropertyID::kListStylePosition => &[CSSPropertyID::kListStyle],
+        CSSPropertyID::kListStyleImage => &[CSSPropertyID::kListStyle],
+        CSSPropertyID::kListStyleType => &[CSSPropertyID::kListStyle],
+        CSSPropertyID::kMarginTop => &[CSSPropertyID::kMargin],
+        CSSPropertyID::kMarginRight => &[CSSPropertyID::kMargin],
+        CSSPropertyID::kMarginBottom => &[CSSPropertyID::kMargin],
+        CSSPropertyID::kMarginLeft => &[CSSPropertyID::kMargin],
+        CSSPropertyID::kMarginBlockStart => &[CSSPropertyID::kMarginBlock],
+        CSSPropertyID::kMarginBlockEnd => &[CSSPropertyID::kMarginBlock],
+        CSSPropertyID::kMarginInlineStart => &[CSSPropertyID::kMarginInline],
+        CSSPropertyID::kMarginInlineEnd => &[CSSPropertyID::kMarginInline],
+        CSSPropertyID::kMarkerStart => &[CSSPropertyID::kMarker],
+        CSSPropertyID::kMarkerMid => &[CSSPropertyID::kMarker],
+        CSSPropertyID::kMarkerEnd => &[CSSPropertyID::kMarker],
+        CSSPropertyID::kMaskImage => &[CSSPropertyID::kMask],
         CSSPropertyID::kWebkitMaskPositionX => {
-            vec![CSSPropertyID::kMask, CSSPropertyID::kMaskPosition]
+            &[CSSPropertyID::kMask, CSSPropertyID::kMaskPosition]
         },
         CSSPropertyID::kWebkitMaskPositionY => {
-            vec![CSSPropertyID::kMask, CSSPropertyID::kMaskPosition]
+            &[CSSPropertyID::kMask, CSSPropertyID::kMaskPosition]
         },
-        CSSPropertyID::kMaskSize => vec![CSSPropertyID::kMask],
-        CSSPropertyID::kMaskRepeat => vec![CSSPropertyID::kMask],
-        CSSPropertyID::kMaskOrigin => vec![CSSPropertyID::kMask],
-        CSSPropertyID::kMaskClip => vec![CSSPropertyID::kMask],
-        CSSPropertyID::kMaskComposite => vec![CSSPropertyID::kMask],
-        CSSPropertyID::kMaskMode => vec![CSSPropertyID::kMask],
-        CSSPropertyID::kOffsetPosition => vec![CSSPropertyID::kOffset],
-        CSSPropertyID::kOffsetPath => vec![CSSPropertyID::kOffset],
-        CSSPropertyID::kOffsetDistance => vec![CSSPropertyID::kOffset],
-        CSSPropertyID::kOffsetRotate => vec![CSSPropertyID::kOffset],
-        CSSPropertyID::kOffsetAnchor => vec![CSSPropertyID::kOffset],
-        CSSPropertyID::kOutlineColor => vec![CSSPropertyID::kOutline],
-        CSSPropertyID::kOutlineStyle => vec![CSSPropertyID::kOutline],
-        CSSPropertyID::kOutlineWidth => vec![CSSPropertyID::kOutline],
-        CSSPropertyID::kOverflowX => vec![CSSPropertyID::kOverflow],
-        CSSPropertyID::kOverflowY => vec![CSSPropertyID::kOverflow],
-        CSSPropertyID::kOverscrollBehaviorX => vec![CSSPropertyID::kOverscrollBehavior],
-        CSSPropertyID::kOverscrollBehaviorY => vec![CSSPropertyID::kOverscrollBehavior],
-        CSSPropertyID::kPaddingTop => vec![CSSPropertyID::kPadding],
-        CSSPropertyID::kPaddingRight => vec![CSSPropertyID::kPadding],
-        CSSPropertyID::kPaddingBottom => vec![CSSPropertyID::kPadding],
-        CSSPropertyID::kPaddingLeft => vec![CSSPropertyID::kPadding],
-        CSSPropertyID::kPaddingBlockStart => vec![CSSPropertyID::kPaddingBlock],
-        CSSPropertyID::kPaddingBlockEnd => vec![CSSPropertyID::kPaddingBlock],
-        CSSPropertyID::kPaddingInlineStart => vec![CSSPropertyID::kPaddingInline],
-        CSSPropertyID::kPaddingInlineEnd => vec![CSSPropertyID::kPaddingInline],
-        CSSPropertyID::kBreakAfter => vec![
+        CSSPropertyID::kMaskSize => &[CSSPropertyID::kMask],
+        CSSPropertyID::kMaskRepeat => &[CSSPropertyID::kMask],
+        CSSPropertyID::kMaskOrigin => &[CSSPropertyID::kMask],
+        CSSPropertyID::kMaskClip => &[CSSPropertyID::kMask],
+        CSSPropertyID::kMaskComposite => &[CSSPropertyID::kMask],
+        CSSPropertyID::kMaskMode => &[CSSPropertyID::kMask],
+        CSSPropertyID::kOffsetPosition => &[CSSPropertyID::kOffset],
+        CSSPropertyID::kOffsetPath => &[CSSPropertyID::kOffset],
+        CSSPropertyID::kOffsetDistance => &[CSSPropertyID::kOffset],
+        CSSPropertyID::kOffsetRotate => &[CSSPropertyID::kOffset],
+        CSSPropertyID::kOffsetAnchor => &[CSSPropertyID::kOffset],
+        CSSPropertyID::kOutlineColor => &[CSSPropertyID::kOutline],
+        CSSPropertyID::kOutlineStyle => &[CSSPropertyID::kOutline],
+        CSSPropertyID::kOutlineWidth => &[CSSPropertyID::kOutline],
+        CSSPropertyID::kOverflowX => &[CSSPropertyID::kOverflow],
+        CSSPropertyID::kOverflowY => &[CSSPropertyID::kOverflow],
+        CSSPropertyID::kOverscrollBehaviorX => &[CSSPropertyID::kOverscrollBehavior],
+        CSSPropertyID::kOverscrollBehaviorY => &[CSSPropertyID::kOverscrollBehavior],
+        CSSPropertyID::kPaddingTop => &[CSSPropertyID::kPadding],
+        CSSPropertyID::kPaddingRight => &[CSSPropertyID::kPadding],
+        CSSPropertyID::kPaddingBottom => &[CSSPropertyID::kPadding],
+        CSSPropertyID::kPaddingLeft => &[CSSPropertyID::kPadding],
+        CSSPropertyID::kPaddingBlockStart => &[CSSPropertyID::kPaddingBlock],
+        CSSPropertyID::kPaddingBlockEnd => &[CSSPropertyID::kPaddingBlock],
+        CSSPropertyID::kPaddingInlineStart => &[CSSPropertyID::kPaddingInline],
+        CSSPropertyID::kPaddingInlineEnd => &[CSSPropertyID::kPaddingInline],
+        CSSPropertyID::kBreakAfter => &[
             CSSPropertyID::kPageBreakAfter,
             CSSPropertyID::kWebkitColumnBreakAfter,
         ],
-        CSSPropertyID::kBreakBefore => vec![
+        CSSPropertyID::kBreakBefore => &[
             CSSPropertyID::kPageBreakBefore,
             CSSPropertyID::kWebkitColumnBreakBefore,
         ],
-        CSSPropertyID::kBreakInside => vec![
+        CSSPropertyID::kBreakInside => &[
             CSSPropertyID::kPageBreakInside,
             CSSPropertyID::kWebkitColumnBreakInside,
         ],
-        CSSPropertyID::kAlignContent => vec![CSSPropertyID::kPlaceContent],
-        CSSPropertyID::kJustifyContent => vec![CSSPropertyID::kPlaceContent],
-        CSSPropertyID::kAlignItems => vec![CSSPropertyID::kPlaceItems],
-        CSSPropertyID::kJustifyItems => vec![CSSPropertyID::kPlaceItems],
-        CSSPropertyID::kAlignSelf => vec![CSSPropertyID::kPlaceSelf],
-        CSSPropertyID::kJustifySelf => vec![CSSPropertyID::kPlaceSelf],
-        CSSPropertyID::kPositionTryOrder => vec![CSSPropertyID::kPositionTry],
-        CSSPropertyID::kPositionTryFallbacks => vec![CSSPropertyID::kPositionTry],
-        CSSPropertyID::kRowRuleWidth => vec![
+        CSSPropertyID::kAlignContent => &[CSSPropertyID::kPlaceContent],
+        CSSPropertyID::kJustifyContent => &[CSSPropertyID::kPlaceContent],
+        CSSPropertyID::kAlignItems => &[CSSPropertyID::kPlaceItems],
+        CSSPropertyID::kJustifyItems => &[CSSPropertyID::kPlaceItems],
+        CSSPropertyID::kAlignSelf => &[CSSPropertyID::kPlaceSelf],
+        CSSPropertyID::kJustifySelf => &[CSSPropertyID::kPlaceSelf],
+        CSSPropertyID::kPositionTryOrder => &[CSSPropertyID::kPositionTry],
+        CSSPropertyID::kPositionTryFallbacks => &[CSSPropertyID::kPositionTry],
+        CSSPropertyID::kRowRuleWidth => &[
             CSSPropertyID::kRule,
             CSSPropertyID::kRowRule,
             CSSPropertyID::kRuleWidth,
         ],
-        CSSPropertyID::kRowRuleStyle => vec![
+        CSSPropertyID::kRowRuleStyle => &[
             CSSPropertyID::kRule,
             CSSPropertyID::kRowRule,
             CSSPropertyID::kRuleStyle,
         ],
-        CSSPropertyID::kRowRuleColor => vec![
+        CSSPropertyID::kRowRuleColor => &[
             CSSPropertyID::kRule,
             CSSPropertyID::kRowRule,
             CSSPropertyID::kRuleColor,
         ],
-        CSSPropertyID::kRowRuleInsetCapStart => vec![
+        CSSPropertyID::kRowRuleInsetCapStart => &[
             CSSPropertyID::kRuleInset,
             CSSPropertyID::kRowRuleInset,
             CSSPropertyID::kRuleInsetCap,
@@ -1440,7 +1429,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kRowRuleInsetCap,
             CSSPropertyID::kRowRuleInsetStart,
         ],
-        CSSPropertyID::kRowRuleInsetCapEnd => vec![
+        CSSPropertyID::kRowRuleInsetCapEnd => &[
             CSSPropertyID::kRuleInset,
             CSSPropertyID::kRowRuleInset,
             CSSPropertyID::kRuleInsetCap,
@@ -1448,7 +1437,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kRowRuleInsetCap,
             CSSPropertyID::kRowRuleInsetEnd,
         ],
-        CSSPropertyID::kRowRuleInsetJunctionStart => vec![
+        CSSPropertyID::kRowRuleInsetJunctionStart => &[
             CSSPropertyID::kRuleInset,
             CSSPropertyID::kRowRuleInset,
             CSSPropertyID::kRuleInsetJunction,
@@ -1456,7 +1445,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kRowRuleInsetJunction,
             CSSPropertyID::kRowRuleInsetStart,
         ],
-        CSSPropertyID::kRowRuleInsetJunctionEnd => vec![
+        CSSPropertyID::kRowRuleInsetJunctionEnd => &[
             CSSPropertyID::kRuleInset,
             CSSPropertyID::kRowRuleInset,
             CSSPropertyID::kRuleInsetEnd,
@@ -1464,383 +1453,254 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
             CSSPropertyID::kRowRuleInsetEnd,
             CSSPropertyID::kRowRuleInsetJunction,
         ],
-        CSSPropertyID::kRowRuleBreak => vec![CSSPropertyID::kRuleBreak],
-        CSSPropertyID::kColumnRuleBreak => vec![CSSPropertyID::kRuleBreak],
-        CSSPropertyID::kColumnRuleVisibilityItems => vec![CSSPropertyID::kRuleVisibilityItems],
-        CSSPropertyID::kRowRuleVisibilityItems => vec![CSSPropertyID::kRuleVisibilityItems],
-        CSSPropertyID::kScrollMarginTop => vec![CSSPropertyID::kScrollMargin],
-        CSSPropertyID::kScrollMarginRight => vec![CSSPropertyID::kScrollMargin],
-        CSSPropertyID::kScrollMarginBottom => vec![CSSPropertyID::kScrollMargin],
-        CSSPropertyID::kScrollMarginLeft => vec![CSSPropertyID::kScrollMargin],
-        CSSPropertyID::kScrollMarginBlockStart => vec![CSSPropertyID::kScrollMarginBlock],
-        CSSPropertyID::kScrollMarginBlockEnd => vec![CSSPropertyID::kScrollMarginBlock],
-        CSSPropertyID::kScrollMarginInlineStart => vec![CSSPropertyID::kScrollMarginInline],
-        CSSPropertyID::kScrollMarginInlineEnd => vec![CSSPropertyID::kScrollMarginInline],
-        CSSPropertyID::kScrollPaddingTop => vec![CSSPropertyID::kScrollPadding],
-        CSSPropertyID::kScrollPaddingRight => vec![CSSPropertyID::kScrollPadding],
-        CSSPropertyID::kScrollPaddingBottom => vec![CSSPropertyID::kScrollPadding],
-        CSSPropertyID::kScrollPaddingLeft => vec![CSSPropertyID::kScrollPadding],
-        CSSPropertyID::kScrollPaddingBlockStart => vec![CSSPropertyID::kScrollPaddingBlock],
-        CSSPropertyID::kScrollPaddingBlockEnd => vec![CSSPropertyID::kScrollPaddingBlock],
-        CSSPropertyID::kScrollPaddingInlineStart => vec![CSSPropertyID::kScrollPaddingInline],
-        CSSPropertyID::kScrollPaddingInlineEnd => vec![CSSPropertyID::kScrollPaddingInline],
-        CSSPropertyID::kScrollTimelineName => vec![CSSPropertyID::kScrollTimeline],
-        CSSPropertyID::kScrollTimelineAxis => vec![CSSPropertyID::kScrollTimeline],
-        CSSPropertyID::kTextBoxTrim => vec![CSSPropertyID::kTextBox],
-        CSSPropertyID::kTextBoxEdge => vec![CSSPropertyID::kTextBox],
-        CSSPropertyID::kTextDecorationLine => vec![CSSPropertyID::kTextDecoration],
-        CSSPropertyID::kTextDecorationThickness => vec![CSSPropertyID::kTextDecoration],
-        CSSPropertyID::kTextDecorationStyle => vec![CSSPropertyID::kTextDecoration],
-        CSSPropertyID::kTextDecorationColor => vec![CSSPropertyID::kTextDecoration],
-        CSSPropertyID::kTextEmphasisStyle => vec![CSSPropertyID::kTextEmphasis],
-        CSSPropertyID::kTextEmphasisColor => vec![CSSPropertyID::kTextEmphasis],
-        CSSPropertyID::kTextAutospace => vec![CSSPropertyID::kTextSpacing],
-        CSSPropertyID::kTextSpacingTrim => vec![CSSPropertyID::kTextSpacing],
-        CSSPropertyID::kTextWrapMode => vec![CSSPropertyID::kTextWrap, CSSPropertyID::kWhiteSpace],
-        CSSPropertyID::kTextWrapStyle => vec![CSSPropertyID::kTextWrap],
-        CSSPropertyID::kTimelineTriggerName => vec![CSSPropertyID::kTimelineTrigger],
-        CSSPropertyID::kTimelineTriggerSource => vec![CSSPropertyID::kTimelineTrigger],
-        CSSPropertyID::kTimelineTriggerActivationRangeStart => vec![
+        CSSPropertyID::kRowRuleBreak => &[CSSPropertyID::kRuleBreak],
+        CSSPropertyID::kColumnRuleBreak => &[CSSPropertyID::kRuleBreak],
+        CSSPropertyID::kColumnRuleVisibilityItems => &[CSSPropertyID::kRuleVisibilityItems],
+        CSSPropertyID::kRowRuleVisibilityItems => &[CSSPropertyID::kRuleVisibilityItems],
+        CSSPropertyID::kScrollMarginTop => &[CSSPropertyID::kScrollMargin],
+        CSSPropertyID::kScrollMarginRight => &[CSSPropertyID::kScrollMargin],
+        CSSPropertyID::kScrollMarginBottom => &[CSSPropertyID::kScrollMargin],
+        CSSPropertyID::kScrollMarginLeft => &[CSSPropertyID::kScrollMargin],
+        CSSPropertyID::kScrollMarginBlockStart => &[CSSPropertyID::kScrollMarginBlock],
+        CSSPropertyID::kScrollMarginBlockEnd => &[CSSPropertyID::kScrollMarginBlock],
+        CSSPropertyID::kScrollMarginInlineStart => &[CSSPropertyID::kScrollMarginInline],
+        CSSPropertyID::kScrollMarginInlineEnd => &[CSSPropertyID::kScrollMarginInline],
+        CSSPropertyID::kScrollPaddingTop => &[CSSPropertyID::kScrollPadding],
+        CSSPropertyID::kScrollPaddingRight => &[CSSPropertyID::kScrollPadding],
+        CSSPropertyID::kScrollPaddingBottom => &[CSSPropertyID::kScrollPadding],
+        CSSPropertyID::kScrollPaddingLeft => &[CSSPropertyID::kScrollPadding],
+        CSSPropertyID::kScrollPaddingBlockStart => &[CSSPropertyID::kScrollPaddingBlock],
+        CSSPropertyID::kScrollPaddingBlockEnd => &[CSSPropertyID::kScrollPaddingBlock],
+        CSSPropertyID::kScrollPaddingInlineStart => &[CSSPropertyID::kScrollPaddingInline],
+        CSSPropertyID::kScrollPaddingInlineEnd => &[CSSPropertyID::kScrollPaddingInline],
+        CSSPropertyID::kScrollTimelineName => &[CSSPropertyID::kScrollTimeline],
+        CSSPropertyID::kScrollTimelineAxis => &[CSSPropertyID::kScrollTimeline],
+        CSSPropertyID::kTextBoxTrim => &[CSSPropertyID::kTextBox],
+        CSSPropertyID::kTextBoxEdge => &[CSSPropertyID::kTextBox],
+        CSSPropertyID::kTextDecorationLine => &[CSSPropertyID::kTextDecoration],
+        CSSPropertyID::kTextDecorationThickness => &[CSSPropertyID::kTextDecoration],
+        CSSPropertyID::kTextDecorationStyle => &[CSSPropertyID::kTextDecoration],
+        CSSPropertyID::kTextDecorationColor => &[CSSPropertyID::kTextDecoration],
+        CSSPropertyID::kTextEmphasisStyle => &[CSSPropertyID::kTextEmphasis],
+        CSSPropertyID::kTextEmphasisColor => &[CSSPropertyID::kTextEmphasis],
+        CSSPropertyID::kTextAutospace => &[CSSPropertyID::kTextSpacing],
+        CSSPropertyID::kTextSpacingTrim => &[CSSPropertyID::kTextSpacing],
+        CSSPropertyID::kTextWrapMode => &[CSSPropertyID::kTextWrap, CSSPropertyID::kWhiteSpace],
+        CSSPropertyID::kTextWrapStyle => &[CSSPropertyID::kTextWrap],
+        CSSPropertyID::kTimelineTriggerName => &[CSSPropertyID::kTimelineTrigger],
+        CSSPropertyID::kTimelineTriggerSource => &[CSSPropertyID::kTimelineTrigger],
+        CSSPropertyID::kTimelineTriggerActivationRangeStart => &[
             CSSPropertyID::kTimelineTrigger,
             CSSPropertyID::kTimelineTriggerActivationRange,
         ],
-        CSSPropertyID::kTimelineTriggerActivationRangeEnd => vec![
+        CSSPropertyID::kTimelineTriggerActivationRangeEnd => &[
             CSSPropertyID::kTimelineTrigger,
             CSSPropertyID::kTimelineTriggerActivationRange,
         ],
-        CSSPropertyID::kTimelineTriggerActiveRangeStart => vec![
+        CSSPropertyID::kTimelineTriggerActiveRangeStart => &[
             CSSPropertyID::kTimelineTrigger,
             CSSPropertyID::kTimelineTriggerActiveRange,
         ],
-        CSSPropertyID::kTimelineTriggerActiveRangeEnd => vec![
+        CSSPropertyID::kTimelineTriggerActiveRangeEnd => &[
             CSSPropertyID::kTimelineTrigger,
             CSSPropertyID::kTimelineTriggerActiveRange,
         ],
-        CSSPropertyID::kTransitionProperty => vec![CSSPropertyID::kTransition],
-        CSSPropertyID::kTransitionDuration => vec![CSSPropertyID::kTransition],
-        CSSPropertyID::kTransitionTimingFunction => vec![CSSPropertyID::kTransition],
-        CSSPropertyID::kTransitionDelay => vec![CSSPropertyID::kTransition],
-        CSSPropertyID::kTransitionBehavior => vec![CSSPropertyID::kTransition],
-        CSSPropertyID::kViewTimelineName => vec![CSSPropertyID::kViewTimeline],
-        CSSPropertyID::kViewTimelineAxis => vec![CSSPropertyID::kViewTimeline],
-        CSSPropertyID::kViewTimelineInset => vec![CSSPropertyID::kViewTimeline],
-        CSSPropertyID::kWebkitMaskBoxImageSource => vec![CSSPropertyID::kWebkitMaskBoxImage],
-        CSSPropertyID::kWebkitMaskBoxImageSlice => vec![CSSPropertyID::kWebkitMaskBoxImage],
-        CSSPropertyID::kWebkitMaskBoxImageWidth => vec![CSSPropertyID::kWebkitMaskBoxImage],
-        CSSPropertyID::kWebkitMaskBoxImageOutset => vec![CSSPropertyID::kWebkitMaskBoxImage],
-        CSSPropertyID::kWebkitMaskBoxImageRepeat => vec![CSSPropertyID::kWebkitMaskBoxImage],
-        CSSPropertyID::kWebkitTextStrokeWidth => vec![CSSPropertyID::kWebkitTextStroke],
-        CSSPropertyID::kWebkitTextStrokeColor => vec![CSSPropertyID::kWebkitTextStroke],
-        CSSPropertyID::kWhiteSpaceCollapse => vec![CSSPropertyID::kWhiteSpace],
-        _ => Vec::new(),
+        CSSPropertyID::kTransitionProperty => &[CSSPropertyID::kTransition],
+        CSSPropertyID::kTransitionDuration => &[CSSPropertyID::kTransition],
+        CSSPropertyID::kTransitionTimingFunction => &[CSSPropertyID::kTransition],
+        CSSPropertyID::kTransitionDelay => &[CSSPropertyID::kTransition],
+        CSSPropertyID::kTransitionBehavior => &[CSSPropertyID::kTransition],
+        CSSPropertyID::kViewTimelineName => &[CSSPropertyID::kViewTimeline],
+        CSSPropertyID::kViewTimelineAxis => &[CSSPropertyID::kViewTimeline],
+        CSSPropertyID::kViewTimelineInset => &[CSSPropertyID::kViewTimeline],
+        CSSPropertyID::kWebkitMaskBoxImageSource => &[CSSPropertyID::kWebkitMaskBoxImage],
+        CSSPropertyID::kWebkitMaskBoxImageSlice => &[CSSPropertyID::kWebkitMaskBoxImage],
+        CSSPropertyID::kWebkitMaskBoxImageWidth => &[CSSPropertyID::kWebkitMaskBoxImage],
+        CSSPropertyID::kWebkitMaskBoxImageOutset => &[CSSPropertyID::kWebkitMaskBoxImage],
+        CSSPropertyID::kWebkitMaskBoxImageRepeat => &[CSSPropertyID::kWebkitMaskBoxImage],
+        CSSPropertyID::kWebkitTextStrokeWidth => &[CSSPropertyID::kWebkitTextStroke],
+        CSSPropertyID::kWebkitTextStrokeColor => &[CSSPropertyID::kWebkitTextStroke],
+        CSSPropertyID::kWhiteSpaceCollapse => &[CSSPropertyID::kWhiteSpace],
+        _ => &[],
     })
 }
 
+// cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:161-311.
+// The parser already resolved the keyword. Index the two named-color ranges
+// directly, leaving system colors and other intervening keywords empty.
+// Transparent is a valid zero RGBA value.
+const FIRST_COLOR: usize = CSSValueID::kAqua as usize;
+const COLOR_COUNT: usize = CSSValueID::kYellowgreen as usize + 1 - FIRST_COLOR;
+static NAMED_COLORS: [Option<u32>; COLOR_COUNT] = {
+    use CSSValueID::*;
+    let mut colors = [None; COLOR_COUNT];
+    colors[kRed as usize - FIRST_COLOR] = Some(0xffff0000);
+    colors[kDarkred as usize - FIRST_COLOR] = Some(0xff8b0000);
+    colors[kTan as usize - FIRST_COLOR] = Some(0xffd2b48c);
+    colors[kLinen as usize - FIRST_COLOR] = Some(0xfffaf0e6);
+    colors[kSienna as usize - FIRST_COLOR] = Some(0xffa0522d);
+    colors[kIndianred as usize - FIRST_COLOR] = Some(0xffcd5c5c);
+    colors[kTeal as usize - FIRST_COLOR] = Some(0xff008080);
+    colors[kGrey as usize - FIRST_COLOR] = Some(0xff808080);
+    colors[kGreen as usize - FIRST_COLOR] = Some(0xff008000);
+    colors[kGray as usize - FIRST_COLOR] = Some(0xff808080);
+    colors[kDarkgrey as usize - FIRST_COLOR] = Some(0xffa9a9a9);
+    colors[kDarkgreen as usize - FIRST_COLOR] = Some(0xff006400);
+    colors[kBeige as usize - FIRST_COLOR] = Some(0xfff5f5dc);
+    colors[kOrange as usize - FIRST_COLOR] = Some(0xffffa500);
+    colors[kDarkgray as usize - FIRST_COLOR] = Some(0xffa9a9a9);
+    colors[kOrangered as usize - FIRST_COLOR] = Some(0xffff4500);
+    colors[kKhaki as usize - FIRST_COLOR] = Some(0xfff0e68c);
+    colors[kSeagreen as usize - FIRST_COLOR] = Some(0xff2e8b57);
+    colors[kGold as usize - FIRST_COLOR] = Some(0xffffd700);
+    colors[kDarkorange as usize - FIRST_COLOR] = Some(0xffff8c00);
+    colors[kDarkkhaki as usize - FIRST_COLOR] = Some(0xffbdb76b);
+    colors[kIndigo as usize - FIRST_COLOR] = Some(0xff4b0082);
+    colors[kGoldenrod as usize - FIRST_COLOR] = Some(0xffdaa520);
+    colors[kMaroon as usize - FIRST_COLOR] = Some(0xff800000);
+    colors[kGainsboro as usize - FIRST_COLOR] = Some(0xffdcdcdc);
+    colors[kLime as usize - FIRST_COLOR] = Some(0xff00ff00);
+    colors[kGreenyellow as usize - FIRST_COLOR] = Some(0xffadff2f);
+    colors[kDarkgoldenrod as usize - FIRST_COLOR] = Some(0xffb8860b);
+    colors[kSlategrey as usize - FIRST_COLOR] = Some(0xff708090);
+    colors[kSlategray as usize - FIRST_COLOR] = Some(0xff708090);
+    colors[kSalmon as usize - FIRST_COLOR] = Some(0xfffa8072);
+    colors[kDarkseagreen as usize - FIRST_COLOR] = Some(0xff8fbc8f);
+    colors[kSeashell as usize - FIRST_COLOR] = Some(0xfffff5ee);
+    colors[kDarksalmon as usize - FIRST_COLOR] = Some(0xffe9967a);
+    colors[kTomato as usize - FIRST_COLOR] = Some(0xffff6347);
+    colors[kThistle as usize - FIRST_COLOR] = Some(0xffd8bfd8);
+    colors[kDarkslategrey as usize - FIRST_COLOR] = Some(0xff2f4f4f);
+    colors[kCyan as usize - FIRST_COLOR] = Some(0xff00ffff);
+    colors[kForestgreen as usize - FIRST_COLOR] = Some(0xff228b22);
+    colors[kDimgrey as usize - FIRST_COLOR] = Some(0xff696969);
+    colors[kDarkslategray as usize - FIRST_COLOR] = Some(0xff2f4f4f);
+    colors[kMistyrose as usize - FIRST_COLOR] = Some(0xffffe4e1);
+    colors[kDimgray as usize - FIRST_COLOR] = Some(0xff696969);
+    colors[kDarkcyan as usize - FIRST_COLOR] = Some(0xff008b8b);
+    colors[kBlack as usize - FIRST_COLOR] = Some(0xff000000);
+    colors[kMagenta as usize - FIRST_COLOR] = Some(0xffff00ff);
+    colors[kLimegreen as usize - FIRST_COLOR] = Some(0xff32cd32);
+    colors[kCoral as usize - FIRST_COLOR] = Some(0xffff7f50);
+    colors[kDarkmagenta as usize - FIRST_COLOR] = Some(0xff8b008b);
+    colors[kAzure as usize - FIRST_COLOR] = Some(0xfff0ffff);
+    colors[kBlue as usize - FIRST_COLOR] = Some(0xff0000ff);
+    colors[kOldlace as usize - FIRST_COLOR] = Some(0xfffdf5e6);
+    colors[kCornsilk as usize - FIRST_COLOR] = Some(0xfffff8dc);
+    colors[kDarkblue as usize - FIRST_COLOR] = Some(0xff00008b);
+    colors[kSkyblue as usize - FIRST_COLOR] = Some(0xff87ceeb);
+    colors[kFirebrick as usize - FIRST_COLOR] = Some(0xffb22222);
+    colors[kOrchid as usize - FIRST_COLOR] = Some(0xffda70d6);
+    colors[kLightgrey as usize - FIRST_COLOR] = Some(0xffd3d3d3);
+    colors[kLightgreen as usize - FIRST_COLOR] = Some(0xff90ee90);
+    colors[kLightyellow as usize - FIRST_COLOR] = Some(0xffffffe0);
+    colors[kLightgray as usize - FIRST_COLOR] = Some(0xffd3d3d3);
+    colors[kDarkorchid as usize - FIRST_COLOR] = Some(0xff9932cc);
+    colors[kRoyalblue as usize - FIRST_COLOR] = Some(0xff4169e1);
+    colors[kAqua as usize - FIRST_COLOR] = Some(0xff00ffff);
+    colors[kSteelblue as usize - FIRST_COLOR] = Some(0xff4682b4);
+    colors[kBisque as usize - FIRST_COLOR] = Some(0xffffe4c4);
+    colors[kCrimson as usize - FIRST_COLOR] = Some(0xffdc143c);
+    colors[kSlateblue as usize - FIRST_COLOR] = Some(0xff6a5acd);
+    colors[kDodgerblue as usize - FIRST_COLOR] = Some(0xff1e90ff);
+    colors[kBlanchedalmond as usize - FIRST_COLOR] = Some(0xffffebcd);
+    colors[kLightseagreen as usize - FIRST_COLOR] = Some(0xff20b2aa);
+    colors[kLightslategrey as usize - FIRST_COLOR] = Some(0xff778899);
+    colors[kLightslategray as usize - FIRST_COLOR] = Some(0xff778899);
+    colors[kBrown as usize - FIRST_COLOR] = Some(0xffa52a2a);
+    colors[kLightsalmon as usize - FIRST_COLOR] = Some(0xffffa07a);
+    colors[kSnow as usize - FIRST_COLOR] = Some(0xfffffafa);
+    colors[kLightcyan as usize - FIRST_COLOR] = Some(0xffe0ffff);
+    colors[kRosybrown as usize - FIRST_COLOR] = Some(0xffbc8f8f);
+    colors[kSandybrown as usize - FIRST_COLOR] = Some(0xfff4a460);
+    colors[kDarkslateblue as usize - FIRST_COLOR] = Some(0xff483d8b);
+    colors[kYellow as usize - FIRST_COLOR] = Some(0xffffff00);
+    colors[kLightcoral as usize - FIRST_COLOR] = Some(0xfff08080);
+    colors[kMintcream as usize - FIRST_COLOR] = Some(0xfff5fffa);
+    colors[kAquamarine as usize - FIRST_COLOR] = Some(0xff7fffd4);
+    colors[kSaddlebrown as usize - FIRST_COLOR] = Some(0xff8b4513);
+    colors[kHoneydew as usize - FIRST_COLOR] = Some(0xfff0fff0);
+    colors[kPink as usize - FIRST_COLOR] = Some(0xffffc0cb);
+    colors[kLightblue as usize - FIRST_COLOR] = Some(0xffadd8e6);
+    colors[kCadetblue as usize - FIRST_COLOR] = Some(0xff5f9ea0);
+    colors[kWheat as usize - FIRST_COLOR] = Some(0xfff5deb3);
+    colors[kLawngreen as usize - FIRST_COLOR] = Some(0xff7cfc00);
+    colors[kWhite as usize - FIRST_COLOR] = Some(0xffffffff);
+    colors[kAliceblue as usize - FIRST_COLOR] = Some(0xfff0f8ff);
+    colors[kChocolate as usize - FIRST_COLOR] = Some(0xffd2691e);
+    colors[kYellowgreen as usize - FIRST_COLOR] = Some(0xff9acd32);
+    colors[kMoccasin as usize - FIRST_COLOR] = Some(0xffffe4b5);
+    colors[kNavy as usize - FIRST_COLOR] = Some(0xff000080);
+    colors[kChartreuse as usize - FIRST_COLOR] = Some(0xff7fff00);
+    colors[kIvory as usize - FIRST_COLOR] = Some(0xfffffff0);
+    colors[kPalegreen as usize - FIRST_COLOR] = Some(0xff98fb98);
+    colors[kLavender as usize - FIRST_COLOR] = Some(0xffe6e6fa);
+    colors[kHotpink as usize - FIRST_COLOR] = Some(0xffff69b4);
+    colors[kOlive as usize - FIRST_COLOR] = Some(0xff808000);
+    colors[kFuchsia as usize - FIRST_COLOR] = Some(0xffff00ff);
+    colors[kMediumseagreen as usize - FIRST_COLOR] = Some(0xff3cb371);
+    colors[kSilver as usize - FIRST_COLOR] = Some(0xffc0c0c0);
+    colors[kOlivedrab as usize - FIRST_COLOR] = Some(0xff6b8e23);
+    colors[kDarkturquoise as usize - FIRST_COLOR] = Some(0xff00ced1);
+    colors[kTurquoise as usize - FIRST_COLOR] = Some(0xff40e0d0);
+    colors[kViolet as usize - FIRST_COLOR] = Some(0xffee82ee);
+    colors[kDarkviolet as usize - FIRST_COLOR] = Some(0xff9400d3);
+    colors[kPalegoldenrod as usize - FIRST_COLOR] = Some(0xffeee8aa);
+    colors[kWhitesmoke as usize - FIRST_COLOR] = Some(0xfff5f5f5);
+    colors[kSpringgreen as usize - FIRST_COLOR] = Some(0xff00ff7f);
+    colors[kBurlywood as usize - FIRST_COLOR] = Some(0xffdeb887);
+    colors[kPeru as usize - FIRST_COLOR] = Some(0xffcd853f);
+    colors[kFloralwhite as usize - FIRST_COLOR] = Some(0xfffffaf0);
+    colors[kLightpink as usize - FIRST_COLOR] = Some(0xffffb6c1);
+    colors[kDarkolivegreen as usize - FIRST_COLOR] = Some(0xff556b2f);
+    colors[kGhostwhite as usize - FIRST_COLOR] = Some(0xfff8f8ff);
+    colors[kMediumblue as usize - FIRST_COLOR] = Some(0xff0000cd);
+    colors[kMediumorchid as usize - FIRST_COLOR] = Some(0xffba55d3);
+    colors[kLightsteelblue as usize - FIRST_COLOR] = Some(0xffb0c4de);
+    colors[kTransparent as usize - FIRST_COLOR] = Some(0x00000000);
+    colors[kDeepskyblue as usize - FIRST_COLOR] = Some(0xff00bfff);
+    colors[kLightskyblue as usize - FIRST_COLOR] = Some(0xff87cefa);
+    colors[kLightgoldenrodyellow as usize - FIRST_COLOR] = Some(0xfffafad2);
+    colors[kPlum as usize - FIRST_COLOR] = Some(0xffdda0dd);
+    colors[kMediumaquamarine as usize - FIRST_COLOR] = Some(0xff66cdaa);
+    colors[kMediumslateblue as usize - FIRST_COLOR] = Some(0xff7b68ee);
+    colors[kBlueviolet as usize - FIRST_COLOR] = Some(0xff8a2be2);
+    colors[kMidnightblue as usize - FIRST_COLOR] = Some(0xff191970);
+    colors[kDeeppink as usize - FIRST_COLOR] = Some(0xffff1493);
+    colors[kLemonchiffon as usize - FIRST_COLOR] = Some(0xfffffacd);
+    colors[kAntiquewhite as usize - FIRST_COLOR] = Some(0xfffaebd7);
+    colors[kPaleturquoise as usize - FIRST_COLOR] = Some(0xffafeeee);
+    colors[kPowderblue as usize - FIRST_COLOR] = Some(0xffb0e0e6);
+    colors[kNavajowhite as usize - FIRST_COLOR] = Some(0xffffdead);
+    colors[kMediumspringgreen as usize - FIRST_COLOR] = Some(0xff00fa9a);
+    colors[kCornflowerblue as usize - FIRST_COLOR] = Some(0xff6495ed);
+    colors[kPalevioletred as usize - FIRST_COLOR] = Some(0xffdb7093);
+    colors[kMediumvioletred as usize - FIRST_COLOR] = Some(0xffc71585);
+    colors[kPurple as usize - FIRST_COLOR] = Some(0xff800080);
+    colors[kRebeccapurple as usize - FIRST_COLOR] = Some(0xff663399);
+    colors[kLavenderblush as usize - FIRST_COLOR] = Some(0xfffff0f5);
+    colors[kMediumturquoise as usize - FIRST_COLOR] = Some(0xff48d1cc);
+    colors[kPeachpuff as usize - FIRST_COLOR] = Some(0xffffdab9);
+    colors[kMediumpurple as usize - FIRST_COLOR] = Some(0xff9370db);
+    colors[kPapayawhip as usize - FIRST_COLOR] = Some(0xffffefd5);
+    colors
+};
+
+fn ColorAt(id: usize) -> Option<foundation::Color> {
+    let index = id.checked_sub(FIRST_COLOR)?;
+    NAMED_COLORS.get(index)?.map(foundation::Color::FromRGBA32)
+}
+
+pub fn NamedColorForID(id: CSSValueID) -> Option<foundation::Color> {
+    ColorAt(id as usize)
+}
+
 pub fn NamedColor(name: &str) -> Option<foundation::Color> {
+    // Two legacy spellings occur in color_data.cc without CSSValueIDs.
     match name {
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:161
-        "red" => Some(foundation::Color::FromRGBA32(0xffff0000)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:162
-        "darkred" => Some(foundation::Color::FromRGBA32(0xff8b0000)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:163
-        "tan" => Some(foundation::Color::FromRGBA32(0xffd2b48c)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:164
-        "linen" => Some(foundation::Color::FromRGBA32(0xfffaf0e6)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:165
-        "sienna" => Some(foundation::Color::FromRGBA32(0xffa0522d)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:166
-        "indianred" => Some(foundation::Color::FromRGBA32(0xffcd5c5c)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:167
-        "teal" => Some(foundation::Color::FromRGBA32(0xff008080)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:168
-        "grey" => Some(foundation::Color::FromRGBA32(0xff808080)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:169
-        "green" => Some(foundation::Color::FromRGBA32(0xff008000)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:170
-        "gray" => Some(foundation::Color::FromRGBA32(0xff808080)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:171
-        "darkgrey" => Some(foundation::Color::FromRGBA32(0xffa9a9a9)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:172
-        "darkgreen" => Some(foundation::Color::FromRGBA32(0xff006400)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:173
-        "beige" => Some(foundation::Color::FromRGBA32(0xfff5f5dc)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:174
-        "orange" => Some(foundation::Color::FromRGBA32(0xffffa500)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:175
-        "darkgray" => Some(foundation::Color::FromRGBA32(0xffa9a9a9)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:176
-        "orangered" => Some(foundation::Color::FromRGBA32(0xffff4500)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:177
-        "khaki" => Some(foundation::Color::FromRGBA32(0xfff0e68c)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:178
-        "seagreen" => Some(foundation::Color::FromRGBA32(0xff2e8b57)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:179
-        "gold" => Some(foundation::Color::FromRGBA32(0xffffd700)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:180
-        "darkorange" => Some(foundation::Color::FromRGBA32(0xffff8c00)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:181
-        "darkkhaki" => Some(foundation::Color::FromRGBA32(0xffbdb76b)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:182
-        "indigo" => Some(foundation::Color::FromRGBA32(0xff4b0082)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:183
-        "goldenrod" => Some(foundation::Color::FromRGBA32(0xffdaa520)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:184
-        "maroon" => Some(foundation::Color::FromRGBA32(0xff800000)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:185
-        "gainsboro" => Some(foundation::Color::FromRGBA32(0xffdcdcdc)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:186
-        "lime" => Some(foundation::Color::FromRGBA32(0xff00ff00)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:187
-        "greenyellow" => Some(foundation::Color::FromRGBA32(0xffadff2f)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:188
-        "darkgoldenrod" => Some(foundation::Color::FromRGBA32(0xffb8860b)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:189
-        "slategrey" => Some(foundation::Color::FromRGBA32(0xff708090)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:190
-        "slategray" => Some(foundation::Color::FromRGBA32(0xff708090)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:191
-        "salmon" => Some(foundation::Color::FromRGBA32(0xfffa8072)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:192
-        "darkseagreen" => Some(foundation::Color::FromRGBA32(0xff8fbc8f)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:193
-        "seashell" => Some(foundation::Color::FromRGBA32(0xfffff5ee)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:194
-        "darksalmon" => Some(foundation::Color::FromRGBA32(0xffe9967a)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:195
-        "tomato" => Some(foundation::Color::FromRGBA32(0xffff6347)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:196
-        "thistle" => Some(foundation::Color::FromRGBA32(0xffd8bfd8)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:197
-        "darkslategrey" => Some(foundation::Color::FromRGBA32(0xff2f4f4f)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:198
-        "cyan" => Some(foundation::Color::FromRGBA32(0xff00ffff)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:199
-        "forestgreen" => Some(foundation::Color::FromRGBA32(0xff228b22)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:200
-        "dimgrey" => Some(foundation::Color::FromRGBA32(0xff696969)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:201
-        "darkslategray" => Some(foundation::Color::FromRGBA32(0xff2f4f4f)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:202
-        "mistyrose" => Some(foundation::Color::FromRGBA32(0xffffe4e1)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:203
-        "dimgray" => Some(foundation::Color::FromRGBA32(0xff696969)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:204
-        "darkcyan" => Some(foundation::Color::FromRGBA32(0xff008b8b)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:205
-        "black" => Some(foundation::Color::FromRGBA32(0xff000000)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:206
-        "magenta" => Some(foundation::Color::FromRGBA32(0xffff00ff)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:207
-        "limegreen" => Some(foundation::Color::FromRGBA32(0xff32cd32)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:208
-        "coral" => Some(foundation::Color::FromRGBA32(0xffff7f50)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:209
-        "darkmagenta" => Some(foundation::Color::FromRGBA32(0xff8b008b)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:210
-        "azure" => Some(foundation::Color::FromRGBA32(0xfff0ffff)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:211
-        "blue" => Some(foundation::Color::FromRGBA32(0xff0000ff)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:212
-        "oldlace" => Some(foundation::Color::FromRGBA32(0xfffdf5e6)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:213
-        "cornsilk" => Some(foundation::Color::FromRGBA32(0xfffff8dc)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:214
-        "darkblue" => Some(foundation::Color::FromRGBA32(0xff00008b)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:215
-        "skyblue" => Some(foundation::Color::FromRGBA32(0xff87ceeb)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:216
-        "firebrick" => Some(foundation::Color::FromRGBA32(0xffb22222)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:217
-        "orchid" => Some(foundation::Color::FromRGBA32(0xffda70d6)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:218
-        "lightgrey" => Some(foundation::Color::FromRGBA32(0xffd3d3d3)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:219
-        "lightgreen" => Some(foundation::Color::FromRGBA32(0xff90ee90)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:220
-        "lightyellow" => Some(foundation::Color::FromRGBA32(0xffffffe0)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:221
-        "lightgray" => Some(foundation::Color::FromRGBA32(0xffd3d3d3)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:222
-        "darkorchid" => Some(foundation::Color::FromRGBA32(0xff9932cc)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:223
-        "royalblue" => Some(foundation::Color::FromRGBA32(0xff4169e1)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:224
-        "aqua" => Some(foundation::Color::FromRGBA32(0xff00ffff)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:225
-        "steelblue" => Some(foundation::Color::FromRGBA32(0xff4682b4)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:226
-        "bisque" => Some(foundation::Color::FromRGBA32(0xffffe4c4)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:227
-        "crimson" => Some(foundation::Color::FromRGBA32(0xffdc143c)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:228
-        "slateblue" => Some(foundation::Color::FromRGBA32(0xff6a5acd)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:229
-        "dodgerblue" => Some(foundation::Color::FromRGBA32(0xff1e90ff)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:230
-        "blanchedalmond" => Some(foundation::Color::FromRGBA32(0xffffebcd)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:231
-        "lightseagreen" => Some(foundation::Color::FromRGBA32(0xff20b2aa)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:232
-        "lightslategrey" => Some(foundation::Color::FromRGBA32(0xff778899)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:233
-        "lightslategray" => Some(foundation::Color::FromRGBA32(0xff778899)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:234
-        "brown" => Some(foundation::Color::FromRGBA32(0xffa52a2a)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:235
-        "lightsalmon" => Some(foundation::Color::FromRGBA32(0xffffa07a)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:236
-        "snow" => Some(foundation::Color::FromRGBA32(0xfffffafa)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:237
-        "lightcyan" => Some(foundation::Color::FromRGBA32(0xffe0ffff)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:238
-        "rosybrown" => Some(foundation::Color::FromRGBA32(0xffbc8f8f)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:239
-        "sandybrown" => Some(foundation::Color::FromRGBA32(0xfff4a460)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:240
-        "darkslateblue" => Some(foundation::Color::FromRGBA32(0xff483d8b)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:241
-        "yellow" => Some(foundation::Color::FromRGBA32(0xffffff00)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:242
-        "lightcoral" => Some(foundation::Color::FromRGBA32(0xfff08080)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:243
-        "mintcream" => Some(foundation::Color::FromRGBA32(0xfff5fffa)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:244
-        "aquamarine" => Some(foundation::Color::FromRGBA32(0xff7fffd4)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:245
-        "saddlebrown" => Some(foundation::Color::FromRGBA32(0xff8b4513)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:246
-        "honeydew" => Some(foundation::Color::FromRGBA32(0xfff0fff0)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:247
-        "pink" => Some(foundation::Color::FromRGBA32(0xffffc0cb)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:248
-        "lightblue" => Some(foundation::Color::FromRGBA32(0xffadd8e6)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:249
-        "cadetblue" => Some(foundation::Color::FromRGBA32(0xff5f9ea0)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:250
-        "wheat" => Some(foundation::Color::FromRGBA32(0xfff5deb3)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:251
-        "lawngreen" => Some(foundation::Color::FromRGBA32(0xff7cfc00)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:252
-        "white" => Some(foundation::Color::FromRGBA32(0xffffffff)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:253
-        "aliceblue" => Some(foundation::Color::FromRGBA32(0xfff0f8ff)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:254
-        "chocolate" => Some(foundation::Color::FromRGBA32(0xffd2691e)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:255
-        "yellowgreen" => Some(foundation::Color::FromRGBA32(0xff9acd32)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:256
-        "moccasin" => Some(foundation::Color::FromRGBA32(0xffffe4b5)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:257
-        "navy" => Some(foundation::Color::FromRGBA32(0xff000080)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:258
-        "chartreuse" => Some(foundation::Color::FromRGBA32(0xff7fff00)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:259
-        "ivory" => Some(foundation::Color::FromRGBA32(0xfffffff0)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:260
-        "palegreen" => Some(foundation::Color::FromRGBA32(0xff98fb98)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:261
-        "lavender" => Some(foundation::Color::FromRGBA32(0xffe6e6fa)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:262
-        "hotpink" => Some(foundation::Color::FromRGBA32(0xffff69b4)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:263
-        "olive" => Some(foundation::Color::FromRGBA32(0xff808000)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:264
-        "fuchsia" => Some(foundation::Color::FromRGBA32(0xffff00ff)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:265
-        "mediumseagreen" => Some(foundation::Color::FromRGBA32(0xff3cb371)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:266
-        "silver" => Some(foundation::Color::FromRGBA32(0xffc0c0c0)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:267
-        "olivedrab" => Some(foundation::Color::FromRGBA32(0xff6b8e23)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:268
-        "darkturquoise" => Some(foundation::Color::FromRGBA32(0xff00ced1)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:269
-        "turquoise" => Some(foundation::Color::FromRGBA32(0xff40e0d0)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:270
-        "violet" => Some(foundation::Color::FromRGBA32(0xffee82ee)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:271
         "violetred" => Some(foundation::Color::FromRGBA32(0xffd02090)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:272
-        "darkviolet" => Some(foundation::Color::FromRGBA32(0xff9400d3)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:273
-        "palegoldenrod" => Some(foundation::Color::FromRGBA32(0xffeee8aa)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:274
-        "whitesmoke" => Some(foundation::Color::FromRGBA32(0xfff5f5f5)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:275
-        "springgreen" => Some(foundation::Color::FromRGBA32(0xff00ff7f)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:276
-        "burlywood" => Some(foundation::Color::FromRGBA32(0xffdeb887)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:277
-        "peru" => Some(foundation::Color::FromRGBA32(0xffcd853f)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:278
-        "floralwhite" => Some(foundation::Color::FromRGBA32(0xfffffaf0)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:279
-        "lightpink" => Some(foundation::Color::FromRGBA32(0xffffb6c1)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:280
-        "darkolivegreen" => Some(foundation::Color::FromRGBA32(0xff556b2f)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:281
-        "ghostwhite" => Some(foundation::Color::FromRGBA32(0xfff8f8ff)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:282
-        "mediumblue" => Some(foundation::Color::FromRGBA32(0xff0000cd)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:283
-        "mediumorchid" => Some(foundation::Color::FromRGBA32(0xffba55d3)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:284
-        "lightsteelblue" => Some(foundation::Color::FromRGBA32(0xffb0c4de)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:285
         "lightslateblue" => Some(foundation::Color::FromRGBA32(0xff8470ff)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:286
-        "transparent" => Some(foundation::Color::FromRGBA32(0x00000000)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:287
-        "deepskyblue" => Some(foundation::Color::FromRGBA32(0xff00bfff)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:288
-        "lightskyblue" => Some(foundation::Color::FromRGBA32(0xff87cefa)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:289
-        "lightgoldenrodyellow" => Some(foundation::Color::FromRGBA32(0xfffafad2)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:290
-        "plum" => Some(foundation::Color::FromRGBA32(0xffdda0dd)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:291
-        "mediumaquamarine" => Some(foundation::Color::FromRGBA32(0xff66cdaa)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:292
-        "mediumslateblue" => Some(foundation::Color::FromRGBA32(0xff7b68ee)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:293
-        "blueviolet" => Some(foundation::Color::FromRGBA32(0xff8a2be2)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:294
-        "midnightblue" => Some(foundation::Color::FromRGBA32(0xff191970)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:295
-        "deeppink" => Some(foundation::Color::FromRGBA32(0xffff1493)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:296
-        "lemonchiffon" => Some(foundation::Color::FromRGBA32(0xfffffacd)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:297
-        "antiquewhite" => Some(foundation::Color::FromRGBA32(0xfffaebd7)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:298
-        "paleturquoise" => Some(foundation::Color::FromRGBA32(0xffafeeee)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:299
-        "powderblue" => Some(foundation::Color::FromRGBA32(0xffb0e0e6)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:300
-        "navajowhite" => Some(foundation::Color::FromRGBA32(0xffffdead)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:301
-        "mediumspringgreen" => Some(foundation::Color::FromRGBA32(0xff00fa9a)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:302
-        "cornflowerblue" => Some(foundation::Color::FromRGBA32(0xff6495ed)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:303
-        "palevioletred" => Some(foundation::Color::FromRGBA32(0xffdb7093)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:304
-        "mediumvioletred" => Some(foundation::Color::FromRGBA32(0xffc71585)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:305
-        "purple" => Some(foundation::Color::FromRGBA32(0xff800080)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:306
-        "rebeccapurple" => Some(foundation::Color::FromRGBA32(0xff663399)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:307
-        "lavenderblush" => Some(foundation::Color::FromRGBA32(0xfffff0f5)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:308
-        "mediumturquoise" => Some(foundation::Color::FromRGBA32(0xff48d1cc)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:309
-        "peachpuff" => Some(foundation::Color::FromRGBA32(0xffffdab9)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:310
-        "mediumpurple" => Some(foundation::Color::FromRGBA32(0xff9370db)),
-        // cpp: out/Min/gen/third_party/blink/renderer/platform/color_data.cc:311
-        "papayawhip" => Some(foundation::Color::FromRGBA32(0xffffefd5)),
-        _ => None,
+        _ => ColorAt(crate::css_value_keywords::FindValue(name.as_bytes())?.id as usize),
     }
 }
 

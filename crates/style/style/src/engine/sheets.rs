@@ -186,13 +186,6 @@ use style_sheets::active_style_sheets::LayerOrderChanged;
 
 pub(super) type RetainedRuleSet = Rc<crate::rule_set::RuleSet>;
 
-pub(super) fn InlineSheetContentsKey(source: &str) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    source.hash(&mut hash);
-    hash.finish()
-}
-
 pub(super) fn ChangedSheets(
     old: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
     new: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
@@ -223,19 +216,20 @@ impl DocumentStyleEngine {
         &mut self,
         document: &StyleDocument,
         sheets: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
-    ) {
+    ) -> Result<(), DocumentStyleError> {
         self.InvalidateSynchronizedStyleSheets();
         let mut trace = trace_event::span("style_rules", "StyleEngine.SynchronizeTypedSheets");
         let mut inline_hits = 0;
-        let active_keys = sheets
-            .iter()
-            .map(|(sheet, _)| (sheet.Identity(), sheet.Revision()))
-            .filter(|(identity, _)| *identity != 0)
-            .collect::<HashSet<_>>();
+        let mut active_keys = HashSet::with_capacity(sheets.len());
         // Old canonical contents must stay alive until new attachments have
         // consulted the weak text cache, including replacing all old owners.
         for (sheet, origin) in sheets {
             let key = (sheet.Identity(), sheet.Revision());
+            // A live owner stays in the cache even if its mode prevents
+            // parsing during this update.
+            if key.0 != 0 {
+                active_keys.insert(key);
+            }
             let Some(expected_mode) = ExpectedSheetParserMode(document, *origin) else {
                 continue;
             };
@@ -267,18 +261,10 @@ impl DocumentStyleEngine {
                 if !sheet.HasCurrentSource() {
                     continue;
                 }
+                let parser = self.style_sheets.Sources()
+                    .ok_or(DocumentStyleError::Unsupported("stylesheet-source"))?;
                 self.typed_sheet_source_parses += 1;
-                let owners = document.StyleSheets().Allocators();
-                let source = foundation::String::FromUtf8In(sheet.SourceText().as_bytes(), &owners.strings);
-                Rc::new(crate::parsed_style_sheet::ParseStyleSheetIn(
-                    &source,
-                    expected_mode,
-                    style_parser::css_parser_context::CSSURLBase::new(
-                        crate::parsed_style_sheet::SourceURL::Null,
-                        document.StyleSheets().ParserEnvironment().urls.provider.clone(),
-                    ),
-                    owners,
-                ))
+                parser.ParseSource(document, sheet.SourceText(), expected_mode)
             };
             let parsed = if document
                 .FindNodeById(sheet.owner_node_id)
@@ -287,7 +273,7 @@ impl DocumentStyleEngine {
                 // Parser-delivered sheets already carry a typed backing and
                 // bypass SynchronizeStyleSheets. They must consume the same
                 // document-owned contents cache as DOM text replacements.
-                let (parsed, hit) = self.InternInlineSheetContents(parsed);
+                let (parsed, hit) = self.inline_sheet_contents.Intern(parsed);
                 inline_hits += usize::from(hit);
                 parsed
             } else {
@@ -304,37 +290,7 @@ impl DocumentStyleEngine {
         }
         self.typed_sheets.retain(|key, _| active_keys.contains(key));
         trace.set("inline_hits", inline_hits as f64);
-    }
-
-    // cpp: StyleEngine::FindStyleSheetContents / AddStyleSheetContents. CSSOM
-    // attachment identity stays distinct; only immutable parse contents share.
-    pub(super) fn InternInlineSheetContents(
-        &mut self,
-        parsed: Rc<crate::parsed_style_sheet::ParsedStyleSheet>,
-    ) -> (
-        Rc<crate::parsed_style_sheet::ParsedStyleSheet>,
-        bool,
-    ) {
-        if !parsed.contents.IsCacheableForStyleElement() {
-            return (parsed, false);
-        }
-        let source = parsed.source.Utf8();
-        let key = InlineSheetContentsKey(&source);
-        if let Some(cached) = self
-            .inline_sheet_contents
-            .get(&key)
-            .and_then(std::rc::Weak::upgrade)
-            .filter(|cached| {
-                cached.contents.IsCacheableForStyleElement()
-                    && cached.source.Utf8() == source
-                    && cached.contents.ParserContext() == parsed.contents.ParserContext()
-            })
-        {
-            return (cached, true);
-        }
-        self.inline_sheet_contents
-            .insert(key, Rc::downgrade(&parsed));
-        (parsed, false)
+        Ok(())
     }
 
     // cpp: ScopedStyleResolver::AddFontFeatureValuesRules, CSSFontSelector::
@@ -361,11 +317,7 @@ impl DocumentStyleEngine {
                 continue;
             }
             if !sheet.owner_media_conditions.iter().all(|condition| {
-                let query = self
-                    .media_query_cache
-                    .entry(condition.clone())
-                    .or_insert_with(|| Rc::new(ParseMediaQuerySet(condition)))
-                    .clone();
+                let query = CachedMediaQuerySet(&mut self.media_query_cache, self.style_sheets.as_ref(), condition);
                 evaluator.Eval(query.as_ref())
             }) {
                 continue;
@@ -374,18 +326,15 @@ impl DocumentStyleEngine {
             // feature-value rules. SynchronizeTypedSheets deliberately refuses
             // stale source; retain that boundary instead of reparsing it here.
             if let Some(rules) = self.rule_set_cache.ActiveRules().RuleSetForSheet(sheet) {
-                active.push(crate::active_style_sheets::ActiveStyleSheet::new(
-                    Rc::new(()),
-                    Some(rules.clone()),
-                ));
+                active.push(rules.as_ref());
             }
         }
-        let layers = crate::cascade_layer_map::CascadeLayerMap::new(&active);
+        let layers = crate::cascade_layer_map::CascadeLayerMap::FromRuleSets(active.iter().copied());
         let mut next = crate::font_feature_values_registry::FontFeatureValuesRegistry::default();
-        for sheet in &active {
+        for rules in active {
             next.AddRules(
                 self.unicode.as_ref(),
-                sheet.rule_set.as_ref().unwrap().FontFeatureValuesRules(),
+                rules.FontFeatureValuesRules(),
                 Some(&layers),
             );
         }
@@ -497,14 +446,7 @@ impl DocumentStyleEngine {
             if !sheet.owner_media_conditions.iter().all(|condition| {
                 // Every style update consults the owner media; look the
                 // retained parsed set up by borrow before allocating a key.
-                let query = match self.media_query_cache.get(condition) {
-                    Some(query) => query.clone(),
-                    None => self
-                        .media_query_cache
-                        .entry(condition.clone())
-                        .or_insert_with(|| Rc::new(ParseMediaQuerySet(condition)))
-                        .clone(),
-                };
+                let query = CachedMediaQuerySet(&mut self.media_query_cache, self.style_sheets.as_ref(), condition);
                 evaluator.Eval(query.as_ref())
             }) {
                 self.translated_rule_shadow_stats.skipped_owner_media += 1;
@@ -598,13 +540,11 @@ impl DocumentStyleEngine {
 
     // cpp: HTMLStyleElement::ProcessStyleSheet; StyleEngine::UpdateActiveStyleSheets.
     // CSSOM owns the parsed sheets; owner-node replacement preserves source order.
-    pub(super) fn SynchronizeStyleSheets(&mut self, document_owner: &mut StyleDocument) {
+    pub(super) fn SynchronizeStyleSheets(&mut self, document_owner: &mut StyleDocument) -> Result<(), DocumentStyleError> {
         let mut trace = trace_event::span("style_rules", "StyleEngine.SynchronizeStyleSheets");
-        self.inline_sheet_contents
-            .retain(|_, contents| contents.strong_count() != 0);
+        self.inline_sheet_contents.Prune();
         let document = &*document_owner;
-        let provider = document.StyleSheets().ParserEnvironment().urls.provider.clone();
-        let parser_context = crate::parsed_style_sheet::InlineStyleSheetParserContext(provider.clone());
+        let parser_context = std::cell::OnceCell::new();
         // StyleElement::Process and StyleSheetCandidateNode changes are already
         // recorded by DOM. Discover new candidates only in inserted subtrees;
         // text/media/type edits revisit their existing style owner directly.
@@ -634,61 +574,12 @@ impl DocumentStyleEngine {
             let view = document.Query(index);
             let node = view.node;
             if node.IsStyleElement() && view.NeedsStyleSheetParsing() {
-                fn text(document: &StyleDocument, index: usize, result: &mut String) {
-                    let node = document.Query(index).node;
-                    if node.Type() == DOMNodeType::kText {
-                        result.push_str(node.Data())
-                    }
-                    for &child in document.Traverse(index, StyleRelation::Children).AsSlice() {
-                        text(document, child, result)
-                    }
-                }
-                let mut css = String::new();
-                text(document, index, &mut css);
-                let valid_type = node
-                    .FindAttribute("type")
-                    .is_none_or(|a| a.value.is_empty() || a.value.eq_ignore_ascii_case("text/css"));
-                let source = if valid_type { css.as_str() } else { "" };
-                let key = InlineSheetContentsKey(source);
-                let cached = self
-                    .inline_sheet_contents
-                    .get(&key)
-                    .and_then(std::rc::Weak::upgrade)
-                    .filter(|contents| {
-                        contents.contents.IsCacheableForStyleElement()
-                            && contents.source.Utf8() == source
-                            && contents.contents.ParserContext() == &parser_context
-                    });
-                let mut sheet = if document.StyleSheets().ParserEnvironment().policy.sanitize {
-                    // serialization.cc:783-824's staging Document must retain its parser
-                    // profile: CSSParserImpl rejects @import in this context.
-                    // The ordinary inline-sheet cache has a different context.
-                    fn collect_utf16(document: &StyleDocument, index: usize, result: &mut Vec<u16>) {
-                        if document.Query(index).node.Type() == DOMNodeType::kText {
-                            result.extend_from_slice(document.Query(index).TextUTF16());
-                        }
-                        for &child in document.Traverse(index, StyleRelation::Children).AsSlice() {
-                            collect_utf16(document, child, result);
-                        }
-                    }
-                    let mut source_utf16 = Vec::new();
-                    collect_utf16(document, index, &mut source_utf16);
-                    self.ParseStyleElementSheet(document, index, &source_utf16)
-                        .unwrap_or_else(|| crate::ParseCSSIn(provider.clone(), "", document.StyleSheets().Allocators()))
-                } else if let Some(contents) = cached {
-                    let mut projection =
-                        crate::style_sheet_projection::ProjectStyleSheet(&contents);
-                    projection.AttachParsedBacking(source, contents);
-                    projection
-                } else {
-                    let sheet = crate::ParseCSSIn(provider.clone(), source, document.StyleSheets().Allocators());
-                    if let Some(contents) =
-                        sheet.ParsedBacking::<crate::parsed_style_sheet::ParsedStyleSheet>()
-                    {
-                        self.InternInlineSheetContents(contents);
-                    }
-                    sheet
-                };
+                let parser = self.style_sheets.Sources()
+                    .ok_or(DocumentStyleError::Unsupported("style-element-source"))?;
+                let mut sheet = parser.ParseStyleElement(sheet_update::StyleElementSource {
+                    document, index, cssom: &self.cssom_document, parser_context: &parser_context,
+                    cache: &mut self.inline_sheet_contents,
+                });
                 sheet.owner_node_id = node.Id();
                 if let Some(media) = node.FindAttribute("media") {
                     if !media.value.is_empty() {
@@ -715,6 +606,7 @@ impl DocumentStyleEngine {
         if !sheets.is_empty() {
             document_owner.SetStyleSheet(StyleSheetUpdate::Parsed(sheets));
         }
+        Ok(())
     }
 }
 
@@ -729,7 +621,7 @@ impl DocumentStyleEngine {
             || !state.DirtyStyleElements().is_empty()
             || !state.InsertedStyleSubtrees().is_empty()
         {
-            self.SynchronizeStyleSheets(document_owner);
+            self.SynchronizeStyleSheets(document_owner)?;
         }
         let document = &*document_owner;
         let request = StyleSheetRequest::new(

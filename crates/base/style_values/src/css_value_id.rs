@@ -1,8 +1,7 @@
 // C++: src/foundation/style_values/css/css_value_keywords.h:18-1184
 // GetCSSValueName and GetCSSValueNameAs remain pending generated-name dependencies.
 #![allow(non_camel_case_types, non_upper_case_globals)]
-#[repr(i32)]
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+css_id_enum! {
 pub enum CSSValueID {
     #[default]
     kInvalid = 0,
@@ -1170,6 +1169,7 @@ pub enum CSSValueID {
     kSpaces = 1162,
     kShrinkToFit = 1163,
     kPush = 1164,
+}
 }
 
 // C++: css_value_keywords.h:1186-1187.

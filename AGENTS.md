@@ -651,13 +651,15 @@ engines and does not own computed layout or pixels.
 **Style**: `style` is the facade and lifecycle orchestrator (Blink
 StyleEngine and Document's style lifecycle: resolver setup and commit onto the
 element). Its sheet branch under `crates/style/sheets/` has a local root
-`sheet_update` and two children, `active_sheets` (author
-collection and UA reuse) and `rule_sync` (RuleSet synchronization
+`sheet_update` and four children, `user_agent_sheets` (optional UA
+resources and renderer cache), `sheet_sources` (optional source parsing
+and live CSSOM edits), `active_sheets` (author collection and
+UA prefix reuse) and `rule_sync` (RuleSet synchronization
 and the per-document RuleSetCache). Under `crates/style/invalidation/`,
 `invalidator` assembles `traversal`
 (StyleInvalidator and pending-set traversal) and `rule_changes`
 (changed RuleSets, media differences and tree-scope invalidation). In each
-branch only the local root directly depends on its two children.
+branch only the local root directly depends on its children.
 The resolution branch under `crates/style/resolve/` has a local root,
 `resolver`. It assembles `cascade` and the root of its
 `adjustment/` branch, `adjuster`, which selects `appearance`.
@@ -698,7 +700,7 @@ their persistent storage and typed substitutions shared with the cascade.
 Both packages use `style_sheets` (Blink's style-sheet layer:
 StyleSheetContents and the StyleRule classes, RuleSet and RuleFeatureSet,
 CSSParserImpl, ActiveStyleSheets, MediaQueryEvaluator / MediaValues,
-container-query parsing, PropertyRegistry, UA sheets, StyleScope,
+container-query parsing, PropertyRegistry, UA parsing, StyleScope,
 @import) → `style_invalidation` (InvalidationSet, PendingInvalidations
 and shared tree operations, below `style_sheets` because RuleFeatureSet
 builds invalidation sets) → the value packages
@@ -815,9 +817,16 @@ Only `StyleComponents::default()` chooses the normal algorithms.
 Inject optional `Rc<dyn IFontMetricsEngine>` and `Rc<dyn ITextMeasurementEngine>`
 instances directly at construction. The browser binds its document cache
 at frame attachment. `StyleEnvironment::FontsChanged` only signals invalidation.
-The `sheet_update` package assembles
-`IActiveStyleSheetsEngine` and `IRuleSetSynchronizationEngine`. The document
-synchronizes CSSOM owners first. The sheet engine reuses both committed
+The `sheet_update` package assembles `IUserAgentStyleSheetEngine`,
+`IStyleSheetSourceEngine`, `IActiveStyleSheetsEngine` and
+`IRuleSetSynchronizationEngine`. The document schedules CSSOM edits and
+style element updates, retains the inline cache and publishes the owners.
+The source engine parses text on demand. A typed-only assembly reports
+an error when an update needs unavailable source parsing. Lazy rules
+carry the parser selected when their shared state was created.
+The invalidation engine computes selector dependencies on cache misses.
+The resolver accepts borrowed animation samples and SVG length inputs.
+The document manages the update order, input lifetimes and publication. The sheet engine reuses both committed
 lists when the document revision and UA sheets match. On a miss the
 collector selects live author candidates after the UA prefix. Each entry
 keeps its own TreeScope, including repeated adoptions of one sheet.

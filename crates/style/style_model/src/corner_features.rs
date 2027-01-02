@@ -3,7 +3,7 @@
 //! Shape longhands/shape-only shorthands have no runtime flag; CSSBorderShape
 //! runtime JSON:1520-1521 is stable. No fabricated host override is installed.
 #![allow(non_snake_case)]
-pub fn IsExposed(id: style_values::CSSPropertyID) -> bool {
+pub const fn IsExposed(id: style_values::CSSPropertyID) -> bool {
     use style_values::CSSPropertyID::*;
     !matches!(
         id,

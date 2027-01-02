@@ -384,7 +384,7 @@ impl CSSMathExpressionNode {
     // conversion does not resolve mixed percentages without a supplied basis.
     pub fn ComputeValue(
         &self,
-        resolver: &mut impl CSSMathLengthResolver,
+        resolver: &mut dyn CSSMathLengthResolver,
         percentage_basis: Option<f64>,
     ) -> Result<f64, MathError> {
         let resolve_percent = self.HasMixedPercentageDependency();
@@ -412,9 +412,11 @@ impl CSSMathExpressionNode {
         self.ComputeValue(&mut |_, _| Err(MathError::MissingLengthContext), None)
             .ok()
     }
+    // Only length leaves need the caller's resolver. Share the recursive
+    // evaluation and lowering walks across all resolver implementations.
     fn Evaluate(
         &self,
-        resolver: &mut impl CSSMathLengthResolver,
+        resolver: &mut dyn CSSMathLengthResolver,
         basis: Option<f64>,
         resolve_percent: bool,
     ) -> Result<f64, MathError> {
@@ -437,10 +439,20 @@ impl CSSMathExpressionNode {
             Self::Operation {
                 operator, operands, ..
             } => {
-                let values = operands
-                    .iter()
-                    .map(|n| n.Evaluate(resolver, basis, resolve_percent))
-                    .collect::<Result<Vec<_>, _>>()?;
+                // Unary, binary and clamp operations need no heap scratch.
+                // Evaluate in source order, including operands after a NaN:
+                // a later unresolved length must still report its error.
+                let mut inline = [0.0; 3];
+                let mut extra;
+                let values = if operands.len() <= inline.len() {
+                    &mut inline[..operands.len()]
+                } else {
+                    extra = vec![0.0; operands.len()];
+                    &mut extra[..]
+                };
+                for (slot, operand) in values.iter_mut().zip(operands) {
+                    *slot = operand.Evaluate(resolver, basis, resolve_percent)?;
+                }
                 // css_math_expression_node.cc:3707-3712: an operation with
                 // any NaN argument must retain NaN through nested evaluation.
                 if let Some(value) = values.iter().find(|value| value.is_nan()) {
@@ -451,8 +463,8 @@ impl CSSMathExpressionNode {
                     Subtract => values[0] - values[1],
                     Multiply => values[0] * values[1],
                     Divide => values[0] / values[1],
-                    Min => values.into_iter().reduce(CSSMin).unwrap(),
-                    Max => values.into_iter().reduce(CSSMax).unwrap(),
+                    Min => values.iter().copied().reduce(CSSMin).unwrap(),
+                    Max => values.iter().copied().reduce(CSSMax).unwrap(),
                     Clamp => CSSMax(values[0], CSSMin(values[1], values[2])),
                     RoundNearest | RoundUp | RoundDown | RoundToZero | Mod | Rem => {
                         EvaluateSteppedValueFunction(
@@ -461,7 +473,7 @@ impl CSSMathExpressionNode {
                             values[1],
                         )
                     }
-                    Hypot => values.into_iter().fold(0.0, f64::hypot),
+                    Hypot => values.iter().copied().fold(0.0, f64::hypot),
                     Abs => values[0].abs(),
                     Sign => EvaluateSignFunction(values[0]),
                     Log => {
@@ -495,7 +507,7 @@ impl CSSMathExpressionNode {
     // immutable calculation tree retains comparison functions and percentages.
     pub fn ToCalculationExpression(
         &self,
-        resolver: &mut impl CSSMathLengthResolver,
+        resolver: &mut dyn CSSMathLengthResolver,
     ) -> Result<Arc<CalculationNode>, MathError> {
         use CSSMathOperator::*;
         Ok(match self {
@@ -561,10 +573,10 @@ impl CSSMathExpressionNode {
                         }
                     }
                 }
-                let mut nodes = operands
-                    .iter()
-                    .map(|n| n.ToCalculationExpression(resolver))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let mut nodes = Vec::with_capacity(operands.len());
+                for operand in operands {
+                    nodes.push(operand.ToCalculationExpression(resolver)?);
+                }
                 let op = match operator {
                     Add => CalculationOp::kAdd,
                     Subtract => CalculationOp::kSubtract,
@@ -590,7 +602,7 @@ impl CSSMathExpressionNode {
     // non-finite values on both sides of zero when the basis can be negative.
     pub(super) fn ToCalcValue(
         &self,
-        resolver: &mut impl CSSMathLengthResolver,
+        resolver: &mut dyn CSSMathLengthResolver,
         range: foundation::LengthValueRange,
         allows_negative_percentage_reference: bool,
     ) -> Result<Arc<foundation::CalculationValue>, MathError> {

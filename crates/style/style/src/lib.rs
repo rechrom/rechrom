@@ -113,13 +113,14 @@ pub mod embedder {
     };
     pub use ::resolver::{
         style_resolver::{ComputedStyleHandle, PageStyleRequest, StyleResolutionFailure, ViewportStyleRequest},
-        IStyleResolverEngine, StyleResolution, StyleResolutionResult, StyleResolveRequest,
+        IStyleResolverEngine, SampledStyle, InterpolationResult, SVGLengthRequest, SVGLengthResult,
+        StyleResolution, StyleResolutionResult, StyleResolveRequest,
         StyleResolverEngine, StyleValueRequest,
     };
     pub use invalidator::{
         IInvalidationTraversalEngine, IRuleSetInvalidationEngine, IStyleInvalidationEngine,
         InvalidationTraversalContext, InvalidationTraversalEngine, RuleSetInvalidationContext,
-        RuleSetInvalidationEngine, StyleInvalidationContext, StyleInvalidationEngine,
+        RuleSetInvalidationEngine, StyleInvalidationContext, StyleInvalidationEngine, SelectorDependencies,
     };
     pub use matching::cascade_origin::CascadeOrigin;
     pub use matching::{
@@ -128,8 +129,11 @@ pub mod embedder {
     pub use sheet_update::{
         ActiveStyleSheetCandidate, ActiveStyleSheetsContext, ActiveStyleSheetsEngine,
         IActiveStyleSheetsEngine, IRuleSetSynchronizationEngine, IStyleSheetEngine,
+        IUserAgentStyleSheetEngine, UserAgentStyleSheetEngine,
+        IStyleSheetSourceEngine, StyleSheetSourceEngine, StyleElementSource,
+        InlineSheetCache, SheetSourceMode, ParsedStyleSheet,
         PreparedStyleSheets, RuleSetSynchronizationContext, RuleSetSynchronizationEngine,
-        RuleSetUpdateResult, StyleSheetEngine, StyleSheetError, StyleSheetRequest,
+        RuleSetUpdateResult, SheetMediaQuerySet, StyleSheetEngine, StyleSheetError, StyleSheetRequest,
     };
     pub use style_parser::css_value::ValueRef as CSSValueRef;
 }
@@ -144,8 +148,7 @@ pub mod mutation;
 pub mod queries;
 #[doc(hidden)]
 pub mod testing;
-use style_sheets::user_agent_style_sheets;
-pub use style_sheets::user_agent_style_sheets::InitializeUserAgentStyleSheets;
+pub use sheet_update::InitializeUserAgentStyleSheets;
 #[cfg(test)]
 mod document_style_engine_test;
 #[cfg(test)]

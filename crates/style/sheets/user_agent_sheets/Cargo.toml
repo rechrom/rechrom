@@ -1,0 +1,12 @@
+[package]
+name = "user_agent_sheets"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+cssom = { path = "../../../dom/cssom" }
+foundation = { path = "../../../base/foundation" }
+memory_allocator = { path = "../../../base/memory_allocator" }
+style_contracts = { path = "../../../dom/style_contracts" }
+style_model = { path = "../../style_model" }
+style_sheets = { path = "../../style_sheets" }

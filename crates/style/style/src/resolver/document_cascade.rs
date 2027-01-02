@@ -30,7 +30,7 @@ use ::resolver::style_cascade::{
     ActiveInterpolationsMap, CascadeFallback, DocumentScope, StyleCascadeOutput,
 };
 pub(crate) use ::resolver::style_cascade::{
-    ParseAnimationInterpolations, ParseTransitionInterpolations, StyleCascadeInputs,
+    StyleCascadeInputs,
 };
 pub(crate) use ::resolver::style_resolver_state::SupportsBaseAppearance;
 

@@ -7811,12 +7811,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "sheet_sources"
+version = "0.0.1"
+dependencies = [
+ "cssom",
+ "foundation",
+ "style_contracts",
+ "style_model",
+ "style_parser",
+ "style_sheets",
+]
+
+[[package]]
 name = "sheet_update"
 version = "0.0.1"
 dependencies = [
  "active_sheets",
+ "cssom",
  "rule_sync",
+ "sheet_sources",
  "style_contracts",
+ "user_agent_sheets",
 ]
 
 [[package]]
@@ -9022,6 +9037,18 @@ dependencies = [
  "network_transport",
  "url",
  "weborigin",
+]
+
+[[package]]
+name = "user_agent_sheets"
+version = "0.0.1"
+dependencies = [
+ "cssom",
+ "foundation",
+ "memory_allocator",
+ "style_contracts",
+ "style_model",
+ "style_sheets",
 ]
 
 [[package]]

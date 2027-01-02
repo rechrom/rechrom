@@ -494,7 +494,7 @@ impl<'a> CSSParserImpl<'a> {
             allow_cdo_cdc_tokens,
             nesting_type,
             parent_rule_for_nesting,
-            |_, rule, offset, _| {
+            &mut |_, rule, offset, _| {
                 let kept = !rule.IsCharsetRule();
                 callback(rule, offset);
                 kept
@@ -509,7 +509,9 @@ impl<'a> CSSParserImpl<'a> {
         allow_cdo_cdc_tokens: bool,
         nesting_type: CSSNestingType,
         parent_rule_for_nesting: Option<StyleRuleRef>,
-        mut callback: impl FnMut(&mut Self, StyleRuleBaseRef, u32, u32) -> bool,
+        // Only accepted rules cross this boundary. Token parsing remains
+        // statically dispatched for each tokenizer.
+        callback: &mut dyn FnMut(&mut Self, StyleRuleBaseRef, u32, u32) -> bool,
     ) -> bool {
         let mut seen_rule = false;
         let mut seen_import_or_namespace_rule = false;
@@ -1148,7 +1150,7 @@ impl CSSParserImpl<'_> {
             true,
             CSSNestingType::kNone,
             None,
-            |parser, rule, _, _| {
+            &mut |parser, rule, _, _| {
                 if rule.IsCharsetRule() {
                     return false;
                 }
@@ -1193,11 +1195,12 @@ impl CSSParserImpl<'_> {
         // css_parser_impl.cc:508-512. The state is shared by every deferred
         // rule and owns no reference to the rules or their StyleSheetContents.
         let lazy = (defer == CSSDeferPropertyParsing::kYes).then(|| {
-            Rc::new(CSSLazyParsingState {
-                context: sheet.ParserContext().clone(),
-                text: text.clone(),
-                allocator: sheet.allocator.clone(),
-            })
+            Rc::new(CSSLazyParsingState::new(
+                text.clone(),
+                sheet.ParserContext().clone(),
+                sheet.allocator.clone(),
+                CSSParserImpl::ParseDeclarationListForLazyStyle,
+            ))
         });
         let mut parser = CSSParserImpl::new(Some(context), Some(sheet));
         parser.lazy_state_ = lazy;
@@ -1209,7 +1212,7 @@ impl CSSParserImpl<'_> {
             true,
             CSSNestingType::kNone,
             None,
-            |parser, rule, offset, end| {
+            &mut |parser, rule, offset, end| {
                 if rule.IsCharsetRule() {
                     return false;
                 }

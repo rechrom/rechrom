@@ -99,6 +99,8 @@ fn document_image_timeline_publishes_immutable_changed_records_only() {
         let sheets = Rc::new(ImageSheets::default());
         let components = crate::StyleComponents {
             style_sheets: Rc::new(crate::StyleSheetEngine::new(
+                Some(Rc::new(crate::UserAgentStyleSheetEngine::default())),
+                Some(Rc::new(crate::StyleSheetSourceEngine)),
                 sheets.clone(),
                 Rc::new(crate::RuleSetSynchronizationEngine),
             )),

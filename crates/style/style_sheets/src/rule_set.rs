@@ -881,13 +881,41 @@ enum BucketCoverage {
     kCompute,
 }
 
+// The subject compound walk is identical for all buckets. Keep its key
+// borrowed from BucketingValues and share the walk across selector kinds.
+#[derive(Clone, Copy)]
+enum BucketKey<'a> {
+    Id(&'a AtomicString),
+    Class(&'a AtomicString),
+    Tag(&'a AtomicString),
+    PseudoClass(PseudoType),
+    AnyLink,
+    Universal,
+}
+
 // cpp: rule_set.cc:550-585 (subject compound only)
-fn MarkAsCoveredByBucketing(
-    selector: CSSSelectorComplex<'_>,
-    should_mark: impl Fn(&CSSSelector) -> bool,
-) {
+fn MarkAsCoveredByBucketing(selector: CSSSelectorComplex<'_>, key: BucketKey<'_>) {
+    use PseudoType::*;
     for current in selector.SimpleSelectors() {
-        if should_mark(current) {
+        let covered = match (key, current.Match()) {
+            (BucketKey::Id(id), MatchType::kId) => *current.Value() == *id,
+            (BucketKey::Class(name), MatchType::kClass) => *current.Value() == *name,
+            (BucketKey::Tag(name), MatchType::kTag) => {
+                *current.TagQName().LocalName() == *name
+                    && *current.TagQName().NamespaceURI() == AtomicString::from_str("*")
+            }
+            (BucketKey::PseudoClass(pseudo), MatchType::kPseudoClass) => {
+                current.GetPseudoType() == pseudo
+            }
+            (BucketKey::AnyLink, MatchType::kPseudoClass) => {
+                matches!(current.GetPseudoType(), kPseudoAnyLink | kPseudoWebkitAnyLink)
+            }
+            (BucketKey::Universal, MatchType::kUniversalTag) => {
+                *current.TagQName() == QualifiedName::AnyQName()
+            }
+            _ => false,
+        };
+        if covered {
             current.SetCoveredByBucketing(true);
         }
         if current.Relation() != RelationType::kSubSelector {
@@ -1282,9 +1310,7 @@ impl RuleSet {
         }
         if values.pseudo_type == kPseudoFocus {
             if coverage == BucketCoverage::kCompute {
-                MarkAsCoveredByBucketing(component, |s| {
-                    s.Match() == MatchType::kPseudoClass && s.GetPseudoType() == kPseudoFocus
-                });
+                MarkAsCoveredByBucketing(component, BucketKey::PseudoClass(values.pseudo_type));
             }
             AddToVectorBucket(
                 &mut self.focus_pseudo_class_rules,
@@ -1295,9 +1321,7 @@ impl RuleSet {
         }
         if values.pseudo_type == kPseudoFocusVisible {
             if coverage == BucketCoverage::kCompute {
-                MarkAsCoveredByBucketing(component, |s| {
-                    s.Match() == MatchType::kPseudoClass && s.GetPseudoType() == kPseudoFocusVisible
-                });
+                MarkAsCoveredByBucketing(component, BucketKey::PseudoClass(values.pseudo_type));
             }
             AddToVectorBucket(
                 &mut self.focus_visible_pseudo_class_rules,
@@ -1323,10 +1347,7 @@ impl RuleSet {
         }
         if values.pseudo_type == kPseudoActiveViewTransition {
             if coverage == BucketCoverage::kCompute {
-                MarkAsCoveredByBucketing(component, |s| {
-                    s.Match() == MatchType::kPseudoClass
-                        && s.GetPseudoType() == kPseudoActiveViewTransition
-                });
+                MarkAsCoveredByBucketing(component, BucketKey::PseudoClass(values.pseudo_type));
             }
             AddToVectorBucket(
                 &mut self.active_view_transition_rules,
@@ -1337,9 +1358,7 @@ impl RuleSet {
         }
         if values.pseudo_type == kPseudoUnbounded {
             if coverage == BucketCoverage::kCompute {
-                MarkAsCoveredByBucketing(component, |s| {
-                    s.Match() == MatchType::kPseudoClass && s.GetPseudoType() == kPseudoUnbounded
-                });
+                MarkAsCoveredByBucketing(component, BucketKey::PseudoClass(values.pseudo_type));
             }
             AddToVectorBucket(
                 &mut self.unbounded_pseudo_class_rules,
@@ -1350,9 +1369,7 @@ impl RuleSet {
         }
         if !values.id.empty() {
             if coverage == BucketCoverage::kCompute {
-                MarkAsCoveredByBucketing(component, |s| {
-                    s.Match() == MatchType::kId && *s.Value() == values.id
-                });
+                MarkAsCoveredByBucketing(component, BucketKey::Id(&values.id));
             }
             AddToMapBucket(
                 &values.id,
@@ -1365,9 +1382,7 @@ impl RuleSet {
         }
         if !values.class_name.empty() {
             if coverage == BucketCoverage::kCompute {
-                MarkAsCoveredByBucketing(component, |s| {
-                    s.Match() == MatchType::kClass && *s.Value() == values.class_name
-                });
+                MarkAsCoveredByBucketing(component, BucketKey::Class(&values.class_name));
             }
             AddToMapBucket(
                 &values.class_name,
@@ -1384,11 +1399,7 @@ impl RuleSet {
                 && values.is_exact_attr
             {
                 if coverage == BucketCoverage::kCompute {
-                    MarkAsCoveredByBucketing(component, |s| {
-                        s.Match() == MatchType::kTag
-                            && *s.TagQName().LocalName() == AtomicString::from_str("input")
-                            && *s.TagQName().NamespaceURI() == AtomicString::from_str("*")
-                    });
+                    MarkAsCoveredByBucketing(component, BucketKey::Tag(&values.tag_name));
                 }
                 AddToMapBucket(
                     &values.attr_value.ToAsciiLower(),
@@ -1432,10 +1443,7 @@ impl RuleSet {
             }
             kPseudoLink | kPseudoVisited | kPseudoAnyLink | kPseudoWebkitAnyLink => {
                 if coverage == BucketCoverage::kCompute {
-                    MarkAsCoveredByBucketing(component, |s| {
-                        s.Match() == MatchType::kPseudoClass
-                            && matches!(s.GetPseudoType(), kPseudoAnyLink | kPseudoWebkitAnyLink)
-                    });
+                    MarkAsCoveredByBucketing(component, BucketKey::AnyLink);
                 }
                 AddToVectorBucket(
                     &mut self.link_pseudo_class_rules,
@@ -1455,9 +1463,10 @@ impl RuleSet {
             }
             kPseudoRoot => {
                 if coverage == BucketCoverage::kCompute {
-                    MarkAsCoveredByBucketing(component, |s| {
-                        s.Match() == MatchType::kPseudoClass && s.GetPseudoType() == kPseudoRoot
-                    });
+                    MarkAsCoveredByBucketing(
+                        component,
+                        BucketKey::PseudoClass(values.pseudo_type),
+                    );
                 }
                 AddToVectorBucket(
                     &mut self.root_element_rules,
@@ -1470,11 +1479,7 @@ impl RuleSet {
         }
         if !values.tag_name.empty() {
             if coverage == BucketCoverage::kCompute {
-                MarkAsCoveredByBucketing(component, |s| {
-                    s.Match() == MatchType::kTag
-                        && *s.TagQName().LocalName() == values.tag_name
-                        && *s.TagQName().NamespaceURI() == AtomicString::from_str("*")
-                });
+                MarkAsCoveredByBucketing(component, BucketKey::Tag(&values.tag_name));
             }
             AddToMapBucket(
                 &values.tag_name,
@@ -1488,9 +1493,7 @@ impl RuleSet {
         if component.IsScopeContaining() || component.IsOrContainsHostPseudoClass() {
             self.must_check_universal_bucket_for_shadow_host = true;
         }
-        MarkAsCoveredByBucketing(component, |s| {
-            s.Match() == MatchType::kUniversalTag && *s.TagQName() == QualifiedName::AnyQName()
-        });
+        MarkAsCoveredByBucketing(component, BucketKey::Universal);
         AddToVectorBucket(
             &mut self.universal_rules,
             rule_data,

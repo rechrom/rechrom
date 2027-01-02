@@ -107,13 +107,13 @@ pub(super) fn Consume<
             id,
             stream,
             mode,
-            Grammar::Keywords(&["butt", "round", "square"]),
+            Grammar::Keywords(keywords![kButt, kRound, kSquare]),
         ),
         kStrokeLinejoin => ConsumeLiteral(
             id,
             stream,
             mode,
-            Grammar::Keywords(&["miter", "round", "bevel"]),
+            Grammar::Keywords(keywords![kMiter, kRound, kBevel]),
         ),
         // longhands_custom.cc:9640-9647,12194-12202; generated:19251-19256.
         kStrokeMiterlimit => {
@@ -127,7 +127,7 @@ pub(super) fn Consume<
                 percent: false,
                 nonnegative: true,
                 quirks: false,
-                keywords: &["thin", "medium", "thick"],
+                keywords: keywords![kThin, kMedium, kThick],
             },
         ),
         kWebkitTextStrokeColor => {

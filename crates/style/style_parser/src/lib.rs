@@ -68,6 +68,14 @@ pub mod css_dynamic_range_limit_mix_value;
 pub mod css_basic_shape_values;
 pub mod css_ray_value;
 pub mod position_area_keywords;
+
+// Keep the generated grammar in the same keyword domain as CSSParserToken.
+// Qualify the IDs here because many consumers also import CSSPropertyID::*.
+macro_rules! keywords {
+    ($($id:ident),+ $(,)?) => {
+        &[$(style_values::CSSValueID::$id),+]
+    };
+}
 pub mod property_parser_metadata;
 pub mod property_parser;
 pub mod css_reflect_value;

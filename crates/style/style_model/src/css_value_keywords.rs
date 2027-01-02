@@ -9,14 +9,14 @@
 // exact contiguous byte pool; offsetof values below retain their byte offsets.
 
 use crate::css_parser_mode::{CSSParserMode, IsQuirksModeBehavior, IsUASheetBehavior};
-use crate::hash_tools::Value;
+use crate::hash_tools::{KeywordIndex, Value};
 pub use style_values::css_value_id::{
     kMaxCSSValueKeywordLength, kNumCSSValueKeywords, CSSValueID, IsValidCSSValueID,
 };
 use foundation::{AtomicString, String, StringView};
 
 // cpp: css_value_keywords.cc:53-1218
-static kValueListStringPool: &[u8] = concat!(
+const kValueListStringPool: &[u8] = concat!(
     "inherit\0",
     "initial\0",
     "none\0",
@@ -1185,7 +1185,7 @@ static kValueListStringPool: &[u8] = concat!(
 )
 .as_bytes();
 // cpp: css_value_keywords.cc:1220-2386
-static kValueListStringOffsets: [u16; 1165] = [
+const kValueListStringOffsets: [u16; 1165] = [
     0, 8, 16, 21, 28, 34, 41, 48, 54, 61, 68, 74, 81, 89, 94, 99, 111, 125, 146, 168, 184, 195,
     202, 210, 214, 231, 251, 275, 302, 323, 347, 358, 372, 383, 398, 410, 426, 434, 447, 453, 459,
     465, 471, 482, 494, 505, 524, 529, 541, 555, 573, 586, 605, 623, 631, 644, 654, 671, 680, 698,
@@ -1285,7 +1285,7 @@ static asso_values: [u16; 259] = [
     10936, 10936, 10936, 10936, 10936, 10936,
 ];
 // cpp: css_value_keywords.cc:2564-4898
-static CSSValueStringPool: &[u8] = concat!(
+const CSSValueStringPool: &[u8] = concat!(
     "c\0",
     "s\0",
     "to\0",
@@ -7112,7 +7112,7 @@ static value_word_list: [Value; 1164] = [
     },
 ];
 // cpp: css_value_keywords.cc:6079-7448
-static lookup: [i16; 10936] = [
+const lookup: [i16; 10936] = [
     -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, -1, -1, -1, -1, -1, -1, 1, -1, -1, -1, -1, 2, 3, -1,
     -1, -1, -1, -1, -1, 4, -1, -1, 5, 6, 7, 8, -1, 9, 10, 11, 12, 13, -1, -1, -1, -1, -1, 14, 15,
     -1, 16, -1, 17, 18, -1, 19, 20, -1, 21, -1, 22, 23, 24, 25, -1, 26, 27, -1, -1, 28, -1, -1, -1,
@@ -7606,26 +7606,83 @@ fn value_hash_function(str: &[u8]) -> u32 {
     hval
 }
 
+// The gperf pool is lowercase and ordered by hash. Serialization is in
+// ID order and preserves mixed case (e.g. rotateX). Share the gperf bytes
+// for identical names, appending only the exceptional spellings. Keep the
+// original Value::name_offset and both generated tables as compile-time input.
+const KEYWORD_COUNT: usize = kNumCSSValueKeywords as usize - 1;
+const POOL_SIZE: usize = {
+    let mut size = CSSValueStringPool.len();
+    let mut i = 0;
+    while i < KEYWORD_COUNT {
+        let start = kValueListStringOffsets[i] as usize;
+        let end = kValueListStringOffsets[i + 1] as usize - 1;
+        let mut j = start;
+        while j < end {
+            if kValueListStringPool[j].is_ascii_uppercase() {
+                size += end - start;
+                break;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    size
+};
+
+struct KeywordNames {
+    bytes: [u8; POOL_SIZE],
+    ranges: [(u16, u16); KEYWORD_COUNT],
+}
+
+static KEYWORDS: KeywordNames = {
+    let mut names = KeywordNames {
+        bytes: [0; POOL_SIZE],
+        ranges: [(0, 0); KEYWORD_COUNT],
+    };
+    let mut next = CSSValueStringPool.len();
+    names.bytes.split_at_mut(next).0.copy_from_slice(CSSValueStringPool);
+    let mut i = 0;
+    while i < value_word_list.len() {
+        let word = &value_word_list[i];
+        let id = word.id as usize - 1;
+        let start = kValueListStringOffsets[id] as usize;
+        let len = kValueListStringOffsets[id + 1] as usize - 1 - start;
+        let mut offset = word.name_offset as usize;
+        let mut j = 0;
+        while j < len {
+            if kValueListStringPool[start + j] != names.bytes[offset + j] {
+                offset = next;
+                let mut k = 0;
+                while k < len {
+                    names.bytes[next] = kValueListStringPool[start + k];
+                    next += 1;
+                    k += 1;
+                }
+                break;
+            }
+            j += 1;
+        }
+        names.ranges[id] = (offset as u16, (offset + len) as u16);
+        i += 1;
+    }
+    assert!(next == POOL_SIZE && POOL_SIZE <= u16::MAX as usize);
+    names
+};
+
 // cpp: css_value_keywords.cc:4899-4910,7450-7468
 fn findValueImpl(str: &[u8]) -> Option<&'static Value> {
+    static INDEX: KeywordIndex<{ lookup.len().div_ceil(32) }> =
+        KeywordIndex::new(&lookup, value_word_list.len());
     let len = str.len();
-    if (1..=42).contains(&len) {
-        let key = value_hash_function(str) as usize;
-        if key <= 10935 {
-            let index = lookup[key];
-            if index >= 0 {
-                let value = &value_word_list[index as usize];
-                let s = &CSSValueStringPool[value.name_offset as usize..];
-                // Safe bounds replace pointer access. Non-keyword byte 0 gives
-                // a hash greater than MAX_HASH_VALUE, so strncmp's early NUL
-                // termination cannot produce a successful lookup here.
-                if str[0] == s[0] && s.get(len) == Some(&0) && str[1..] == s[1..len] {
-                    return Some(value);
-                }
-            }
-        }
+    if !(1..=42).contains(&len) {
+        return None;
     }
-    None
+    let slot = INDEX.Lookup(value_hash_function(str) as usize)?;
+    let value = &value_word_list[slot];
+    let s = &KEYWORDS.bytes[value.name_offset as usize..];
+    // As in gperf, a hash hit still requires an exact case-sensitive match.
+    (s.get(len) == Some(&0) && str == &s[..len]).then_some(value)
 }
 
 // cpp: css_value_keywords.cc:7471-7473
@@ -7639,10 +7696,8 @@ pub fn FindValue(str: &[u8]) -> Option<&'static Value> {
 pub fn GetCSSValueName(id: CSSValueID) -> &'static str {
     debug_assert!(id != CSSValueID::kInvalid);
     debug_assert!((id as i32) < kNumCSSValueKeywords);
-    let raw_id = id as usize;
-    let start = kValueListStringOffsets[raw_id - 1] as usize;
-    let end = kValueListStringOffsets[raw_id] as usize - 1;
-    std::str::from_utf8(&kValueListStringPool[start..end])
+    let (start, end) = KEYWORDS.ranges[id as usize - 1];
+    std::str::from_utf8(&KEYWORDS.bytes[start as usize..end as usize])
         .expect("generated CSS value keyword names are ASCII")
 }
 
@@ -8893,6 +8948,9 @@ mod tests {
         for (index, id) in ALL_IDS.into_iter().enumerate() {
             assert_eq!(id as usize, index + 1);
             let name = GetCSSValueName(id);
+            let start = kValueListStringOffsets[index] as usize;
+            let end = kValueListStringOffsets[index + 1] as usize - 1;
+            assert_eq!(name.as_bytes(), &kValueListStringPool[start..end]);
             assert!(seen.insert(name));
             let lookup_name = name.to_ascii_lowercase();
             let value = FindValue(lookup_name.as_bytes()).unwrap();

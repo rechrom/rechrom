@@ -11,6 +11,7 @@
 #![allow(non_upper_case_globals)]
 
 use crate::css_registry::CSS_REGISTRY;
+use crate::hash_tools::KeywordIndex;
 use crate::properties::css_property_instances::{PropertySlot, SLOT_COUNT};
 use foundation::AtomicString;
 pub use style_values::css_property_id::*;
@@ -4386,10 +4387,8 @@ const LOOKUP: [i16; 6641] = [
     -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 820,
 ];
 
-// Preserve Chromium's generated hash and exact byte comparison. For partial
-// builds pack only the selected entries in hash order. Each group of 32
-// hash slots stores an occupancy mask and the number of preceding entries.
-// No runtime registration, probing or per-lookup module check is needed.
+// Filter the word list in hash order at compile time. Full and partial
+// registries use the same index, without any runtime module checks.
 const WORD_COUNT: usize = {
     let mut count = 0;
     let mut i = 0;
@@ -4402,52 +4401,30 @@ const WORD_COUNT: usize = {
     count
 };
 
-const GROUPS: usize = LOOKUP.len().div_ceil(32);
-
 struct PropertyIndex {
-    occupied: [u32; GROUPS],
-    first: [u16; GROUPS],
+    slots: KeywordIndex<{ LOOKUP.len().div_ceil(32) }>,
     words: [Property; WORD_COUNT],
 }
 
 impl PropertyIndex {
     const fn Build() -> Self {
-        let mut index = Self {
-            occupied: [0; GROUPS],
-            first: [0; GROUPS],
-            words: [PROPERTY_WORD_LIST[0]; WORD_COUNT],
-        };
+        let mut words = [PROPERTY_WORD_LIST[0]; WORD_COUNT];
+        let mut slots = [-1; LOOKUP.len()];
         let mut n = 0;
         let mut key = 0;
         while key < LOOKUP.len() {
-            if key % 32 == 0 {
-                index.first[key / 32] = n as u16;
-            }
             let slot = LOOKUP[key];
             if slot >= 0 {
                 let word = PROPERTY_WORD_LIST[slot as usize];
                 if CSS_REGISTRY.HasBuiltinIndex(word.RawId()) {
-                    index.occupied[key / 32] |= 1 << (key % 32);
-                    index.words[n] = word;
+                    slots[key] = n as i16;
+                    words[n] = word;
                     n += 1;
                 }
             }
             key += 1;
         }
-        assert!(n == WORD_COUNT);
-        index
-    }
-
-    #[inline]
-    fn Lookup(&self, key: usize) -> Option<&Property> {
-        let group = key / 32;
-        let bit = 1u32 << (key % 32);
-        let mask = self.occupied[group];
-        if mask & bit == 0 {
-            return None;
-        }
-        let rank = (mask & (bit - 1)).count_ones() as usize;
-        self.words.get(self.first[group] as usize + rank)
+        Self { slots: KeywordIndex::new(&slots, WORD_COUNT), words }
     }
 }
 
@@ -4456,20 +4433,9 @@ pub fn FindProperty(name: &[u8]) -> Option<&'static Property> {
     if WORD_COUNT == 0 || !(1..=43).contains(&name.len()) {
         return None;
     }
-    let key = property_hash_function(name);
-    if key >= LOOKUP.len() {
-        return None;
-    }
-    let entry = if WORD_COUNT == PROPERTY_WORD_LIST.len() {
-        let slot = LOOKUP[key];
-        if slot < 0 {
-            return None;
-        }
-        &PROPERTY_WORD_LIST[slot as usize]
-    } else {
-        static INDEX: PropertyIndex = PropertyIndex::Build();
-        INDEX.Lookup(key)?
-    };
+    static INDEX: PropertyIndex = PropertyIndex::Build();
+    let slot = INDEX.slots.Lookup(property_hash_function(name))?;
+    let entry = INDEX.words.get(slot)?;
     // Case folding belongs to the caller, including for hash collisions.
     (name == entry.name.as_bytes()).then_some(entry)
 }

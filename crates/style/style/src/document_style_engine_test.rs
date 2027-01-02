@@ -418,6 +418,18 @@ impl crate::embedder::IStyleRuleMatchingEngine for ResolverCalls {
 }
 
 impl crate::embedder::IStyleResolverEngine for ResolverCalls {
+    fn ResolveSVGLengths(&self, request: crate::embedder::SVGLengthRequest<'_>) -> crate::embedder::SVGLengthResult {
+        self.inner.ResolveSVGLengths(request)
+    }
+
+    fn ParseInterpolations(&self, request: crate::embedder::SampledStyle<'_>) -> crate::embedder::InterpolationResult {
+        self.inner.ParseInterpolations(request)
+    }
+
+    fn ParseLegacyHTMLColor(&self, value: &str) -> Option<foundation::Color> {
+        self.inner.ParseLegacyHTMLColor(value)
+    }
+
     fn ResolvePageStyle(
         &self,
         request: crate::embedder::PageStyleRequest<'_>,

@@ -140,10 +140,63 @@ pub enum Script {
     Unknown = 103,
 }
 
+// The longest entries in the Chromium language table are six letters
+// including separators. Assign each character a nonzero five-bit digit so
+// distinct tags have distinct keys. Longer BCP 47 tags still go through
+// the normal suffix fallback in LocaleToScriptCodeForFontSelection.
+const fn TagKey(tag: &str) -> u32 {
+    let bytes = tag.as_bytes();
+    if bytes.len() > 6 {
+        return 0;
+    }
+    let mut key = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let digit = match bytes[i] {
+            b'a'..=b'z' => bytes[i] - b'a' + 1,
+            b'-' => 27,
+            _ => return 0,
+        };
+        key = (key << 5) | digit as u32;
+        i += 1;
+    }
+    key
+}
+
+// Sort at compile time, preserving the source's grouping by script below.
+const fn ScriptTable<const N: usize>(mut entries: [(u32, Script); N]) -> [(u32, Script); N] {
+    let mut i = 0;
+    while i < N {
+        let entry = entries[i];
+        assert!(entry.0 != 0);
+        let mut j = i;
+        while j > 0 && entries[j - 1].0 > entry.0 {
+            entries[j] = entries[j - 1];
+            j -= 1;
+        }
+        assert!(j == 0 || entries[j - 1].0 != entry.0);
+        entries[j] = entry;
+        i += 1;
+    }
+    entries
+}
+
+fn LookupScript(tag: &str, table: &[(u32, Script)]) -> Script {
+    table.binary_search_by_key(&TagKey(tag), |entry| entry.0)
+        .map_or(Script::Unknown, |index| table[index].1)
+}
+
+macro_rules! script_for {
+    ($tag:expr, $($($name:literal)|+ => $script:path,)+) => {{
+        const TABLE: &[(u32, Script)] = &ScriptTable([$($( (TagKey($name), $script), )+)+]);
+        LookupScript($tag, TABLE)
+    }};
+}
+
 /// Font preferences group Hiragana and Katakana together. An explicit
 /// Japanese or Korean script tag uses the same group as the language.
 fn ScriptNameToCode(tag: &str) -> Script {
-    match tag {
+    script_for! { tag,
         "zyyy" => Script::Common,
         "qaai" => Script::Inherited,
         "arab" => Script::Arabic,
@@ -246,7 +299,6 @@ fn ScriptNameToCode(tag: &str) -> Script {
         "xsux" => Script::Cuneiform,
         "zxxx" => Script::UnwrittenLanguages,
         "zzzz" => Script::Unknown,
-        _ => Script::Unknown,
     }
 }
 
@@ -263,7 +315,7 @@ pub fn LocaleToScriptCodeForFontSelection(locale: &str) -> Script {
     }
     let mut tag = canonical.as_ref();
     while !tag.is_empty() {
-        let script = match tag {
+        let script = script_for! { tag,
             "aa" | "af" | "ak" | "ast" | "ay" | "az" | "bi" | "bs" | "ca" | "ceb" | "ch"
             | "chk" | "cs" | "cy" | "da" | "de" | "ee" | "efi" | "en" | "es" | "et" | "eu"
             | "fi" | "fil" | "fj" | "fo" | "fr" | "fur" | "fy" | "ga" | "gaa" | "gd" | "gil"
@@ -315,7 +367,6 @@ pub fn LocaleToScriptCodeForFontSelection(locale: &str) -> Script {
             | "zh-gan" | "zh-hsn" | "zh-mnp" | "zh-wuu" => Script::SimplifiedHan,
             "hak" | "lzh" | "nan" | "yue" | "zh-hak" | "zh-lzh" | "zh-nan" | "zh-yue" | "zh-hk"
             | "zh-mo" | "zh-tw" => Script::TraditionalHan,
-            _ => Script::Unknown,
         };
         if script != Script::Unknown {
             return script;

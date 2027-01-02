@@ -162,12 +162,7 @@ impl DocumentStyleEngine {
         };
         let functions = style_model::css_registry::CSS_REGISTRY
             .Contains(style_model::css_registry::CSSModule::Functions)
-            .then(|| {
-                let rule_sets = self.active_sheets.iter()
-                    .filter_map(|(sheet, _)| self.rule_set_cache.ActiveRules().RuleSetForSheet(sheet).cloned())
-                    .collect::<Vec<_>>();
-                crate::parsed_style_sheet::ScopedFunctionRuleMap::FromRuleSets(&rule_sets)
-            });
+            .then(|| self.FunctionRulesForSheets(&self.active_sheets));
         ComputeSerializationValue(self.resolver.as_ref(), StyleCascadeInputs {
             document:Some(document),media:media.clone(),base,parent,root_style,match_result:MatchResult::Unallocated(),
             root_font_size,color_scheme_settings:self.color_scheme_settings,
@@ -221,7 +216,7 @@ impl DocumentStyleEngine {
         let parsed = match crate::style_sheet_projection::RetainedInlineStyle(&inline, mode) {
             Some(parsed) => parsed,
             None => self
-                .CSSOMSource()
+                .cssom_document
                 .ContextForCurrentElement(document, index)
                 .as_ref()
                 .map_or_else(

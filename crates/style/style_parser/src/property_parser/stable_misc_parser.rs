@@ -43,7 +43,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
 ) -> Result<ValueRef, PropertyParseError> {
     if id == CSSPropertyID::kScrollBehavior {
         // css_properties.json5 generated keyword grammar, mojom enum.
-        return ConsumeLiteral(id, s, mode, Grammar::Keywords(&["auto", "smooth"]));
+        return ConsumeLiteral(id, s, mode, Grammar::Keywords(keywords![kAuto, kSmooth]));
     }
     if matches!(
         id,

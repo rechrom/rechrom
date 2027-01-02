@@ -17,10 +17,10 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
 ) -> Result<ValueRef, PropertyParseError> {
     use CSSPropertyID::*;
     if id == kInternalAlignContentBlock {
-        return ConsumeLiteral(id, s, mode, Grammar::Keywords(&["center", "normal"]));
+        return ConsumeLiteral(id, s, mode, Grammar::Keywords(keywords![kCenter, kNormal]));
     }
     if id == kInternalEmptyLineHeight {
-        return ConsumeLiteral(id, s, mode, Grammar::Keywords(&["fabricated", "none"]));
+        return ConsumeLiteral(id, s, mode, Grammar::Keywords(keywords![kFabricated, kNone]));
     }
     if matches!(
         s.Peek().Id(),
