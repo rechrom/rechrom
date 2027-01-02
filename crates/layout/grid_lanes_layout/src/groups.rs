@@ -460,7 +460,7 @@ impl<'a> Groups<'a> {
             return;
         }
         let mut baselines =
-            crate::algorithm::CollectTrackBaselines(base, self.sources.direct, tracks);
+            crate::algorithm::CollectTrackBaselines(base, available, self.sources.direct, tracks);
         let measure = Measurement::new(base, available, SizingConstraint::kLayout, axis);
         for child in projected {
             measure.StoreBaseline(&mut child.item, child.margins, tracks, &mut baselines);

@@ -655,6 +655,50 @@ fn grid_lanes_empty_rows_do_not_create_extra_fragments() {
 }
 
 #[test]
+fn grid_lanes_size_containment_resolves_tracks_before_children() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = host_page(
+            &context,
+            layout::LayoutOptions {
+                grid: None,
+                grid_lanes: Some(Arc::new(GridLanesLayoutEngine)),
+                ..Default::default()
+            },
+        );
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}#lanes{width:86px;gap:4px;
+            grid-template-rows:20px 16px 12px;contain:size}</style><div id="lanes"></div>"#,
+        )
+        .unwrap();
+        enable_grid_lanes(&mut page, |_| {});
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(rect(&page, "lanes"), [0., 0., 86., 56.]);
+
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}#lanes{width:86px;gap:4px;
+            grid-template-columns:repeat(3,24px);contain:size}</style>
+            <div id="lanes"><div id="a" style="height:50%"></div></div>"#,
+        )
+        .unwrap();
+        for (value, height) in [("72px", 72.), ("40px", 40.), ("none", 0.)] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: id(&page.state, "lanes"),
+                name: "style".into(),
+                value: format!("contain-intrinsic-height:{value}"),
+                ..Default::default()
+            })
+            .unwrap();
+            enable_grid_lanes(&mut page, |_| {});
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(rect(&page, "lanes"), [0., 0., 86., height]);
+            assert_eq!(rect(&page, "a"), [0., 0., 24., height / 2.]);
+        }
+    });
+}
+
+#[test]
 fn grid_lanes_page_size_changes_rebuild_lane_progress() {
     use super::paged::printed_rects;
     use layout::registry::PagedLayoutEngine;

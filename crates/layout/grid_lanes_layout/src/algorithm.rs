@@ -8,7 +8,7 @@ use crate::{
     gaps::GridLanesGapAccumulator,
     geometry::GridLanesGeometry,
     placement::RunningPositions,
-    sizing::{SizeTracks, Tolerance},
+    sizing::{LaneSizes, Tolerance},
 };
 use foundation::{kIndefiniteSize, LayoutUnit, To};
 use grid_tracks::{
@@ -29,8 +29,8 @@ use layout_base::{
         layout_algorithm::{LayoutAlgorithm, LayoutAlgorithmParams},
         layout_input_node::MinMaxSizesFloatInput,
         length_utils::{
-            ClampIntrinsicBlockSize, ComputeBlockSizeForFragment, ComputeMarginsFor,
-            ComputeMarginsForDirection, ComputeMinAndMaxContentContribution,
+            ClampIntrinsicBlockSize, ComputeMarginsFor, ComputeMarginsForDirection,
+            ComputeMinAndMaxContentContribution,
         },
         min_max_sizes::{MinMaxSizes, MinMaxSizesResult},
     },
@@ -39,13 +39,15 @@ use layout_base::{
     physical_box_fragment::PhysicalBoxFragment,
 };
 
+use layout_geometry::geometry::logical_size::LogicalSize;
 use layout_style::style::grid_enums::GridTrackSizingDirection::{kForColumns, kForRows};
 use std::ptr::null;
 
 pub(super) type Base = LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>;
 
 pub(super) struct GridLanesLayoutAlgorithm {
-    base: Base,
+    pub(super) base: Base,
+    pub(super) sizes: LaneSizes,
 }
 
 impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
@@ -54,7 +56,8 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
 
     fn new(params: &LayoutAlgorithmParams) -> Self {
         let base = Base::from_params(params);
-        Self { base }
+        let sizes = LaneSizes::new(&base);
+        Self { base, sizes }
     }
 
     // Lines 91-179. Column tracks determine both intrinsic widths.
@@ -68,19 +71,24 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
             sizes += size;
         } else {
             let mut items = Collect(base, None);
-            let max = SizeTracks(base, &mut items, SizingConstraint::kMaxContent);
+            let max = self
+                .sizes
+                .SizeTracks(base, &mut items, SizingConstraint::kMaxContent);
             if max.tracks.Direction() == kForColumns {
                 sizes.max_size = max.tracks.CalculateSetSpanSize();
-                let min = SizeTracks(base, &mut items, SizingConstraint::kMinContent);
+                let min = self
+                    .sizes
+                    .SizeTracks(base, &mut items, SizingConstraint::kMinContent);
                 sizes.min_size = min.tracks.CalculateSetSpanSize();
             } else {
-                let mut positions = Positions(base, &max.tracks, false);
+                let mut positions = Positions(base, &self.sizes.available, &max.tracks, false);
                 for index in 0..items.Size() {
                     let item = items.At(index);
                     let (span, start) = positions.Resolve(*item.Span(kForRows));
                     item.resolved_position.SetSpan(&span, kForRows);
                     let (space, _) = crate::space::ForPlacement(
                         base,
+                        self.sizes.available,
                         item,
                         &max.tracks,
                         LayoutResultCacheSlot::kMeasure,
@@ -121,11 +129,13 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
             InvolvedInBlockFragmentation(base.GetConstraintSpace(), base.GetBreakToken());
         if IsBreakInside(base.GetBreakToken()) {
             let token = unsafe { &*base.GetBreakToken() };
-            return GridLanesBreakTokenData::FromToken(token).Resume(base);
+            return GridLanesBreakTokenData::FromToken(token).Resume(self);
         }
         let mut positioned = Vec::new();
         let mut items = Collect(base, Some(&mut positioned));
-        let sized = SizeTracks(base, &mut items, SizingConstraint::kLayout);
+        let sized = self
+            .sizes
+            .SizeTracks(base, &mut items, SizingConstraint::kLayout);
         let tracks = &sized.tracks;
         let columns = tracks.Direction() == kForColumns;
         let stack = StackingAxis::new(base, tracks);
@@ -133,7 +143,12 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
         let mut fragments = fragmented.then(|| FragmentPlacement::new(count, tracks.Direction()));
         let mut gaps = None;
         let positions = if let Some(placement) = &mut fragments {
-            PlacementPhase::Fragment(base, placement).Place(&mut items, tracks, &stack)
+            PlacementPhase::Fragment(base, placement).Place(
+                &mut items,
+                tracks,
+                &stack,
+                &self.sizes.available,
+            )
         } else {
             gaps = base
                 .Style()
@@ -145,7 +160,7 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
                 baselines: &mut baselines,
                 gaps: gaps.as_mut(),
             }
-            .Place(&mut items, tracks, &stack);
+            .Place(&mut items, tracks, &stack, &self.sizes.available);
             baselines.Publish(&mut base.container_builder_);
             positions
         };
@@ -178,17 +193,10 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
                 stack_space,
                 Some(&mut placement.offsets),
             );
-            return placement.Layout(base, sized, items, intrinsic, stacking_size, positioned);
+            return placement.Layout(self, sized, items, intrinsic, stacking_size, positioned);
         }
 
-        let block = ComputeBlockSizeForFragment(
-            base.GetConstraintSpace(),
-            base.Node(),
-            base.BorderPadding(),
-            intrinsic,
-            base.container_builder_.InlineSize(),
-            kIndefiniteSize,
-        );
+        let block = self.sizes.BlockSize(base, intrinsic);
         // Alignment can move a stack by its baseline even with auto height.
         // Give the builder its resolved size before moving any children.
         base.container_builder_.SetFragmentsTotalBlockSize(block);
@@ -251,9 +259,13 @@ fn Collect(base: &Base, mut positioned: Option<&mut Vec<BlockNode>>) -> GridItem
     items
 }
 
-fn Positions(base: &Base, tracks: &GridLayoutTrackCollection, alignment: bool) -> RunningPositions {
+fn Positions(
+    base: &Base,
+    available: &LogicalSize,
+    tracks: &GridLayoutTrackCollection,
+    alignment: bool,
+) -> RunningPositions {
     let style = base.Style();
-    let available = base.ChildAvailableSize();
     let stack_axis = if tracks.Direction() == kForColumns {
         kForRows
     } else {
@@ -288,6 +300,7 @@ enum PlacementPhase<'a> {
 // positions or child results. A non-aligned item can change later spans.
 pub(super) fn CollectTrackBaselines(
     base: &Base,
+    available: &LogicalSize,
     items: &mut GridItems,
     tracks: &LaneTracks,
 ) -> GridTrackBaselines {
@@ -297,6 +310,7 @@ pub(super) fn CollectTrackBaselines(
         items,
         tracks,
         &StackingAxis::new(base, tracks),
+        available,
     );
     baselines
 }
@@ -316,11 +330,13 @@ impl PlacementPhase<'_> {
         items: &mut GridItems,
         tracks: &LaneTracks,
         stack: &StackingAxis,
+        available: &LogicalSize,
     ) -> RunningPositions {
         let axis = tracks.Direction();
         let collect = matches!(self, Self::CollectBaselines(..));
         let mut positions = Positions(
             self.Base(),
+            available,
             tracks,
             !collect && items.HasStackingAxisAlignment(),
         );
@@ -333,8 +349,13 @@ impl PlacementPhase<'_> {
             let base = self.Base();
             let (span, start) = positions.Resolve(*item.Span(axis));
             item.resolved_position.SetSpan(&span, axis);
-            let (space, size) =
-                crate::space::ForPlacement(base, item, tracks, LayoutResultCacheSlot::kLayout);
+            let (space, size) = crate::space::ForPlacement(
+                base,
+                *available,
+                item,
+                tracks,
+                LayoutResultCacheSlot::kLayout,
+            );
             let result = unsafe { &*item.node.Layout(&space, null(), null(), null()) };
             let parent = base.GetConstraintSpace();
             let margins = ComputeMarginsFor(&space, item.node.Style(), parent);

@@ -19,12 +19,11 @@ use layout_style::style::grid_enums::GridTrackSizingDirection::{kForColumns, kFo
 
 // The stacking axis keeps its original percentage basis.
 fn GridArea(
-    base: &Base,
+    mut available: LogicalSize,
     item: &GridItemData,
     tracks: &GridLayoutTrackCollection,
 ) -> (LogicalSize, LayoutUnit) {
     let size = item.CalculateAvailableSize(tracks, None);
-    let mut available = *base.ChildAvailableSize();
     if tracks.Direction() == kForColumns {
         available.inline_size = size;
     } else {
@@ -35,12 +34,13 @@ fn GridArea(
 
 pub(super) fn ForPlacement(
     base: &Base,
+    available: LogicalSize,
     item: &mut GridItemData,
     tracks: &LaneTracks,
     slot: LayoutResultCacheSlot,
 ) -> (ConstraintSpace, LayoutUnit) {
     item.ComputeSetIndices(tracks);
-    let (available, size) = GridArea(base, item, tracks);
+    let (available, size) = GridArea(available, item, tracks);
     // Lines 1321-1339,3217-3242. Keep the same max-content constraint
     // used in track sizing if the child's inline axis is the indefinite
     // stacking axis. Its percentage basis stays indefinite.
@@ -81,11 +81,12 @@ pub(super) fn ForPlacement(
 // layout subtree to the fragment, including for the first fragment.
 pub(super) fn ForFragment(
     base: &Base,
+    available: LogicalSize,
     item: &GridItemData,
     tracks: &GridLayoutTrackCollection,
     offset: LayoutUnit,
 ) -> ConstraintSpace {
-    let (available, _) = GridArea(base, item, tracks);
+    let (available, _) = GridArea(available, item, tracks);
     ChildSpace::Fragment(offset).Build(
         base,
         item,

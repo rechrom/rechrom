@@ -48,101 +48,173 @@ pub(super) struct SizedTracks {
     pub intrinsic_block_size: LayoutUnit,
 }
 
-pub(super) fn SizeTracks(
-    base: &Base,
-    items: &mut GridItems,
-    constraint: SizingConstraint,
-) -> SizedTracks {
-    let style = base.Style();
-    let axis = style.GridLanesTrackSizingDirection();
-    let list = style.TemplateTracks(axis).GetTrackList();
+// Blink grid_lanes_layout_algorithm.cc:43-75. Measure and Layout start
+// from the same constraints. The row pass may make the block axis definite.
+pub(super) struct LaneSizes {
+    pub available: LogicalSize,
+    min: LogicalSize,
+    max: LogicalSize,
+    contained: Option<LayoutUnit>,
+}
 
-    let mut available = *base.ChildAvailableSize();
-    let mut min = available;
-    let mut max = available;
-    ComputeAvailableSizes(
-        base.BorderScrollbarPadding(),
-        base.Node(),
-        base.GetConstraintSpace(),
-        &base.container_builder_,
-        &mut available,
-        &mut min,
-        &mut max,
-    );
-    let sizing = TrackSizing {
-        base,
-        axis,
-        constraint,
-    };
-    // Blink grid_lanes_layout_algorithm.cc:3080-3129. A Grid Lanes
-    // container has no inherited span for repeating subgrid line names.
-    let repetitions = if list.HasAutoRepeater() && !list.IsSubgriddedAxis() {
-        let intrinsic = list
-            .HasIntrinsicSizedRepeater()
-            .then(|| sizing.IntrinsicRepeatSizes(items, &available, &min));
-        let count = CalculateAutomaticRepetitions(
-            list,
-            GridTrackSizingAlgorithm::CalculateGutterSize(style, &available, axis),
-            Axis(&available, axis),
-            Axis(&min, axis),
-            Axis(&max, axis),
-            intrinsic.as_ref(),
-        );
-        if count == 0 {
-            Unsupported("Grid Lanes intrinsic tracks outside an automatic repetition");
-        }
-        count
-    } else {
-        0
-    };
-    let mut pass = sizing.Build(items, repetitions, false);
-    sizing.Resolve(&mut pass, &available, &min);
-    let tracks = &pass.tracks;
-
-    // Blink grid_lanes_layout_algorithm.cc:2466-2556. Resolve percentage
-    // rows, gaps and flexible rows against the first pass's used height.
-    // Keep the original intrinsic height and auto-repeat count.
-    // Chromium 156 grid_lanes_layout_algorithm.cc:2643-2650. Empty row
-    // tracks still define grid lines but contribute no intrinsic height.
-    let intrinsic_block_size = if axis == kForRows && !pass.groups.IsEmpty() {
-        tracks.base.CalculateSetSpanSize()
-    } else {
-        LayoutUnit::new()
-    };
-    if axis == kForRows
-        && (available.block_size == kIndefiniteSize
-            || (!style.AspectRatio().IsAuto()
-                && !style.IsOverflowValueScrollableBlock()
-                && style.LogicalMinHeight().HasAuto()))
-    {
-        let space = base.GetConstraintSpace();
-        let inline = base.container_builder_.InlineSize();
-        available.block_size = sizing.RowContentSize(intrinsic_block_size);
-        min.block_size = available.block_size;
-        if NeedsAdditionalLayoutPass(
-            style,
-            space,
+impl LaneSizes {
+    pub fn new(base: &Base) -> Self {
+        let available = *base.ChildAvailableSize();
+        let mut sizes = Self {
+            available,
+            min: available,
+            max: available,
+            contained: None,
+        };
+        ComputeAvailableSizes(
+            base.BorderScrollbarPadding(),
             base.Node(),
-            base.BorderPadding(),
-            tracks,
-            inline,
-        ) {
-            sizing.Resolve(&mut pass, &available, &min);
+            base.GetConstraintSpace(),
+            &base.container_builder_,
+            &mut sizes.available,
+            &mut sizes.min,
+            &mut sizes.max,
+        );
+        if sizes.available.block_size == kIndefiniteSize
+            && base.Node().ShouldApplyBlockSizeContainment()
+        {
+            let intrinsic = sizes.ComputeIntrinsicBlockSizeIgnoringChildren(base);
+            sizes.contained = Some(intrinsic);
+            sizes.SetBlockSize(ContentBlockSize(base, intrinsic));
+        }
+        sizes
+    }
+
+    fn SetBlockSize(&mut self, content: LayoutUnit) {
+        self.available.block_size = content;
+        self.min.block_size = content;
+        self.max.block_size = content;
+    }
+
+    // Blink grid_lanes_layout_algorithm.cc:2310-2333. The empty row
+    // grid contributes its resolved track span, including gutters.
+    fn ComputeIntrinsicBlockSizeIgnoringChildren(&mut self, base: &Base) -> LayoutUnit {
+        let size = base.Node().OverrideIntrinsicContentBlockSize();
+        let content = if size != kIndefiniteSize {
+            size
+        } else if base.Style().GridLanesTrackSizingDirection() == kForColumns {
+            LayoutUnit::default()
         } else {
-            Finalize(base, &mut pass.tracks, &available);
+            self.SizeTracks(base, &mut GridItems::default(), SizingConstraint::kLayout)
+                .tracks
+                .CalculateSetSpanSize()
+        };
+        content + base.BorderScrollbarPadding().BlockSum()
+    }
+
+    pub fn BlockSize(&self, base: &Base, intrinsic: LayoutUnit) -> LayoutUnit {
+        BlockSize(base, self.contained.unwrap_or(intrinsic))
+    }
+
+    pub fn SizeTracks(
+        &mut self,
+        base: &Base,
+        items: &mut GridItems,
+        constraint: SizingConstraint,
+    ) -> SizedTracks {
+        let style = base.Style();
+        let axis = style.GridLanesTrackSizingDirection();
+        let list = style.TemplateTracks(axis).GetTrackList();
+
+        let sizing = TrackSizing {
+            base,
+            axis,
+            constraint,
+        };
+        // Blink grid_lanes_layout_algorithm.cc:3080-3129. A Grid Lanes
+        // container has no inherited span for repeating subgrid line names.
+        let repetitions = if list.HasAutoRepeater() && !list.IsSubgriddedAxis() {
+            let intrinsic = list
+                .HasIntrinsicSizedRepeater()
+                .then(|| sizing.IntrinsicRepeatSizes(items, &self.available, &self.min));
+            let count = CalculateAutomaticRepetitions(
+                list,
+                GridTrackSizingAlgorithm::CalculateGutterSize(style, &self.available, axis),
+                Axis(&self.available, axis),
+                Axis(&self.min, axis),
+                Axis(&self.max, axis),
+                intrinsic.as_ref(),
+            );
+            if count == 0 {
+                Unsupported("Grid Lanes intrinsic tracks outside an automatic repetition");
+            }
+            count
+        } else {
+            0
+        };
+        let mut pass = sizing.Build(items, repetitions, false);
+        sizing.Resolve(&mut pass, &self.available, &self.min);
+        let tracks = &pass.tracks;
+
+        // Blink grid_lanes_layout_algorithm.cc:2466-2556. Resolve percentage
+        // rows, gaps and flexible rows against the first pass's used height.
+        // Keep the original intrinsic height and auto-repeat count.
+        // Chromium 156 grid_lanes_layout_algorithm.cc:2643-2650. Empty row
+        // tracks still define grid lines but contribute no intrinsic height.
+        let intrinsic_block_size = if axis == kForRows && !pass.groups.IsEmpty() {
+            tracks.base.CalculateSetSpanSize()
+        } else {
+            LayoutUnit::new()
+        };
+        if axis == kForRows
+            && (self.available.block_size == kIndefiniteSize
+                || (!style.AspectRatio().IsAuto()
+                    && !style.IsOverflowValueScrollableBlock()
+                    && style.LogicalMinHeight().HasAuto()))
+        {
+            let space = base.GetConstraintSpace();
+            let inline = base.container_builder_.InlineSize();
+            self.SetBlockSize(sizing.RowContentSize(tracks.base.CalculateSetSpanSize()));
+            if NeedsAdditionalLayoutPass(
+                style,
+                space,
+                base.Node(),
+                base.BorderPadding(),
+                tracks,
+                inline,
+            ) {
+                sizing.Resolve(&mut pass, &self.available, &self.min);
+            } else {
+                Finalize(base, &mut pass.tracks, &self.available);
+            }
+        }
+        // Translate the owned collection before sharing it with subgrids,
+        // fragment continuations, position resolution and gap decoration.
+        sizing.ApplyTrackReverseOverflowShift(
+            &mut pass.tracks,
+            intrinsic_block_size,
+            self.contained,
+        );
+        // Blink grid_lanes_layout_algorithm.cc:2560-2579,2917-2977.
+        // Collect only after the final geometry is known, including in Measure.
+        let mut tracks = LaneTracks::new(pass.tracks.base, repetitions, pass.groups.offset);
+        pass.groups
+            .CollectBaselines(base, &self.available, &mut tracks);
+        SizedTracks {
+            tracks,
+            intrinsic_block_size,
         }
     }
-    // Translate the owned collection before sharing it with subgrids,
-    // fragment continuations, position resolution and gap decoration.
-    sizing.ApplyTrackReverseOverflowShift(&mut pass.tracks, intrinsic_block_size);
-    // Blink grid_lanes_layout_algorithm.cc:2560-2579,2917-2977.
-    // Collect only after the final geometry is known, including in Measure.
-    let mut tracks = LaneTracks::new(pass.tracks.base, repetitions, pass.groups.offset);
-    pass.groups.CollectBaselines(base, &available, &mut tracks);
-    SizedTracks {
-        tracks,
-        intrinsic_block_size,
-    }
+}
+
+fn BlockSize(base: &Base, intrinsic: LayoutUnit) -> LayoutUnit {
+    ComputeBlockSizeForFragment(
+        base.GetConstraintSpace(),
+        base.Node(),
+        base.BorderPadding(),
+        intrinsic,
+        base.container_builder_.InlineSize(),
+        kIndefiniteSize,
+    )
+}
+
+fn ContentBlockSize(base: &Base, intrinsic: LayoutUnit) -> LayoutUnit {
+    (BlockSize(base, intrinsic) - base.BorderScrollbarPadding().BlockSum()).ClampNegativeToZero()
 }
 
 struct TrackSizing<'a> {
@@ -168,15 +240,7 @@ impl TrackSizing<'_> {
             intrinsic + edges.BlockSum(),
             None,
         );
-        let block = ComputeBlockSizeForFragment(
-            base.GetConstraintSpace(),
-            base.Node(),
-            base.BorderPadding(),
-            intrinsic,
-            base.container_builder_.InlineSize(),
-            kIndefiniteSize,
-        );
-        (block - edges.BlockSum()).ClampNegativeToZero()
+        ContentBlockSize(base, intrinsic)
     }
 
     // Blink grid_lanes_layout_algorithm.cc:181-218,263-266.
@@ -185,6 +249,7 @@ impl TrackSizing<'_> {
         &self,
         tracks: &mut GridSizingTrackCollection,
         intrinsic: LayoutUnit,
+        contained: Option<LayoutUnit>,
     ) {
         let base = self.base;
         if self.constraint != SizingConstraint::kLayout
@@ -195,6 +260,8 @@ impl TrackSizing<'_> {
         }
         let extent = if self.axis == kForColumns {
             base.container_builder_.InlineSize() - base.BorderScrollbarPadding().InlineSum()
+        } else if let Some(size) = contained {
+            ContentBlockSize(base, size)
         } else {
             self.RowContentSize(intrinsic)
         };

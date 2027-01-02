@@ -1,7 +1,7 @@
 //! Blink core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:225-256,
 //! 310-377,423-436,832-1006 and grid_lanes_break_token_data.h:11-42.
 use crate::{
-    algorithm::Base,
+    algorithm::GridLanesLayoutAlgorithm,
     geometry::GridLanesGeometry,
     iteration::LaneOrder,
     lane_data::{LaneEntry, NestedLanes},
@@ -17,7 +17,7 @@ use layout_base::{
     internal::{
         block_node::BlockNode,
         fragmentation_utils::{FinishFragmentation, IsBreakInside},
-        length_utils::{ClampIntrinsicBlockSize, ComputeBlockSizeForFragment},
+        length_utils::ClampIntrinsicBlockSize,
     },
     layout_result::{EStatus, LayoutResult},
     logical_box_fragment::LogicalBoxFragment,
@@ -112,7 +112,7 @@ impl FragmentPlacement {
 
     pub fn Layout(
         self,
-        base: &mut Base,
+        algorithm: &mut GridLanesLayoutAlgorithm,
         sized: SizedTracks,
         items: GridItems,
         intrinsic: LayoutUnit,
@@ -121,7 +121,8 @@ impl FragmentPlacement {
     ) -> *const LayoutResult {
         debug_assert_eq!(self.axis, sized.tracks.Direction());
         debug_assert_eq!(self.spans.len(), items.DirectItems().len());
-        let reverse = self.axis == kForColumns && base.Style().IsReverseGridLanesFillDirection();
+        let reverse =
+            self.axis == kForColumns && algorithm.base.Style().IsReverseGridLanesFillDirection();
         let lanes = LaneOrder::new(self.spans, reverse, self.nested);
         let next = if self.axis == kForColumns {
             LaneProgress::Columns(Vec::new())
@@ -135,7 +136,7 @@ impl FragmentPlacement {
             lanes,
             intrinsic,
         });
-        LayoutFragment(base, placement, stacking_size, &next, &[], positioned)
+        LayoutFragment(algorithm, placement, stacking_size, &next, &[], positioned)
     }
 }
 
@@ -144,9 +145,9 @@ impl GridLanesBreakTokenData {
         unsafe { &*To::<Self>(token.TokenData()) }
     }
 
-    pub fn Resume(&self, base: &mut Base) -> *const LayoutResult {
+    pub fn Resume(&self, algorithm: &mut GridLanesLayoutAlgorithm) -> *const LayoutResult {
         LayoutFragment(
-            base,
+            algorithm,
             self.placement.Get(),
             // Lines 245-256,714-725. Only initial placement measures
             // the stacking axis. A resumed pass starts with zero extent.
@@ -159,13 +160,15 @@ impl GridLanesBreakTokenData {
 }
 
 fn LayoutFragment(
-    base: &mut Base,
+    algorithm: &mut GridLanesLayoutAlgorithm,
     placement: *mut Placement,
     stacking_size: LayoutUnit,
     next: &LaneProgress,
     previous: &[u32],
     mut positioned: Vec<BlockNode>,
 ) -> *const LayoutResult {
+    let base = &mut algorithm.base;
+    let sizes = &algorithm.sizes;
     let plan = unsafe { &*placement };
     let tracks = plan.geometry.Tracks();
     let parent = unsafe { base.GetBreakToken().as_ref() };
@@ -192,7 +195,8 @@ fn LayoutFragment(
         } else {
             offset.block_offset -= adjustment;
         }
-        let space = crate::space::ForFragment(base, item, tracks, offset.block_offset);
+        let space =
+            crate::space::ForFragment(base, sizes.available, item, tracks, offset.block_offset);
         let result = unsafe { &*item.node.Layout(&space, token, null(), null()) };
         debug_assert_eq!(result.Status(), EStatus::kSuccess);
         let physical = unsafe { &*To::<PhysicalBoxFragment>(result.GetPhysicalFragment()) };
@@ -262,14 +266,7 @@ fn LayoutFragment(
     );
     // Chromium 156 grid_lanes_layout_algorithm.cc:335-341. The fragment's
     // intrinsic size may end at a child break before the end of the grid.
-    let block = ComputeBlockSizeForFragment(
-        base.GetConstraintSpace(),
-        base.Node(),
-        base.BorderPadding(),
-        plan.intrinsic,
-        base.container_builder_.InlineSize(),
-        kIndefiniteSize,
-    );
+    let block = sizes.BlockSize(base, plan.intrinsic);
     base.container_builder_.SetFragmentsTotalBlockSize(block);
     plan.geometry
         .SetFragmentGeometry(base, intrinsic, stacking_size);
