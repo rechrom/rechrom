@@ -137,7 +137,7 @@ impl ElementStyleResources<'_> {
             resource.is_some_and(|resource| resource.known_to_be_opaque),
         ));
         if let Some(content) = content {
-            unsafe { &mut *fetched }.SetResourceContent(content.clone());
+            unsafe { &mut *fetched }.SetResourceContent(content.Retain());
         }
         let image = std::ptr::NonNull::new(fetched.cast::<StyleImage>()).unwrap();
         if let Some(id) = std::num::NonZeroU64::new(id) {

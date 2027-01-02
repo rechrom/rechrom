@@ -1,4 +1,5 @@
 use dom::dom_mutation::{ApplyDOMMutations, DOMMutation, DOMMutationType};
+use style::testing::StyleEngineTesting as _;
 use dom::{Document, DOM};
 use crate::page::lifecycle::test_support::{ClientRects, RasterizeCurrentLayout};
 use std::sync::Arc;

@@ -1,6 +1,5 @@
-//! Test-only access to the engine with explicit media values and
-//! user-agent sheets. Attached frames use IStyleEngine. Stack-owned documents
-//! use RecalcStyleForDocument with the same recalculation path.
+//! Stack-owned fixtures exercise individual phases with explicit media and
+//! sheets. Browser, isolated image and editing lifecycles use IStyleEngine.
 #![allow(non_snake_case)]
 
 use crate::document_style_engine::{DocumentStyleEngine, DocumentStyleError};
@@ -12,6 +11,15 @@ use dom::{style_state::StyleUpdateImpact, DOM};
 pub use crate::document_style_engine::UserAgentStyleSheetInput;
 
 pub trait StyleEngineTesting {
+    fn for_document(
+        owner: &dom::style_document::StyleDocument,
+        inputs: std::rc::Rc<crate::embedder::StyleEnvironment>,
+        components: crate::embedder::StyleComponents,
+    ) -> Self where Self: Sized;
+    fn RecalcStyleForDocument(
+        &mut self,
+        document: &mut dom::style_document::StyleDocument,
+    ) -> Result<StyleUpdateImpact, DocumentStyleError>;
     fn UpdateWith<'a>(
         &mut self,
         owner: &mut DOM,
@@ -47,6 +55,19 @@ pub trait StyleEngineTesting {
 }
 
 impl StyleEngineTesting for DocumentStyleEngine {
+    fn for_document(
+        owner: &dom::style_document::StyleDocument,
+        inputs: std::rc::Rc<crate::embedder::StyleEnvironment>,
+        components: crate::embedder::StyleComponents,
+    ) -> Self {
+        Self::for_document(owner, inputs, components)
+    }
+    fn RecalcStyleForDocument(
+        &mut self,
+        document: &mut dom::style_document::StyleDocument,
+    ) -> Result<StyleUpdateImpact, DocumentStyleError> {
+        self.RecalcStyleForDocument(document)
+    }
     fn UpdateWith<'a>(
         &mut self,
         owner: &mut DOM,

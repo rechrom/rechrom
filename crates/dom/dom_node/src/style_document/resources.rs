@@ -2,19 +2,31 @@
 //! Inputs for CSSOM context creation and ElementStyleResources. Borrowing
 //! a resource does not retain it. Only a fetched style image keeps its owner.
 use crate::{
-    document_base_url::DocumentURLValue, persistent_document::DOMImageResourceContent,
+    document_base_url::DocumentURLValue,
     ImageResourceMetadata,
 };
 use memory_allocator::MemoryAllocator;
 use std::rc::Rc;
 
+/// Borrow a request during lookup. Only a fetched image retains the read-only
+/// lease. The document keeps all producer operations on its own resource.
+pub trait IStyleImageContent {
+    fn Retain(&self) -> Rc<dyn image_resource::ImageResourceContentLease>;
+}
+
+impl<T: image_resource::ImageResourceContentLease + 'static> IStyleImageContent for Rc<T> {
+    fn Retain(&self) -> Rc<dyn image_resource::ImageResourceContentLease> {
+        self.clone()
+    }
+}
+
 pub enum StyleImageResource<'a> {
     Missing,
-    Pending(&'a Rc<DOMImageResourceContent>),
-    Failed(&'a Rc<DOMImageResourceContent>),
+    Pending(&'a dyn IStyleImageContent),
+    Failed(&'a dyn IStyleImageContent),
     Loaded {
         metadata: &'a ImageResourceMetadata,
-        content: &'a Rc<DOMImageResourceContent>,
+        content: &'a dyn IStyleImageContent,
         is_document: bool,
     },
 }
@@ -60,6 +72,22 @@ pub struct StyleFocus {
 pub struct CSSParserEnvironment<'a> {
     pub policy: StylePolicy,
     pub urls: StyleURLs<'a>,
-    pub lifetime: &'a std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) lifetime: &'a std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub counter: &'a Rc<style_values::css_use_counter::CSSUseCounter>,
+}
+
+impl CSSParserEnvironment<'_> {
+    /// Only the document can end its lifetime. A retained parser can observe it.
+    pub fn CreateExecutionContext(
+        &self,
+        identity: u128,
+        mode: style_parser::css_parser_context::SecureContextMode,
+    ) -> Rc<style_parser::execution_context::ExecutionContext> {
+        style_parser::execution_context::ExecutionContext::new(
+            identity,
+            self.lifetime.clone(),
+            mode,
+            self.counter.clone(),
+        )
+    }
 }

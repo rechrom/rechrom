@@ -73,6 +73,8 @@ impl StyleTreeVersions {
 pub struct StyleDocumentInfo<'a> {
     pub handle: crate::Node,
     pub node_count: usize,
+    pub has_media_elements: bool,
+    pub has_fullscreen_elements: bool,
     pub mode: crate::persistent_document::CompatibilityMode,
     pub settings: &'a crate::persistent_document::StyleSettings,
     pub caches: &'a StyleCacheAllocators,
@@ -151,6 +153,8 @@ pub enum StyleRelation<'a> {
     ShadowRoot,
     ShadowHost,
     TreeScopeRoot,
+    /// Document root followed by the connected shadow roots in arena order.
+    ActiveTreeScopes,
     /// Inheritance parent after distribution. A host without shadow DOM
     /// returns the same edge as Parent.
     FlatParent,
@@ -357,6 +361,10 @@ impl IStyleDocument for Document {
             ShadowRoot => self.ShadowRoot(index),
             ShadowHost => self.ShadowHost(index),
             TreeScopeRoot => Some(self.TreeScopeRoot(index)),
+            ActiveTreeScopes if index == self.Root() => {
+                return StyleNodes::Owned(self.ActiveTreeScopes())
+            }
+            ActiveTreeScopes => None,
             FlatParent => self.FlatTreeParent(index),
             LayoutParent => self.LayoutTreeBuilderTraversalParent(index),
             LayoutFirstChild => self.LayoutTreeBuilderFirstChild(index),
@@ -582,6 +590,11 @@ impl dyn IStyleDocument {
         let view = self.Query(index);
         (view.node.Type() == crate::DOMNodeType::kElement)
             .then(|| crate::Element(view.handle(self)))
+    }
+
+    pub fn StyleTreeScopeRoot(&self, scope: Option<&style_values::TreeScope>) -> Option<usize> {
+        let Some(scope) = scope else { return Some(self.Root()) };
+        crate::Node { arena_id: scope.arena_id, node_id: scope.node_id }.StyleIndex(self)
     }
 
     pub fn DocumentElement(&self) -> Option<usize> {

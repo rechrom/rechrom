@@ -756,6 +756,9 @@ Keep `Query` read-only for style state. Access per-node recalc bits through
 display lock transitions through explicit document methods. Compute
 control styles in Style using facts borrowed from the host. Standalone
 hosts can supply `StyleNodeData` without allocating DOM nodes.
+Traverse `ActiveTreeScopes` from the root for connected scopes. Read media
+and fullscreen presence from `DocumentInfo`. Keep image producers private.
+Retain only an `ImageResourceContentLease` when publishing a fetched image.
 Keep native arena access in the host implementations. Iterate
 `GetDirtyTraverser()` directly for both incremental and full traversal.
 Use `DrainStyleChanges()` for the sparse recalc queue. Leave unvisited
@@ -780,7 +783,11 @@ pending changes and caches. Pass the same StyleComponents to
 `DocumentEngines::default_in` for the initial document and
 `default_page_paint` for isolated SVG image documents.
 Use one `StyleEngine::new(source, environment, components)` for defaults, selected
-services and successor documents. Only `StyleComponents::default()`
+services and successor documents. Bind isolated SVG and staging documents
+through the same weak reference. End document borrows before calling
+`IStyleEngine::RecalcStyle()` and consume its `StyleChangeSet` directly.
+Reserve the stack-owned fixture helpers for tests.
+Only `StyleComponents::default()`
 chooses the normal algorithms. Set the named `fonts` field to replace
 font computations. Attach each document's own FontCache using
 `StyleEnvironment::SetFontEngine` before its first update. The `sheet_update` package assembles

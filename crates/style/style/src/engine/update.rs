@@ -10,7 +10,7 @@ impl DocumentStyleEngine {
     /// the environment and selects its own CSSDefaultStyleSheets for the Document.
     /// `Err(DocumentStyleError::FontPending)` asks the caller to complete the
     /// announced font loads and retry the pass.
-    pub fn RecalcStyleForDocument(
+    pub(crate) fn RecalcStyleForDocument(
         &mut self,
         document: &mut StyleDocument,
     ) -> Result<crate::StyleUpdateResult, DocumentStyleError> {
@@ -83,7 +83,7 @@ impl DocumentStyleEngine {
     /// (`FontEngine::CompleteSystemQueries`) and they changed the fonts, it
     /// invalidates font-metric styles and runs Update again (Blink's
     /// CSSFontSelector::FontsNeedUpdate -> StyleEngine::FontsNeedUpdate).
-    pub fn TakeFontMetricsPending(&mut self) -> bool {
+    pub(super) fn TakeFontMetricsPending(&mut self) -> bool {
         self.font_selector.TakeMetricsPending()
     }
 
@@ -94,7 +94,7 @@ impl DocumentStyleEngine {
     /// taken. The caller hands them to the Document's AnimationEngine
     /// (`animation::AnimationMutation::ApplyCSSAnimationUpdate`). Empty when no
     /// element's animation list or @keyframes rule changed.
-    pub fn TakePendingAnimationUpdate(&mut self) -> animation::CSSAnimationUpdate {
+    pub(super) fn TakePendingAnimationUpdate(&mut self) -> animation::CSSAnimationUpdate {
         self.css_animations
             .first_mut()
             .map(animations::CSSAnimations::TakePendingUpdate)

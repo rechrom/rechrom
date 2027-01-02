@@ -2,8 +2,9 @@
 //! Private Style/Layout assembly for serialization.cc:783-824's nonordinary staging
 //! document. This lifecycle has a fixed viewport and no resource/script loader,
 //! Paint, Compositor, render target, scheduler, or Page presentation owner.
-use style::embedder::{IStyleDocumentObserver as _, StyleEnvironment};
-use std::rc::Rc;
+use style::embedder::StyleEnvironment;
+use style::queries::IStyleEngine;
+use std::rc::{Rc, Weak};
 use dom::{DOMLayoutMutations, Document, DOM};
 use interaction::embedder::editing::{MarkupSanitizationHost, MarkupSanitizationLifecycle};
 use interaction::embedder::editing::{FragmentError, MarkupStyleQueries, MarkupWriter};
@@ -16,7 +17,7 @@ use std::sync::Arc;
 /// Share the selected algorithms, never the source document's cache or outbox.
 pub(crate) struct BrowserMarkupSanitizationHost(pub(crate) crate::FontComponents);
 impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
-    fn CreateLifecycle(&self, document: &DOM) -> Box<dyn MarkupSanitizationLifecycle> {
+    fn CreateLifecycle(&self, document: Weak<RefCell<DOM>>) -> Box<dyn MarkupSanitizationLifecycle> {
         // Source LocalFrameView uses 800x600 to avoid exposing host viewport
         // dimensions to unsanitized selectors and viewport-dependent CSS.
         let (width, height) = (800, 600);
@@ -42,9 +43,10 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
             ..environment
         });
         let inputs = Rc::new(StyleEnvironment::default());
-        let style = style::StyleEngine::for_document(document, inputs.clone(), Default::default());
+        let style = style::StyleEngine::new(document.clone(), inputs.clone(), Default::default());
         Box::new(StagingLifecycle {
-            style: RefCell::new(style),
+            document,
+            style: Rc::new(RefCell::new(style)),
             inputs,
             layout: LayoutEngine::new(&crate::CreateLayoutRegistry()),
             environment,
@@ -55,7 +57,8 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
     }
 }
 struct StagingLifecycle {
-    style: RefCell<style::StyleEngine>,
+    document: Weak<RefCell<DOM>>,
+    style: Rc<RefCell<dyn IStyleEngine>>,
     inputs: Rc<StyleEnvironment>,
     layout: LayoutEngine,
     /// The staging frame's fixed environment and LocalFrameView size.
@@ -86,13 +89,14 @@ impl MarkupStyleQueries for MarkupStyles<'_> {
 impl MarkupSanitizationLifecycle for StagingLifecycle {
     fn WithMarkupView(
         &mut self,
-        document: &mut DOM,
         write: &MarkupWriter<'_, FragmentError>,
     ) -> Result<Vec<u16>, FragmentError> {
         let mut heap = foundation::LayoutHeapScope::new();
         heap.DeferCollection();
-        document.GetDocumentMut().UpdateSVGUseInstances();
+        let owner = self.document.upgrade().ok_or(FragmentError::ParseFailed)?;
+        owner.borrow_mut().GetDocumentMut().UpdateSVGUseInstances();
         if !std::mem::replace(&mut self.environment_attached, true) {
+            let document = owner.borrow();
             // LocalFrameView::SetLayoutSizeInternal and the frame's
             // environment for the staging LayoutView.
             self.layout.UpdateFrame(layout::mutation::FrameUpdate::Input(
@@ -119,21 +123,22 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
             media.scripting = style::media_queries::scripting::Scripting::kNone;
             self.inputs.SetMedia(media);
         }
-        let mut style = self.style.borrow_mut();
-        style
-            .RecalcStyleForDocument(document)
+        let changes = self.style.borrow_mut().RecalcStyle()
             .map_err(|_| FragmentError::RequiresStyleSanitization)?;
-        drop(style);
+        if changes.font_pending {
+            return Err(FragmentError::RequiresStyleSanitization);
+        }
         // Document::UpdateStyleAndLayout's layout half to kLayoutClean: the
         // layout-tree stage, then LocalFrameView::UpdateLayout.
         {
             let mut heap = foundation::LayoutHeapScope::new();
             heap.DeferCollection();
+            let mut document = owner.borrow_mut();
             document.UpdateLayoutTree(&mut self.layout, &dom::UserInteractionState::default());
             let _lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
             self.layout.Layout();
         }
-        let document = &*document;
+        let document = owner.borrow();
         let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
         let output = self.layout.Query().Output().ok_or(FragmentError::ParseFailed)?;
         let styles = MarkupStyles {
@@ -142,11 +147,53 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
         };
         write(document.GetDocument(), output, &styles)
     }
-    fn Shutdown(&mut self, document: &mut DOM) {
+    fn Shutdown(&mut self) {
         // Document::Shutdown detaches Layout before detaching the Style owner.
         let mut heap = foundation::LayoutHeapScope::new();
         heap.DeferCollection();
-        document.DetachLayoutTreeFromEngine(&mut self.layout);
+        if let Some(document) = self.document.upgrade() {
+            document.borrow_mut().DetachLayoutTreeFromEngine(&mut self.layout);
+        }
         self.style.borrow_mut().DidDetach();
     }
+}
+
+#[test]
+fn markup_sanitization_recalculates_the_same_document_between_passes() {
+    use std::cell::Cell;
+
+    struct Writer(Cell<usize>);
+    impl crate::IMarkupExportEngine for Writer {
+        fn SerializeNode(&self, ctx: &crate::MarkupNodeContext<'_>) -> Vec<u16> {
+            crate::MarkupExportEngine.SerializeNode(ctx)
+        }
+
+        fn SerializeRange(&self, ctx: &crate::MarkupRangeContext<'_>) -> crate::MarkupRangeResult {
+            let pass = self.0.get();
+            let target = ctx.document.FindElementByIdInTreeScope(ctx.document.Root(), "target").unwrap();
+            let style = ctx.document.ResolvedStyleFor(target).unwrap().ComputedStyle().unwrap();
+            assert_eq!(style.Width().Pixels(), [21., 37.][pass]);
+            self.0.set(pass + 1);
+            // A different stylesheet forces one more styled stabilization pass.
+            let next = if pass == 0 {
+                "<style>#target{width:37px}</style><div id=target>second</div>"
+            } else {
+                "done"
+            };
+            Ok(next.encode_utf16().collect())
+        }
+    }
+
+    crate::test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let writer = Writer(Cell::new(0));
+        let markup: Vec<_> = "<style>#target{width:21px}</style><div id=target>first</div>"
+            .encode_utf16().collect();
+        let result = document_fragments::CreateStrictlyProcessedMarkupWithContext(
+            &writer, &BrowserMarkupSanitizationHost(Default::default()),
+            &markup, 0, markup.len(), "", interaction::embedder::editing::ResolveUrls::None,
+        ).unwrap().unwrap();
+        assert_eq!(writer.0.get(), 2);
+        assert_eq!(String::from_utf16_lossy(&result), "done");
+    });
 }

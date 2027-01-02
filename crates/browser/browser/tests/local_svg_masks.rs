@@ -1,4 +1,5 @@
 //! Local SVG masks use scoped immutable resources, not image requests.
+use style::testing::StyleEngineTesting as _;
 use layout::lifecycle::PaintInputScope as _;
 mod support;
 use support::test_thread;
