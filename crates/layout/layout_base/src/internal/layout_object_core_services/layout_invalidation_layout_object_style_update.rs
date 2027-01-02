@@ -602,6 +602,19 @@ pub(super) fn LayoutObjectSetStyleWithChanges(
             );
         }
     }
+    // LayoutObject::SetStyle (core/layout/layout_object.cc:3163-3170).
+    // A main-thread clip-path change needs both a new paint-property
+    // context and updated compositing inputs on the painting layer. The
+    // separate CSS clip property is handled by StyleDidChange below.
+    if !old_style.is_null()
+        && difference.NeedsNormalPaintInvalidation()
+        && visual_difference.clip_path_changed()
+    {
+        object.SetNeedsPaintPropertyUpdate();
+        if let Some(layer) = unsafe { object.PaintingLayerDefault().as_mut() } {
+            layer.SetNeedsCompositingInputsUpdate();
+        }
+    }
     // Source: core/paint/paint_layer.cc:2463-2473 (PaintLayer::StyleDidChange).
     // A change of only the `transform` property schedules the deferred
     // transform node update instead of a full paint-property update; PrePaint

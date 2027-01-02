@@ -142,17 +142,20 @@ nav { position:sticky; top:0; width:160px; background:#00cc80 }
 i { display:inline-block; width:40px; height:40px; background:#ff1040 }
 i + i { position:relative }
 .moved { transform:translateX(200px) }
+.cropped { clip-path:inset(0 0 0 60px) }
 </style>
 <div style="height:100px"></div>
 <nav><div class=group><i></i><i></i><i></i></div></nav>
 <script>
 addEventListener('scroll', () => {
-  document.querySelector('nav').classList.toggle('moved', scrollY > 200);
+  const nav = document.querySelector('nav');
+  nav.classList.toggle('moved', scrollY > 200 && scrollY < 400);
+  nav.classList.toggle('cropped', scrollY >= 400);
 });
 </script>"""
 
 
-def check_inherited_transform(browser, url, dpr):
+def check_inherited_properties(browser, url, dpr):
     page = browser.new_page(viewport={"width": 960, "height": 640}, device_scale_factor=dpr)
     try:
         page.route("**/welcome.html", lambda route: route.fulfill(content_type="text/html", body=NAV))
@@ -183,6 +186,12 @@ def check_inherited_transform(browser, url, dpr):
         pixels(20, empty + group)
         wheel(-150)
         pixels(20, group + empty)
+        # Change only clip-path. A simultaneous transform change would
+        # already schedule a paint-property update and mask a missing one.
+        wheel(350)
+        pixels(20, [0xffffff, 0xff1040, 0x00cc80] + empty)
+        wheel(-350)
+        pixels(20, group + empty)
     finally:
         page.close()
 
@@ -197,7 +206,7 @@ if __name__ == "__main__":
         try:
             for scale in (1, 2):
                 check(chromium, args.url, scale)
-                check_inherited_transform(chromium, args.url, scale)
+                check_inherited_properties(chromium, args.url, scale)
                 print(f"Sticky scroll at {scale}x passed")
         finally:
             chromium.close()
