@@ -43,7 +43,7 @@ list_markers = { path = "../list_markers" }
 # Bundle the default inline engine only when requested. The host can
 # provide its own implementation with or without this dependency.
 inline_layout = { path = "../inline/inline_layout", optional = true }
-out_of_flow = { path = "../out_of_flow", optional = true }
+out_of_flow = { path = "../positioning/out_of_flow", optional = true }
 
 [features]
 default = ["inline_layout"]

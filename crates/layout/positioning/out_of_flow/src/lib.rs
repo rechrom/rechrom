@@ -7,7 +7,7 @@
 //! use std::sync::Arc;
 //!
 //! let mut registry = LayoutRegistry::default();
-//! let engine: Arc<dyn IOutOfFlowLayoutEngine> = Arc::new(OutOfFlowLayoutEngine);
+//! let engine: Arc<dyn IOutOfFlowLayoutEngine> = Arc::new(OutOfFlowLayoutEngine::default());
 //! registry.objects.out_of_flow = Some(engine.clone());
 //! assert!(Arc::ptr_eq(registry.objects.out_of_flow.as_ref().unwrap(), &engine));
 //! ```
@@ -17,7 +17,6 @@ mod absolute;
 mod anchor_evaluator;
 mod anchor_evaluator_impl;
 mod dimensions;
-mod fragmentainer;
 mod inline_geometry;
 mod positioning;
 mod queries;
@@ -28,7 +27,33 @@ use layout_base::internal::layout_object_factory_set::ColumnBalancing;
 pub use layout_base::internal::layout_object_factory_set::IOutOfFlowLayoutEngine;
 use positioning::OutOfFlowLayoutPart;
 
-pub struct OutOfFlowLayoutEngine;
+pub use simplified_oof::{
+    SimplifiedOofAlgorithm, SimplifiedOofEngine, SimplifiedOofLayoutParams, SimplifiedOofWork,
+};
+
+pub struct OutOfFlowLayoutEngine {
+    simplified: Option<Box<SimplifiedOofAlgorithm>>,
+}
+
+impl OutOfFlowLayoutEngine {
+    /// A host that only positions unfragmented content can omit the child.
+    pub fn new(simplified: Option<Box<SimplifiedOofAlgorithm>>) -> Self {
+        if let Some(child) = &simplified {
+            layout_base::internal::layout_algorithm_set::validate_performance_owner(
+                "simplified_oof",
+                child.PerformanceOwner(),
+                child.RootTraceName(),
+            );
+        }
+        Self { simplified }
+    }
+}
+
+impl Default for OutOfFlowLayoutEngine {
+    fn default() -> Self {
+        Self::new(Some(Box::new(SimplifiedOofEngine)))
+    }
+}
 
 impl IOutOfFlowLayoutEngine for OutOfFlowLayoutEngine {
     fn PerformanceOwner(&self) -> &'static str {
@@ -42,7 +67,7 @@ impl IOutOfFlowLayoutEngine for OutOfFlowLayoutEngine {
     ) {
         let _trace = browser_tracing::span("layout", "out_of_flow.HandleFragmentation");
         let Some(trial) = balancing else {
-            OutOfFlowLayoutPart::new(builder).HandleFragmentation();
+            OutOfFlowLayoutPart::new(builder, self.simplified.as_deref()).HandleFragmentation();
             return;
         };
 
@@ -60,7 +85,7 @@ impl IOutOfFlowLayoutEngine for OutOfFlowLayoutEngine {
                 &mut info.out_of_flow_fragmentainer_descendants,
             );
         }
-        let mut part = OutOfFlowLayoutPart::new(builder);
+        let mut part = OutOfFlowLayoutPart::new(builder, self.simplified.as_deref());
         part.SetColumnBalancingInfo(&mut info, &mut trial.columns);
         part.HandleFragmentation();
         trial.additional_columns = info.num_new_columns;
@@ -74,6 +99,6 @@ impl IOutOfFlowLayoutEngine for OutOfFlowLayoutEngine {
     // and core/layout/out_of_flow_layout_part.cc:542-679.
     fn Run(&self, builder: &mut BoxFragmentBuilder) {
         let _trace = browser_tracing::span("layout", "out_of_flow.Run");
-        OutOfFlowLayoutPart::new(builder).Run();
+        OutOfFlowLayoutPart::new(builder, self.simplified.as_deref()).Run();
     }
 }

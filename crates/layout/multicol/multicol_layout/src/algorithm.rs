@@ -77,7 +77,7 @@ fn unsupported(reason: &'static str) -> ! {
 pub(super) fn CreateEmptyColumn(
     container: &BoxFragmentBuilder,
     previous: &PhysicalBoxFragment,
-    layout: &mut dyn FnMut(BlockLayoutParams<'_>) -> *const PhysicalBoxFragment,
+    layout: &mut dyn FnMut(BlockLayoutParams<'_>) -> *const LayoutResult,
 ) -> *const PhysicalBoxFragment {
     debug_assert!(previous.IsColumnBox());
     let parent = container.GetConstraintSpace();
@@ -93,9 +93,9 @@ pub(super) fn CreateEmptyColumn(
     let node = container.Node();
     let token = previous.GetBreakToken();
     let geometry = CalculateInitialFragmentGeometry(&space, &node, token, false);
-    let mut params = LayoutAlgorithmParams::new(node, &geometry, &space);
-    params.break_token = token;
-    layout(&params)
+    let params = LayoutAlgorithmParams::new(node, &geometry, &space);
+    let mut flow = FragmentainerPass::Positioned(token, layout);
+    flow.Layout(params).1
 }
 
 // column_layout_algorithm.cc:550-563,1234-1249,1433-1443. Adjacent

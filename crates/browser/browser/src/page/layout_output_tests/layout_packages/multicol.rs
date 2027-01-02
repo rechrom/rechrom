@@ -12,7 +12,7 @@ impl IMulticolLayoutEngine for PackageProbe<MulticolLayoutEngine, MulticolLayout
         &self,
         container: &BoxFragmentBuilder,
         previous: &PhysicalBoxFragment,
-        layout: &mut dyn FnMut(BlockLayoutParams<'_>) -> *const PhysicalBoxFragment,
+        layout: &mut dyn FnMut(BlockLayoutParams<'_>) -> *const LayoutResult,
     ) -> *const PhysicalBoxFragment {
         assert!(previous.IsColumnBox());
         self.algorithm
@@ -217,16 +217,17 @@ fn positioned_content_contributes_to_balancing_before_a_spanner() {
 
     #[derive(Default)]
     struct Positioning {
+        engine: OutOfFlowLayoutEngine,
         trials: AtomicUsize,
         committed: AtomicUsize,
     }
 
     impl IOutOfFlowLayoutEngine for Positioning {
         fn PerformanceOwner(&self) -> &'static str {
-            OutOfFlowLayoutEngine.PerformanceOwner()
+            self.engine.PerformanceOwner()
         }
         fn Run(&self, builder: &mut BoxFragmentBuilder) {
-            OutOfFlowLayoutEngine.Run(builder);
+            self.engine.Run(builder);
         }
         fn HandleFragmentation(
             &self,
@@ -236,11 +237,11 @@ fn positioned_content_contributes_to_balancing_before_a_spanner() {
             if let Some(trial) = balancing {
                 let published = builder.Children().len();
                 self.trials.fetch_add(1, Relaxed);
-                OutOfFlowLayoutEngine.HandleFragmentation(builder, Some(trial));
+                self.engine.HandleFragmentation(builder, Some(trial));
                 assert_eq!(builder.Children().len(), published);
             } else {
                 self.committed.fetch_add(1, Relaxed);
-                OutOfFlowLayoutEngine.HandleFragmentation(builder, None);
+                self.engine.HandleFragmentation(builder, None);
             }
         }
     }

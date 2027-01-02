@@ -52,7 +52,7 @@ when that call returns.
 | Page container | paged/page_container/src/lib.rs and algorithm.rs | Measures a window on each attempt. Wraps accepted content with its border and margin boxes. |
 | Document flow | paged/page_area/src/lib.rs | Measures anonymous block content and uses block_flow to lay out one page area. |
 | Detached objects | layout_base/src/internal/layout_view | LayoutView traces anonymous page objects, destroys the previous sequence on full root layout and drains the remaining objects when detached. A cache hit retains the active sequence. |
-| Positioning | out_of_flow/src/positioning.rs | Lends its simplified algorithm for an empty page. Fixed descendants use the separately installed repeater. |
+| Positioning | positioning/out_of_flow/src/positioning.rs | Lends its simplified algorithm for an empty page. Fixed descendants use the separately installed repeater. |
 
 The paged directory is a group. The scheduler depends on page_container,
 page_area, layout_base, layout_geometry, foundation and browser_tracing.

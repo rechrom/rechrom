@@ -13,7 +13,7 @@ fn performance_owner<'a>(name: &'a str, category: &'a str) -> &'a str {
     if matches!(
         prefix,
         "layout_invalidation" | "layout_reuse" | "layout_fragment" | "layout_commit"
-            | "fieldset_layout" | "form_controls" | "list_markers" | "float_placement" | "shape_outside" | "out_of_flow" | "inline_layout" | "inline_formatting" | "line_layout" | "block_layout" | "block_flow" | "multicol_layout" | "column_content" | "paged_layout" | "page_container" | "page_area" | "fragment_repeater" | "flex_layout" | "grid_layout" | "grid_lanes_layout" | "mathml_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section"
+            | "fieldset_layout" | "form_controls" | "list_markers" | "float_placement" | "shape_outside" | "out_of_flow" | "simplified_oof" | "inline_layout" | "inline_formatting" | "line_layout" | "block_layout" | "block_flow" | "multicol_layout" | "column_content" | "paged_layout" | "page_container" | "page_area" | "fragment_repeater" | "flex_layout" | "grid_layout" | "grid_lanes_layout" | "mathml_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section"
     ) || prefix.strip_prefix("layout_algo_").is_some_and(|suffix| {
         !suffix.is_empty()
             && suffix
@@ -357,6 +357,7 @@ mod tests {
         assert_eq!(performance_owner("page_container.Layout", "layout"), "page_container");
         assert_eq!(performance_owner("page_area.Layout", "layout"), "page_area");
         assert_eq!(performance_owner("out_of_flow.Run", "layout"), "out_of_flow");
+        assert_eq!(performance_owner("simplified_oof.Layout", "layout"), "simplified_oof");
         assert_eq!(performance_owner("shape_outside.Create", "layout"), "shape_outside");
         assert_eq!(
             performance_owner("list_markers.PositionOutsideMarker", "layout"),

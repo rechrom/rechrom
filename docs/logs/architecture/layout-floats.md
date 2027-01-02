@@ -226,7 +226,6 @@ inset contours. The existing compiled-path coverage test exercises the
 host geometry service. Image thresholds, image resource replacement,
 vertical writing and fragmented floats need their own comparisons.
 
-The [out-of-flow registration](../../../crates/layout/layout_algo_out_of_flow/src/registration.rs)
-still creates its own engine. Follow the fragment builder's candidate
-list through initial positioning, incremental changes and fragmentation
-before moving that service out of the formatting algorithm table.
+The [positioning service](layout-oof.md) now receives a host-selected
+implementation through the fragment builder. It owns a separate algorithm
+for positioning in columns and page areas.

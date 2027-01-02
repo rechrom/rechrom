@@ -204,7 +204,10 @@ pub mod registry {
     }
 
     #[cfg(feature = "inline_layout")]
-    pub use out_of_flow::OutOfFlowLayoutEngine;
+    pub use out_of_flow::{
+        OutOfFlowLayoutEngine, SimplifiedOofAlgorithm, SimplifiedOofEngine,
+        SimplifiedOofLayoutParams, SimplifiedOofWork,
+    };
 
     /// Install a positioning service independently of the bundled Inline engine.
     pub fn RegisterOutOfFlow(
@@ -703,7 +706,7 @@ impl Default for LayoutOptions {
             mathml: None,
             grid_lanes: None,
             #[cfg(feature = "inline_layout")]
-            out_of_flow: Some(std::sync::Arc::new(registry::OutOfFlowLayoutEngine)),
+            out_of_flow: Some(std::sync::Arc::new(registry::OutOfFlowLayoutEngine::default())),
             #[cfg(not(feature = "inline_layout"))]
             out_of_flow: None,
             floats: Some(std::sync::Arc::new(registry::FloatPlacementEngine::default())),

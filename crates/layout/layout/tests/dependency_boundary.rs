@@ -14,6 +14,7 @@ const INTERNAL: &[&str] = &[
     "float_placement",
     "shape_outside",
     "out_of_flow",
+    "simplified_oof",
     "inline_layout",
     "inline_formatting",
     "line_layout",

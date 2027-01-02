@@ -96,7 +96,7 @@ and let the real Page perform layout.
   320 to 310 px leaves the CSS layout width at 320 px. Simplified
   layout succeeds without a full Block call. The right-aligned fixed
   box moves from x=280 to x=270, following
-  [InitialContainingBlockFixedSize](../../../crates/layout/out_of_flow/src/positioning.rs).
+  [InitialContainingBlockFixedSize](../../../crates/layout/positioning/out_of_flow/src/positioning.rs).
   Restoring the viewport makes the supplied parent decline reuse.
   BlockNode runs the full algorithm on the same owner and the box
   returns to x=280. Dropping the Page releases the parent.

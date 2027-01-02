@@ -17,6 +17,8 @@ mod multicol;
 #[cfg(feature = "inline_layout")]
 mod paged;
 #[cfg(feature = "inline_layout")]
+mod positioning;
+#[cfg(feature = "inline_layout")]
 mod repeater;
 #[cfg(feature = "inline_layout")]
 mod optional;
@@ -351,25 +353,26 @@ fn out_of_flow_engine_receives_positioned_candidates() {
 
     #[derive(Default)]
     struct ShiftPositioned {
+        engine: OutOfFlowLayoutEngine,
         calls: AtomicUsize,
         shifted: AtomicUsize,
     }
 
     impl IOutOfFlowLayoutEngine for ShiftPositioned {
         fn PerformanceOwner(&self) -> &'static str {
-            OutOfFlowLayoutEngine.PerformanceOwner()
+            self.engine.PerformanceOwner()
         }
         fn HandleFragmentation(
             &self,
             builder: &mut BoxFragmentBuilder,
             balancing: Option<&mut layout::registry::ColumnBalancing>,
         ) {
-            OutOfFlowLayoutEngine.HandleFragmentation(builder, balancing);
+            self.engine.HandleFragmentation(builder, balancing);
         }
         fn Run(&self, builder: &mut BoxFragmentBuilder) {
             self.calls.fetch_add(1, Relaxed);
             let first = builder.Children().len();
-            OutOfFlowLayoutEngine.Run(builder);
+            self.engine.Run(builder);
             // Only the positioned fragments appended by this container move.
             for index in first..builder.Children().len() {
                 let mut offset = builder.Children()[index].offset;
@@ -382,7 +385,10 @@ fn out_of_flow_engine_receives_positioned_candidates() {
 
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
-        let probe = Arc::new(ShiftPositioned::default());
+        let probe = Arc::new(ShiftPositioned {
+            engine: OutOfFlowLayoutEngine::new(None),
+            ..Default::default()
+        });
         let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
             out_of_flow: Some(probe.clone()),
             ..Default::default()

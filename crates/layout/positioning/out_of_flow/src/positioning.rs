@@ -31,7 +31,7 @@ use layout_base::internal::layout_algorithm::LayoutAlgorithmParams;
 use layout_base::internal::layout_box::LayoutBox;
 
 use layout_base::internal::layout_object::{ImplicitAnchorElement, LayoutObject, LayoutObjectForNode};
-use layout_base::internal::layout_algorithm_set::EmptyPageParams;
+use layout_base::internal::layout_algorithm_set::{BlockLayoutParams, EmptyPageParams};
 use layout_base::internal::layout_pass_scope::LayoutPassScope;
 use layout_base::internal::length_utils::{
     AddScrollbarFreeze, CalculateInitialFragmentGeometry, ColumnInlineProgression, ComputeBorders,
@@ -71,7 +71,8 @@ use crate::absolute::{
     ComputeOutOfFlowInsets,
 };
 use crate::anchor_evaluator_impl::AnchorEvaluatorImpl;
-use crate::fragmentainer::SimplifiedOofLayoutAlgorithm;
+use crate::{SimplifiedOofAlgorithm, SimplifiedOofLayoutParams, SimplifiedOofWork};
+use layout_base::layout_engine::FragmentainerPass;
 
 // cpp: layoutng_out_of_flow/out_of_flow_layout_part.cc:183-315
 // Chromium's `element_` (DynamicTo<Element>(object.GetNode())) feeds only the
@@ -669,7 +670,8 @@ impl NodeToLayout {
 }
 
 // cpp: layoutng_out_of_flow/out_of_flow_layout_part.h:42-46,429-495
-pub struct OutOfFlowLayoutPart {
+pub struct OutOfFlowLayoutPart<'a> {
+    simplified: Option<&'a SimplifiedOofAlgorithm>,
     pub container_builder_: *mut BoxFragmentBuilder,
     pub default_containing_block_: ContainingBlockInfo,
     pub viewport_containing_block_: Option<ContainingBlockInfo>,
@@ -688,7 +690,15 @@ pub struct OutOfFlowLayoutPart {
     pub additional_pages_were_added_: bool,
 }
 
-impl OutOfFlowLayoutPart {
+impl<'a> OutOfFlowLayoutPart<'a> {
+    fn RequireSimplified(&self) -> &'a SimplifiedOofAlgorithm {
+        self.simplified.unwrap_or_else(|| {
+            std::panic::panic_any(foundation::UnsupportedLayout::new(
+                "fragmented positioning requires simplified_oof",
+            ))
+        })
+    }
+
     // cpp: layoutng_out_of_flow/out_of_flow_layout_part.h:418-423
     fn FragmentationContextChildren(&self) -> &LogicalFragmentLinkVector {
         debug_assert!(!RuntimeEnabledFeatures::FragmentedOofInCbEnabled());
@@ -1960,7 +1970,8 @@ impl OutOfFlowLayoutPart {
         let old_fragment_count = limited_multicol_container_builder.Children().len();
         let fragmentainer_progression =
             LogicalOffset::new(column_inline_progression, LayoutUnit::default());
-        let mut inner_part = OutOfFlowLayoutPart::new(&mut limited_multicol_container_builder);
+        let mut inner_part =
+            OutOfFlowLayoutPart::new(&mut limited_multicol_container_builder, self.simplified);
         inner_part.LayoutFragmentainerDescendants(
             &mut oof_nodes_to_layout,
             fragmentainer_progression,
@@ -2036,9 +2047,8 @@ impl OutOfFlowLayoutPart {
         index: usize,
         is_last_fragmentainer_so_far: bool,
         has_actual_break_inside: &mut bool,
-        algorithm: &mut SimplifiedOofLayoutAlgorithm,
         fragmented_descendants: &mut HeapVector<NodeToLayout>,
-    ) {
+    ) -> Option<&LayoutResult> {
         debug_assert!(!RuntimeEnabledFeatures::FragmentedOofInCbEnabled());
         let result = self.LayoutOOFNode(
             descendant,
@@ -2114,7 +2124,7 @@ impl OutOfFlowLayoutPart {
             {
                 balancing.has_violating_break = true;
             }
-            return;
+            return None;
         }
 
         let builder = unsafe { &mut *self.container_builder_ };
@@ -2142,7 +2152,7 @@ impl OutOfFlowLayoutPart {
                 additional_fixedpos_offset,
             );
         }
-        algorithm.AppendOutOfFlowResult(result);
+        Some(result)
     }
 
     // cpp: layoutng_out_of_flow/out_of_flow_layout_part.cc:2675-2808
@@ -2193,6 +2203,14 @@ impl OutOfFlowLayoutPart {
             // Blink out_of_flow_layout_part.cc:2877-2893. Pages and columns
             // use different owners even when both require a continuation.
             let previous = self.GetChildFragment(last_fragmentainer_index);
+            let child = self.RequireSimplified();
+            let mut empty = |params: BlockLayoutParams<'_>| {
+                child.Layout(SimplifiedOofLayoutParams {
+                    params,
+                    fragmentainer: previous,
+                    work: SimplifiedOofWork::Empty,
+                })
+            };
             let new_fragmentainer = if node.IsPaginatedRoot() {
                 let mut needs_total_page_count = false;
                 let page = LayoutPassScope::WithAlgorithms(|set| {
@@ -2203,9 +2221,7 @@ impl OutOfFlowLayoutPart {
                             .expect("fragmentainer index exceeds 32 bits"),
                         previous,
                         needs_total: &mut needs_total_page_count,
-                        layout_area: &mut |params| {
-                            SimplifiedOofLayoutAlgorithm::new(params, previous).Layout()
-                        },
+                        layout_area: &mut empty,
                     })
                 });
                 self.needs_total_page_count_ |= needs_total_page_count;
@@ -2213,14 +2229,7 @@ impl OutOfFlowLayoutPart {
                 page
             } else {
                 LayoutPassScope::WithAlgorithms(|set| {
-                    set.RequireMulticol()
-                        .CreateEmptyColumn(container, previous, &mut |params| {
-                            let mut column = SimplifiedOofLayoutAlgorithm::new(params, previous);
-                            column.ResumeColumnLayout(params.break_token);
-                            let result =
-                                unsafe { column.Layout().as_ref() }.expect("empty column result");
-                            To::<PhysicalBoxFragment>(result.GetPhysicalFragment())
-                        })
+                    set.RequireMulticol().CreateEmptyColumn(container, previous, &mut empty)
                 })
             };
             fragmentainer_offset += fragmentainer_progression;
@@ -2231,50 +2240,49 @@ impl OutOfFlowLayoutPart {
         }
 
         let space = self.GetFragmentainerConstraintSpace(index);
+        // Blink out_of_flow_layout_part.cc:2904-2938,3007-3055. Process
+        // continuations before new candidates. Balancing only needs the
+        // shortage and never publishes a temporary fragment.
+        let child = self.column_balancing_info_.is_null().then(|| self.RequireSimplified());
         let fragmentainer = self.GetChildFragment(index) as *const PhysicalBoxFragment;
+        let incoming = self.PreviousFragmentainerBreakToken(index);
+        let mut place = |mut append: Option<&mut dyn FnMut(&LayoutResult)>| {
+            for descendant in descendants_continued.iter_mut().chain(pending_descendants.iter_mut()) {
+                if let Some(result) = self.AddOOFToFragmentainer(
+                    descendant,
+                    &space,
+                    fragmentainer_offset,
+                    index,
+                    is_last_fragmentainer_so_far,
+                    has_actual_break_inside,
+                    fragmented_descendants,
+                ) {
+                    append.as_deref_mut().expect("balancing cannot append children")(result);
+                }
+            }
+        };
+        let Some(child) = child else {
+            place(None);
+            return;
+        };
+        let fragmentainer = unsafe { &*fragmentainer };
         let fragment_geometry =
             CalculateInitialFragmentGeometry(&space, &node, std::ptr::null(), false);
-        let mut params = LayoutAlgorithmParams::new(node, &fragment_geometry, &space);
-        params.break_token = self.PreviousFragmentainerBreakToken(index);
-        let mut algorithm = SimplifiedOofLayoutAlgorithm::new(&params, unsafe { &*fragmentainer });
-        if has_oofs_in_later_fragmentainer {
-            algorithm.SetHasSubsequentChildren();
-        }
-        for descendant in &mut descendants_continued {
-            self.AddOOFToFragmentainer(
-                descendant,
-                &space,
-                fragmentainer_offset,
-                index,
-                is_last_fragmentainer_so_far,
-                has_actual_break_inside,
-                &mut algorithm,
-                fragmented_descendants,
-            );
-        }
-        for descendant in pending_descendants {
-            self.AddOOFToFragmentainer(
-                descendant,
-                &space,
-                fragmentainer_offset,
-                index,
-                is_last_fragmentainer_so_far,
-                has_actual_break_inside,
-                &mut algorithm,
-                fragmented_descendants,
-            );
-        }
-
-        if !self.column_balancing_info_.is_null() {
-            return;
-        }
-        let fragmentainer_result = unsafe { &*algorithm.Layout() };
-        let new_fragmentainer =
-            To::<PhysicalBoxFragment>(fragmentainer_result.GetPhysicalFragment());
-        unsafe { &*fragmentainer }
-            .GetMutableForOofFragmentation()
-            .Merge(unsafe { &*new_fragmentainer });
-        let break_token = unsafe { &*fragmentainer }.GetBreakToken();
+        let params = LayoutAlgorithmParams::new(node, &fragment_geometry, &space);
+        let mut layout = |params: BlockLayoutParams<'_>| {
+            child.Layout(SimplifiedOofLayoutParams {
+                params,
+                fragmentainer,
+                work: SimplifiedOofWork::Append {
+                    has_subsequent_children: has_oofs_in_later_fragmentainer,
+                    layout: &mut |append| place(Some(append)),
+                },
+            })
+        };
+        let mut flow = FragmentainerPass::Positioned(incoming, &mut layout);
+        let (_, positioned) = flow.Layout(params);
+        fragmentainer.GetMutableForOofFragmentation().Merge(positioned);
+        let break_token = fragmentainer.GetBreakToken();
         *monolithic_overflow = if break_token.is_null() {
             LayoutUnit::default()
         } else {
@@ -3050,8 +3058,12 @@ impl OutOfFlowLayoutPart {
 
     // cpp: layoutng_out_of_flow/out_of_flow_layout_part.h:47-48
     // cpp: layoutng_out_of_flow/out_of_flow_layout_part.cc:418-489
-    pub fn new(container_builder: &mut BoxFragmentBuilder) -> Self {
+    pub fn new(
+        container_builder: &mut BoxFragmentBuilder,
+        simplified: Option<&'a SimplifiedOofAlgorithm>,
+    ) -> Self {
         let mut part = Self {
+            simplified,
             container_builder_: container_builder as *mut BoxFragmentBuilder,
             default_containing_block_: ContainingBlockInfo::default(),
             viewport_containing_block_: None,

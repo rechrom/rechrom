@@ -130,7 +130,7 @@ pub trait IMulticolLayoutEngine:
         &self,
         container: &BoxFragmentBuilder,
         previous: &PhysicalBoxFragment,
-        layout: &mut dyn FnMut(BlockLayoutParams<'_>) -> *const PhysicalBoxFragment,
+        layout: &mut dyn FnMut(BlockLayoutParams<'_>) -> *const LayoutResult,
     ) -> *const PhysicalBoxFragment;
     fn InvalidateColumnSpanners(&self, container: &mut super::layout_box::LayoutBox);
 }

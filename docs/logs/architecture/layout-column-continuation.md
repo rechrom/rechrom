@@ -19,7 +19,7 @@ Source references are relative to
 [Chromium core/layout](https://chromium.googlesource.com/chromium/src/+/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/layout/).
 All Rust paths below are relative to `crates/layout/`.
 
-1. In `out_of_flow/src/positioning.rs`, the positioning pass finds the
+1. In `positioning/out_of_flow/src/positioning.rs`, the positioning pass finds the
    preceding fragmentainer and branches on the paginated root before
    requesting a service (`out_of_flow_layout_part.cc:2873–2899`).
    Pages retain their page-count feedback.
@@ -32,13 +32,16 @@ All Rust paths below are relative to `crates/layout/`.
    mode. It uses that size for available space and percentage resolution,
    disables balancing and computes the geometry with the previous
    break token (`column_layout_algorithm.cc:499–515`).
-4. The engine lends the resulting `BlockLayoutParams` to a synchronous
-   callback. The private helper in `out_of_flow/src/fragmentainer.rs`
-   resumes the token and finishes the empty fragment. Its inputs remain
-   on the stack until it returns the physical fragment. The positioning
-   pass adds the column at the next offset, then places descendants
-   through the existing path (`column_layout_algorithm.cc:516–519`
-   and `out_of_flow_layout_part.cc:2900–2930`).
+4. `FragmentainerPass::Positioned` lends the resulting `BlockLayoutParams`
+   to the selected child in `positioning/simplified_oof/src/lib.rs`.
+   That algorithm resumes a column spanner break when present and
+   returns the complete layout result. The pass checks its success and
+   box type before the column engine returns the physical column
+   (`column_layout_algorithm.cc:516–519`).
+5. Positioning adds the column at the next offset. It uses the same
+   child to build a temporary fragment containing the positioned results,
+   then merges that fragment into the column
+   (`out_of_flow_layout_part.cc:2900–2938`).
 
 Neither engine package imports the other. The callback stays local to
 one request. Nested layout may install its own active algorithm table.
@@ -49,12 +52,15 @@ locations. The shared contract remains in `layout_base`.
 
 - Implement `IMulticolLayoutEngine::CreateEmptyColumn`. Given the
   container builder and preceding column, call the supplied function
-  once with the resolved inputs and return its fragment. A decorator
-  can delegate directly to `MulticolLayoutEngine`.
-- Remove `EmptyColumn` from implementations of `IFragmentationEngine`.
-  They still own `EmptyPage`, `LayoutRepeatableRoot` and `FinishRepeatableRoot`.
-- Registrations and `LayoutOptions` are unchanged. A missing multicol
-  instance still produces the same typed failure for column layout.
+  once with the resolved inputs. Its return type changed from
+  `*const PhysicalBoxFragment` to `*const LayoutResult`. The public
+  method still returns `*const PhysicalBoxFragment`. A decorator can
+  delegate directly to `MulticolLayoutEngine`.
+- `IPagedLayoutEngine` owns `EmptyPage` and `IFragmentRepeaterEngine`
+  handles repeated roots. The selected positioning child serves both
+  [page areas and columns](layout-oof.md).
+- A missing multicol instance still raises the same typed failure
+  for column layout.
 
 ## Execution
 

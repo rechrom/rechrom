@@ -14,7 +14,7 @@ in the base package had no implementation.
 | Keep the contracts available to both callers | `layout_base/src/internal/layout_algorithm_set.rs` | Same shared file, separate `IFragmentRepeaterEngine` and `IPagedLayoutEngine` |
 | Decide which table sections repeat | `table/table_layout/src/fragments.rs` | Table retains this decision and its retry for the last table box |
 | Copy a subtree and update break tokens | External symbols in `layout_base/src/internal/fragment_repeater.rs` | `fragment_repeater/src/lib.rs`, with a private `Repetition` per copy |
-| Finish fixed-position repeats and request extra pages | `out_of_flow/src/positioning.rs` | The positioning pass calls BlockNode for repeats and borrows the paged algorithm for extra pages |
+| Finish fixed-position repeats and request extra pages | `positioning/out_of_flow/src/positioning.rs` | The positioning pass calls BlockNode for repeats and borrows the paged algorithm for extra pages |
 | Read DOM rectangles | Two independent projections in `layout_base/src/layout_engine/layout_output.rs` | Both DOM queries read the same element quads. The internal fragment query keeps the physical positions |
 
 The directory `table/` groups packages. `fragment_repeater` is a sibling

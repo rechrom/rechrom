@@ -89,7 +89,7 @@ impl IMulticolLayoutEngine for MulticolLayoutEngine {
         &self,
         container: &BoxFragmentBuilder,
         previous: &PhysicalBoxFragment,
-        layout: &mut dyn FnMut(BlockLayoutParams<'_>) -> *const PhysicalBoxFragment,
+        layout: &mut dyn FnMut(BlockLayoutParams<'_>) -> *const LayoutResult,
     ) -> *const PhysicalBoxFragment {
         let _trace = browser_tracing::span("layout", "multicol_layout.CreateEmptyColumn");
         algorithm::CreateEmptyColumn(container, previous, layout)

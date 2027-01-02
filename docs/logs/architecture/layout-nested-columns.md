@@ -19,7 +19,7 @@ No package, registry entry, dependency or public method changed.
 | Column content | `multicol/column_content/src/lib.rs` | Measure anonymous content or return a real column with its break quality, shortage and continuation |
 | Row progress | `multicol/multicol_layout/src/token.rs` | Store the consumed portion of an unfinished row in the container token on the layout heap |
 | Shared fragmentation | `layout_base/src/internal/fragmentation_utils/`, `layout_base/src/layout_fragment_package/` | Choose breaks, finish the fragment and preserve the child tokens |
-| Positioning | `out_of_flow/src/positioning.rs` | Place pending positioned descendants from the outermost context |
+| Positioning | `positioning/out_of_flow/src/positioning.rs` | Place pending positioned descendants from the outermost context |
 
 The inner content algorithm still receives ordinary block layout parameters.
 The existing block dispatcher reaches the same multicol service when it

@@ -8,16 +8,17 @@ shows the public API. The comparison revision is `537c51077`.
 
 | Responsibility | Earlier | Current location under `crates/layout/` |
 |---|---|---|
-| Select the default | The facade always installed the concrete package when Inline was enabled | [layout/src/lib.rs](../../../crates/layout/layout/src/lib.rs) defaults `LayoutOptions.out_of_flow` to `Some(Arc::new(OutOfFlowLayoutEngine))` with `inline_layout` and to `None` otherwise |
+| Select the default | The facade always installed the concrete package when Inline was enabled | [layout/src/lib.rs](../../../crates/layout/layout/src/lib.rs) defaults `LayoutOptions.out_of_flow` to `Some(Arc::new(OutOfFlowLayoutEngine::default()))` with `inline_layout` and to `None` otherwise |
 | Install a service | `layout_algo_out_of_flow/src/registration.rs` constructed the only instance | `layout::registry::RegisterOutOfFlow(&mut registry, service)` accepts a live instance with either feature selection |
 | Retain and validate | `LayoutAlgorithmSet::out_of_flow` | [layout_object_factory_set.rs](../../../crates/layout/layout_base/src/internal/layout_object_factory_set.rs) defines `IOutOfFlowLayoutEngine` and holds the instance in `registry.objects.out_of_flow` |
 | Run after sizing | The builder queried `LayoutPassScope::Algorithms()` | [box_fragment_builder.rs](../../../crates/layout/layout_base/src/layout_fragment_package/box_fragment_builder.rs) borrows the container's frozen set, including on incremental layout |
-| Process candidates | Public modules in `layout_algo_out_of_flow/src/` | [out_of_flow/src/lib.rs](../../../crates/layout/out_of_flow/src/lib.rs) exports the service and contract. [positioning.rs](../../../crates/layout/out_of_flow/src/positioning.rs) owns one invocation's state |
-| Resolve offsets and fragments | `absolute_utils.rs`, `oof_dimensions.rs`, `inline_containing_block_utils.rs`, `simplified_oof_layout_algorithm.rs` | Private `absolute.rs`, `dimensions.rs`, `inline_geometry.rs` and `fragmentainer.rs` |
+| Process candidates | Public modules in `layout_algo_out_of_flow/src/` | [positioning/out_of_flow/src/lib.rs](../../../crates/layout/positioning/out_of_flow/src/lib.rs) exports the service and contract. [positioning.rs](../../../crates/layout/positioning/out_of_flow/src/positioning.rs) owns one invocation's state |
+| Resolve offsets | `absolute_utils.rs`, `oof_dimensions.rs`, `inline_containing_block_utils.rs` | Private `absolute.rs`, `dimensions.rs` and `inline_geometry.rs` |
+| Extend a fragmentainer | `out_of_flow/src/fragmentainer.rs` constructed directly at three call sites | [positioning/simplified_oof/src/lib.rs](../../../crates/layout/positioning/simplified_oof/src/lib.rs) owns the selected algorithm and a temporary builder per call |
 | Resolve anchors | Public evaluation, query and scroll helpers | Private `anchor_evaluator.rs`, `anchor_evaluator_impl.rs`, `queries.rs` and `scroll.rs` |
 
-The dependency path is `layout → out_of_flow → layout_base` plus shared
-roots. The facade chooses the bundled implementation. The tree holds
+The branch is `layout → out_of_flow → simplified_oof`. Both positioning
+packages use `layout_base` for the common contracts and fragment state. The facade chooses the bundled implementation. The tree holds
 the selected instance through the frozen registry. Block, simplified
 layout and multicol reach the same builder hook. Each call borrows the
 instance without cloning an Arc. Offset attempts, anchor evaluation,
@@ -26,6 +27,16 @@ positioning state. Nested work can borrow the outer fragment storage and
 balancing data. It creates no additional service instance.
 
 ## Migration
+
+- Replace the old unit value with `OutOfFlowLayoutEngine::default()`.
+  `OutOfFlowLayoutEngine::new(Some(Box::new(child)))` selects a host child.
+  `new(None)` keeps ordinary positioning. Fragmented positioning requests
+  the child only when it needs an empty continuation or a result to merge.
+- The facade re-exports the child through the parent. The registry has
+  one positioning entry. The optional trace report attributes
+  `simplified_oof.Layout` to the child package.
+- Column hosts now return a layout result from their synchronous callback.
+  See [positioned column continuations](layout-column-continuation.md).
 
 - Move a manual assignment from `registry.algorithms.out_of_flow` to
   `registry.objects.out_of_flow` or call `RegisterOutOfFlow` with the service.
@@ -63,17 +74,37 @@ References are relative to
    The child's formatting algorithm owns
    the `Measure` and `Layout` pair. `absolute_utils.cc:650,829` and
    `out_of_flow_layout_part.cc:2819–2820` correspond to
-   [absolute.rs](../../../crates/layout/out_of_flow/src/absolute.rs) and
+   [absolute.rs](../../../crates/layout/positioning/out_of_flow/src/absolute.rs) and
    `positioning.rs` calling the child node for intrinsic widths, layout
    and repeated roots.
-5. The private `SimplifiedOofLayoutAlgorithm` finishes an already sized
-   fragmentainer. It appends positioned results before `Layout` finishes the fragment.
-   `Measure` is unreachable as in
-   `simplified_oof_layout_algorithm.h:32–35`. See also
-   `simplified_oof_layout_algorithm.cc:56–64` and
-   `out_of_flow_layout_part.cc:2904–2930`.
+5. The selected `SimplifiedOofAlgorithm` receives `Measure` and `Layout`
+   through the same interface as other algorithms. An already sized
+   fragmentainer never needs intrinsic widths. Blink marks that operation
+   unreachable in `simplified_oof_layout_algorithm.h:32–35`.
+6. For an empty continuation the page or column parent resolves geometry
+   and supplies the preceding break. Only a new column resumes a spanner
+   break and carries forward its in-flow children
+   (`simplified_oof_layout_algorithm.cc:14–54`).
+7. To extend an existing fragmentainer, positioning passes the incoming
+   break to `FragmentainerPass::Positioned`. On `Append` the child sets
+   the subsequent-content flag and lends its builder's append operation
+   once. Positioning lays out continuations first and streams each result
+   into that builder. The pass checks the result status and fragment kind
+   before positioning merges it. A balancing trial reports shortage and
+   break quality and exits before the merge
+   (`out_of_flow_layout_part.cc:2904–2944,2990–3055`). Nested multicol
+   work borrows the same selected child.
 
 ## Substitution and omission
+
+The [fragmentainer tests](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/positioning.rs)
+install one child and change its output by 3 CSS pixels. It creates two
+empty columns and shifts a descendant from x = 224 to 227. In a second
+document it creates two empty page areas and shifts the descendant on
+the third page from x = 4 to 7. A clean update leaves the call count
+unchanged. Dropping the page releases the child. With the child omitted,
+ordinary absolute positioning and in-flow printing still run. Printing
+the positioned descendant raises the typed missing-child error.
 
 The existing [Page test](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages.rs)
 now supplies a host service through `LayoutOptions`. It moves only newly

@@ -8,14 +8,12 @@ use layout_base::internal::fragmentation_utils::{
     FinishFragmentationForFragmentainer, PageNameForChildFragment,
 };
 use layout_base::internal::layout_algorithm::{LayoutAlgorithm, LayoutAlgorithmParams};
-use layout_base::internal::layout_input_node::MinMaxSizesFloatInput;
-use layout_base::internal::min_max_sizes::MinMaxSizesResult;
 use layout_base::layout_result::LayoutResult;
 use layout_base::physical_box_fragment::PhysicalBoxFragment;
 
 // cpp: layoutng_out_of_flow/simplified_oof_layout_algorithm.h:23-51
 pub struct SimplifiedOofLayoutAlgorithm {
-    pub base_: LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>,
+    base_: LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>,
 }
 
 #[allow(non_snake_case)]
@@ -68,13 +66,6 @@ impl SimplifiedOofLayoutAlgorithm {
     pub fn Layout(&mut self) -> *const LayoutResult {
         FinishFragmentationForFragmentainer(&mut self.base_.container_builder_);
         self.base_.container_builder_.ToBoxFragment()
-    }
-
-    // cpp: layoutng_out_of_flow/simplified_oof_layout_algorithm.h:33-35
-    // Blink core/layout/simplified_oof_layout_algorithm.h:32-35.
-    // This fragmentainer is already sized when we append positioned results.
-    pub fn Measure(&self, _: &MinMaxSizesFloatInput) -> MinMaxSizesResult {
-        unreachable!("SimplifiedOofLayoutAlgorithm::ComputeMinMaxSizes is NOTREACHED")
     }
 
     // cpp: layoutng_out_of_flow/simplified_oof_layout_algorithm.h:49-49

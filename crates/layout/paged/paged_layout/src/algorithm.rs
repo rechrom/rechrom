@@ -145,7 +145,7 @@ impl IPagedLayoutEngine for PagedLayoutEngine {
         // paginated_root_layout_algorithm.cc:165-190. Positioning has
         // no preceding counter context. The parent revisits added pages.
         let mut counters = PageCounters::default();
-        let mut flow = FragmentainerPass::EmptyPage(params.previous, params.layout_area);
+        let mut flow = FragmentainerPass::Positioned(params.previous.GetBreakToken(), params.layout_area);
         let page = self.LayoutPage(
             params.container,
             params.index as usize,

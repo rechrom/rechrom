@@ -19,7 +19,7 @@ registration slots, public interfaces or Cargo edges.
 | Private iterator | `multicol/multicol_layout/src/parts.rs` | Borrow incoming child tokens, enumerate new sibling spanners and defer unvisited parts |
 | Column content | `multicol/column_content/src/lib.rs` | Measure anonymous content and return column fragments with spanner paths and continuations |
 | Shared layout | `layout_base/src/internal/fragmentation_utils/`, `layout_base/src/layout_fragment_package/` | Supply the outer constraints, evaluate breaks and retain child tokens |
-| Positioning | `out_of_flow/src/positioning.rs` | Resolve pending positioned descendants and report any extra column before a spanner |
+| Positioning | `positioning/out_of_flow/src/positioning.rs` | Resolve pending positioned descendants and report any extra column before a spanner |
 
 Both levels use the document's selected parent and its injected child.
 The parent and child keep their `Measure` and `Layout` contracts. A

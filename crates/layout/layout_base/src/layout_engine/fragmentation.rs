@@ -15,10 +15,10 @@ use foundation::To;
 
 // Blink page_border_box_layout_algorithm.cc:29-52 and
 // column_layout_algorithm.cc:935-948,1628-1642. Only positioning needs
-// a temporary algorithm to populate an otherwise empty page.
+// a temporary fragment to populate or extend a page area or column.
 enum Content<'a> {
     Flow(&'a BlockAlgorithm),
-    EmptyPage(&'a mut dyn FnMut(BlockLayoutParams<'_>) -> *const LayoutResult),
+    Positioned(&'a mut dyn FnMut(BlockLayoutParams<'_>) -> *const LayoutResult),
 }
 
 pub struct FragmentainerPass<'a> {
@@ -36,13 +36,13 @@ impl<'a> FragmentainerPass<'a> {
         }
     }
 
-    pub fn EmptyPage(
-        previous: &PhysicalBoxFragment,
+    pub fn Positioned(
+        incoming: *const BlockBreakToken,
         layout: &'a mut dyn FnMut(BlockLayoutParams<'_>) -> *const LayoutResult,
     ) -> Self {
         Self {
-            content: Content::EmptyPage(layout),
-            incoming: previous.GetBreakToken(),
+            content: Content::Positioned(layout),
+            incoming,
             candidate: None,
         }
     }
@@ -62,7 +62,7 @@ impl<'a> FragmentainerPass<'a> {
         params.break_token = self.incoming;
         let result = match &mut self.content {
             Content::Flow(child) => child.Layout(&params),
-            Content::EmptyPage(layout) => layout(&params),
+            Content::Positioned(layout) => layout(&params),
         };
         // The child returns a resident result in the current layout heap.
         // Never read a break token from an aborted or unrelated fragment.

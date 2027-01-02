@@ -427,8 +427,10 @@ frame can run `Layout()`. Writes by the paint lifecycle use
 - [Fragment repetition](fragment_repeater/src/lib.rs) copies repeated roots
   and finalizes their descendants and continuation tokens for Table and
   positioning. It can operate in a column without a paged root.
-- [Out-of-flow positioning](out_of_flow/src/lib.rs) places absolute and
-  fixed descendants on the current fragment builder.
+- [Out-of-flow positioning](positioning/out_of_flow/src/lib.rs) places absolute and
+  fixed descendants on the current fragment builder. Its optional
+  [fragmentainer algorithm](positioning/simplified_oof/src/lib.rs)
+  extends a page area or column with positioned children.
 - [Float placement](floats/float_placement/src/lib.rs) positions floating
   boxes for Block and Inline. Its optional [shape engine](floats/shape_outside/src/lib.rs)
   computes CSS exclusion contours.
@@ -1217,6 +1219,7 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 | `objects.floats` | `IFloatPlacementEngine` | Compute a margin-box width, place the float and add its exclusion |
 | `FloatPlacementEngine::new(shapes)` | `IShapeOutsideEngine` | Placement handles `UpdateShape` and `CreateShape` with the same selected child |
 | `objects.out_of_flow` | `IOutOfFlowLayoutEngine` | Process positioned descendants on the current fragment builder |
+| Child of `OutOfFlowLayoutEngine` | `SimplifiedOofAlgorithm` | Build a temporary fragmentainer for an empty continuation or positioned results |
 | `paint` | `ILayoutPaintEngine` | Publish and refresh PrePaint inputs on the resident result |
 | `pointer` | `ILayoutPointerEngine` | `pointer.MouseLocalPoint`, `pointer.MouseLayerOrigin`, drag images, scrollbar interaction and resizing |
 | `selection` | `ILayoutSelectionEngine` | `selection.Apply`, `selection.AbsoluteLayoutSelectionBounds` and `selection.TextControlValueWithHardLineBreaks` |
@@ -1785,7 +1788,8 @@ built for in-flow content. The positioning pass calls
 `IMulticolLayoutEngine::CreateEmptyColumn` on the same instance. The
 engine derives the next column's size and break token from its predecessor
 and lends `BlockLayoutParams` to the supplied callback. The callback
-finishes that column synchronously. See [positioned column continuations](../../docs/logs/architecture/layout-column-continuation.md).
+returns `*const LayoutResult` synchronously. The column engine returns
+the physical column after `FragmentainerPass` validates that result. See [positioned column continuations](../../docs/logs/architecture/layout-column-continuation.md).
 
 Manual hosts call `layout::registry::RegisterMulticol(&mut registry, engine)`.
 Omitting both slots permits ordinary blocks. A multicol container then
@@ -1812,6 +1816,9 @@ the selected content algorithm for one sequence. Calling `Layout` again
 reuses the incoming break and replaces the trial result. `Advance`
 accepts its continuation and returns whether more content remains.
 Each nested context and each trial column line starts its own pass.
+For positioned continuations use `FragmentainerPass::Positioned(token, layout)`.
+This replaces `EmptyPage(previous, layout)` and also accepts the preceding
+column token or the incoming break of an existing fragmentainer.
 
 The host selects an `IPagedLayoutEngine` through `LayoutOptions.paged`.
 The default scheduler owns two algorithms. Hosts that supplied just a
@@ -1932,14 +1939,27 @@ use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
 use layout::registry::{IOutOfFlowLayoutEngine, OutOfFlowLayoutEngine};
 use std::sync::Arc;
 
-let service: Arc<dyn IOutOfFlowLayoutEngine> = Arc::new(OutOfFlowLayoutEngine);
+let service: Arc<dyn IOutOfFlowLayoutEngine> = Arc::new(OutOfFlowLayoutEngine::default());
 let registry = CreateLayoutRegistry(LayoutOptions {
     out_of_flow: Some(service.clone()),
     ..Default::default()
 });
 assert!(Arc::ptr_eq(registry.objects.out_of_flow.as_ref().unwrap(), &service));
-let engine = LayoutEngine::new(&registry);
+let _engine = LayoutEngine::new(&registry);
 ```
+
+Use `OutOfFlowLayoutEngine::default()` in place of the former unit value.
+To select a child directly, pass `Some(Box::new(child))` to
+`OutOfFlowLayoutEngine::new`. The child implements
+`ILayoutAlgorithmEngine<SimplifiedOofLayoutParams<'a>, BlockMeasureParams<'a>>`
+for every call lifetime. Its `Layout` receives an already sized area.
+`Empty` builds a continuation from the previous fragmentainer.
+`Append` invokes the supplied layout callback once with the builder's
+append operation. `Measure` is unreachable for this algorithm.
+Passing `None` keeps ordinary positioning, columns and printing available.
+A request to build or merge a positioned fragmentainer then raises
+`UnsupportedLayout`. The [host test](../browser/browser/src/page/layout_output_tests/layout_packages/positioning.rs)
+changes the output of both branches across two documents.
 
 For manual assembly call `layout::registry::RegisterOutOfFlow(&mut registry,
 service)`. Both normal and simplified layout reach

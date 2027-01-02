@@ -18,7 +18,7 @@ revision, specifically `column_layout_algorithm.cc`.
 | Multicol container | `multicol/multicol_layout/src/algorithm.rs` | Size the container, retry a line, lay out sibling spanners and resume |
 | Anonymous column content | `multicol/column_content/src/lib.rs` | Run the supplied block algorithm's measurement and layout pair |
 | Block flow | `block/block_flow/src/algorithm.rs` | Discover the spanner and return its path and a token for subsequent content |
-| Positioning | `out_of_flow/src/lib.rs`, `out_of_flow/src/positioning.rs` | Isolate a trial from the actual children, then handle real fragmented descendants before a spanner |
+| Positioning | `positioning/out_of_flow/src/lib.rs`, `positioning/out_of_flow/src/positioning.rs` | Isolate a trial from the actual children, then handle real fragmented descendants before a spanner |
 
 The host selects the parent through `LayoutOptions.multicol`. The parent
 owns its column algorithm. A spanner uses its own `BlockNode`, which
