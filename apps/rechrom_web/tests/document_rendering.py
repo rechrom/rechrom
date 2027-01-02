@@ -219,10 +219,17 @@ iframe { width:120px; height:100px; border:4px solid }
 <script>
 document.addEventListener('click', () => document.getElementById('clip').style.height = '120px');
 </script>"""
+# One external SVG at different container sizes, for both the replaced
+# image and the style image paths in each child Document.
+MARK = """<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40" viewBox="0 0 80 40">
+<rect width="80" height="40" fill="#157846"/></svg>"""
 CHILD = """<!doctype html>
 <body style="margin:0">
 <div id=target style="height:40px"></div>
 <img loading=lazy width=32 height=32 src="/child.png">
+<img style="position:absolute;left:40px;top:44px;height:20px" src="/mark.svg">
+<div style="position:absolute;left:40px;top:72px;width:64px;height:20px;
+            background:url(/mark.svg) no-repeat 0 0 / 32px 16px"></div>
 <script>
 new IntersectionObserver(([entry]) => {
   const root = entry.rootBounds;
@@ -291,6 +298,8 @@ def check(browser, host):
             route.fulfill(content_type="text/html", body=FRAMES)
         elif url.endswith("/child"):
             route.fulfill(content_type="text/html", body=CHILD)
+        elif url.endswith("/mark.svg"):
+            route.fulfill(content_type="image/svg+xml", body=MARK)
         elif url.endswith(".png"):
             route.fulfill(content_type="image/png", body=base64.b64decode(BLUE))
         else:
@@ -312,6 +321,8 @@ def check(browser, host):
                     if (url.endsWith('/frames') || url.endsWith('/child'))
                         return new Response(url.endsWith('/frames') ? window.framesPage : window.childPage,
                                             {headers:{'Content-Type':'text/html'}});
+                    if (url.endsWith('/mark.svg'))
+                        return new Response(window.mark, {headers:{'Content-Type':'image/svg+xml'}});
                     if (url.endsWith('/poster.png'))
                         await new Promise(resolve => window.deliverPoster = resolve);
                     if (url.endsWith('.png'))
@@ -328,6 +339,7 @@ def check(browser, host):
                 window.html = {json.dumps(PAGE)};
                 window.framesPage = {json.dumps(FRAMES)};
                 window.childPage = {json.dumps(CHILD)};
+                window.mark = {json.dumps(MARK)};
                 window.repaint = {json.dumps(REPAINT)};
                 window.png = Uint8Array.from(atob({json.dumps(BLUE)}), c => c.charCodeAt(0));
             """)
@@ -413,6 +425,12 @@ def check(browser, host):
             assert not page.evaluate("urls => urls.some(url => requests.includes(url))", images)
             page.mouse.click(100, 105)
             page.wait_for_function(ready, arg=full + images)
+            # A correct natural size alone does not prove the child painted.
+            page.wait_for_function("""() => {
+                const ctx = document.querySelector('canvas').getContext('2d');
+                const green = (x, y) => ctx.getImageData(x, y, 1, 1).data.slice(0, 3).join() === '21,120,70';
+                return [52, 180].every(x => green(x + 39, 214) && green(x + 31, 242));
+            }""")
         else:
             with ExitStack() as stack:
                 for url in half:
@@ -423,7 +441,9 @@ def check(browser, host):
                 for url in full + images:
                     stack.enter_context(page.expect_request(url))
                 page.mouse.click(100, 30)
-        return metrics, boxes
+        marks = [page.screenshot(clip=dict(x=x, y=128 + (86 if host else 0), width=64, height=48))
+                 for x in (52, 180)]
+        return metrics, boxes, marks
     finally:
         page.close()
 
@@ -431,10 +451,11 @@ def check(browser, host):
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
-        reference, expected_boxes = check(browser, None)
+        reference, expected_boxes, expected_marks = check(browser, None)
         host = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080/"
-        actual, boxes = check(browser, host)
+        actual, boxes, marks = check(browser, host)
         assert actual == reference, (actual, reference)
         assert boxes == expected_boxes, "Retained border, gradient or mask differs from Chromium"
+        assert marks == expected_marks, "Frame SVG images or backgrounds differ from Chromium"
         print("Image requests and presentation match Chromium", actual)
         browser.close()

@@ -112,7 +112,10 @@ impl super::local_frame::LocalFrame {
     }
 }
 
-/// Document-image containers of the main frame's Document.
+/// Document-image containers belong to the embedding LayoutObject's
+/// Document (layout_image_resource.cc:209-235, style_fetched_image.cc:230-245).
+/// EmbeddedContentPainter paints child views into the same recording
+/// (embedded_content_painter.cc:58-93), not the same resource catalog.
 impl super::lifecycle::PageLifecycle<'_> {
 
     /// Resolve the per-use SVG viewport after Layout has produced the replaced
@@ -121,7 +124,7 @@ impl super::lifecycle::PageLifecycle<'_> {
     /// Each distinct ContainerKey is retained as an immutable resource
     /// variant. Paint binds each image display item to its exact key, avoiding
     /// the resource-wide last-use-wins behavior.
-    pub(super) fn ConfigureDocumentImageContainers(&mut self) -> io::Result<bool> {
+    pub(super) fn ConfigureDocumentImageContainers(&self, doc: &DocumentEngines) -> io::Result<bool> {
         fn collect(
             node: layout::result::PaintFragmentView<'_>,
             images: &[layout::values::PaintImage],
@@ -180,18 +183,17 @@ impl super::lifecycle::PageLifecycle<'_> {
             PreferredColorScheme::kDark => 1,
             _ => 0,
         };
-        let Some(main) = self.state.MainFrame().CurrentDocument() else {
+        let Some(resources) = doc.Resources() else {
             return Ok(false);
         };
-        let resources = main.Resources().expect("main Document resources");
         let requirements = {
             let images = resources.Images();
             let mut requirements = BTreeMap::new();
             // Only document (SVG) images have per-container variants
             // (SVGImageForContainer); without one the walk finds nothing.
             if images.iter().any(|image| image.IsDocumentImage()) {
-                let _document_lease = LeaseLayoutDocument(&main.document);
-                let layout = main.Layout().borrow();
+                let _document_lease = LeaseLayoutDocument(&doc.document);
+                let layout = doc.Layout().borrow();
                 let output = layout
                     .Fragments()
                     .expect("document image containers need the resident layout result");
@@ -205,10 +207,10 @@ impl super::lifecycle::PageLifecycle<'_> {
             }
             requirements
         };
-        let mut client = main.ResourceClient();
+        let mut client = doc.ResourceClient();
         for (resource_id, requirements) in requirements {
             for container in requirements {
-                if DocumentImageVariantPublished(&resources, resource_id, &container) {
+                if DocumentImageVariantPublished(&resources, resource_id, &container) != Some(false) {
                     continue;
                 }
                 resources.ConfigureDocumentImageContainer(
@@ -222,12 +224,13 @@ impl super::lifecycle::PageLifecycle<'_> {
         // The configured variants reach the LayoutObjects that observe the
         // images (ImageResourceObserver::ImageChanged); the resident result
         // paints with the new catalog.
-        Ok(ImagesChangedOnLayout(&main, &resources))
+        Ok(ImagesChangedOnLayout(doc, &resources))
     }
 
-    pub(super) fn ConfigurePaintDocumentImageContainers(
-        &mut self,
-        requirements: Vec<(image_resource::ImageId, image_resource::ContainerKey)>,
+    pub(super) fn ConfigurePaintDocumentImageContainers<'a>(
+        &self,
+        documents: impl Iterator<Item = &'a DocumentEngines>,
+        mut requirements: Vec<(image_resource::ImageId, image_resource::ContainerKey)>,
     ) -> io::Result<bool> {
         if requirements.is_empty() {
             return Ok(false);
@@ -236,53 +239,61 @@ impl super::lifecycle::PageLifecycle<'_> {
             PreferredColorScheme::kDark => 1,
             _ => 0,
         };
-        let Some(main) = self.state.MainFrame().CurrentDocument() else {
-            return Ok(false);
-        };
-        let resources = main.Resources().expect("main Document resources");
-        let mut client = main.ResourceClient();
-        let mut changed = false;
-        for (resource_id, mut container) in requirements {
+        for (_, container) in &mut requirements {
             if !container.preferred_color_scheme_is_explicit {
                 container.preferred_color_scheme = preferred_color_scheme;
                 container.preferred_color_scheme_is_explicit = true;
             }
-            if DocumentImageVariantPublished(&resources, resource_id, &container) {
-                continue;
-            }
-            changed |= resources.ConfigureDocumentImageContainer(
-                resource_id,
-                container,
-                preferred_color_scheme,
-                &mut client,
-            )?;
         }
-        // Deliver the catalog change to its LayoutObject clients before the
-        // re-recording PrePaint reads their dirty bits, so the artifact
-        // publishes the exact record its display items name.
-        let rebound = ImagesChangedOnLayout(&main, &resources);
-        Ok(changed || rebound)
+        // Resource contexts share the ImageId sequence across the frame tree.
+        // Only the embedding Document can publish a variant and notify the
+        // LayoutObjects observing it. Stop once all uses have an owner.
+        let mut remaining = requirements.len();
+        let mut changed = false;
+        for doc in documents {
+            let Some(resources) = doc.Resources() else { continue };
+            let mut owns_image = false;
+            for (id, container) in &requirements {
+                let Some(published) = DocumentImageVariantPublished(&resources, *id, container) else {
+                    continue;
+                };
+                remaining -= 1;
+                owns_image = true;
+                if !published {
+                    changed |= resources.ConfigureDocumentImageContainer(
+                        *id,
+                        container.clone(),
+                        preferred_color_scheme,
+                        &mut doc.ResourceClient(),
+                    )?;
+                }
+            }
+            // Rebind this LayoutView before the one shared re-recording, so
+            // PrePaint sees its clients' dirty bits and the exact records.
+            if owns_image {
+                changed |= ImagesChangedOnLayout(doc, &resources);
+            }
+            if remaining == 0 {
+                break;
+            }
+        }
+        Ok(changed)
     }
 }
 
-/// Whether the Document's catalog already holds the exact
-/// SVGImageForContainer record of `container` for image `resource_id`.
+/// None if the Document has no SVGImage with this ID. Otherwise report
+/// whether its catalog already holds the exact SVGImageForContainer record.
 fn DocumentImageVariantPublished(
     resources: &DocumentResourceFetcher,
     resource_id: image_resource::ImageId,
     container: &image_resource::ContainerKey,
-) -> bool {
-    resources
-        .Images()
-        .iter()
-        .find(|image| image.id == resource_id)
-        .is_some_and(|image| match &image.content {
-            image_resource::PaintImageContent::Document(content) => {
-                content.exact_record_for(container).is_some()
-            }
-            image_resource::PaintImageContent::Bitmap(_)
-            | image_resource::PaintImageContent::Generated(_) => false,
-        })
+) -> Option<bool> {
+    let images = resources.Images();
+    let image = images.iter().find(|image| image.id == resource_id)?;
+    let image_resource::PaintImageContent::Document(content) = &image.content else {
+        return None;
+    };
+    Some(content.exact_record_for(container).is_some())
 }
 
 /// ImageResourceContent::NotifyObservers for the Document's catalog after
@@ -293,10 +304,10 @@ fn DocumentImageVariantPublished(
 /// (`LayoutMutation::ImagesChanged`) at the next rendering update, so a
 /// variant that changes intrinsic geometry relays out then, not inside this
 /// Paint. Returns whether the resources changed.
-fn ImagesChangedOnLayout(main: &DocumentEngines, resources: &DocumentResourceFetcher) -> bool {
+fn ImagesChangedOnLayout(doc: &DocumentEngines, resources: &DocumentResourceFetcher) -> bool {
     let images = resources.Images();
     let (previous, next) = {
-        let layout = main.Layout().borrow();
+        let layout = doc.Layout().borrow();
         let updated = layout.WithPaintInput(|output| {
             let previous = output.DocumentResources()?.clone();
             if Arc::ptr_eq(&previous.images, &images) {
@@ -310,7 +321,7 @@ fn ImagesChangedOnLayout(main: &DocumentEngines, resources: &DocumentResourceFet
         let Some(pair) = updated.flatten() else { return false };
         pair
     };
-    main.Layout().borrow_mut().UpdateFrame(
+    doc.Layout().borrow_mut().UpdateFrame(
         layout::mutation::FrameUpdate::PaintResources(&[previous], &next),
     );
     true
