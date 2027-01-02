@@ -3,6 +3,7 @@
 //! Chromium Document.cc:5069-5073,5335-5338; CSSParserContext.cc:85-136;
 //! InlineCSSStyleDeclaration.cc:57-60; PropertySetCSSStyleDeclaration.h:40-45.
 #![allow(non_snake_case)]
+use dom::style_document::StyleNodeState;
 use crate::{
     parser::{css_parser_context::*, css_parser_impl::*, css_parser_mode::CSSParserMode},
     parsed_style_sheet::{Backend, SourceURL},
@@ -289,8 +290,7 @@ impl DocumentCSSOMSource {
                     &document.StyleSheetAllocators().strings,
                 )),
                 in_quirks_mode,
-                is_html_document: document.DocumentType(document.Root())
-                    == dom::persistent_document::DOMDocumentType::kHTML,
+                is_html_document: document.Query(document.Root()).Has(StyleNodeState::InHTMLDocument),
                 referrer_policy: policy,
                 execution_context: has_execution.then_some(DocumentExecutionContextSnapshot {
                     outgoing_referrer: outgoing,

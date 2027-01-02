@@ -87,7 +87,7 @@ pub(crate) fn ClassNames(document: &StyleDocument, element: usize) -> std::str::
 // cpp: third_party/blink/renderer/core/dom/element.cc:10188-10195 Element::ShadowPseudoId
 pub(crate) fn ShadowPseudoId(document: &StyleDocument, element: usize) -> Option<&str> {
     document
-        .ShadowPseudoId(element)
+        .Query(element).ShadowPseudoId()
         .filter(|pseudo| !pseudo.is_empty())
 }
 

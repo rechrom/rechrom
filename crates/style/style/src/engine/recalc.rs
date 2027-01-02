@@ -1555,7 +1555,7 @@ impl DocumentStyleEngine {
                 }
                 document_owner.SetComputedStyle(index, None, None);
                 if document_owner
-                    .GeneratedPseudoElement(index, PseudoId::kPseudoIdOverscrollAreaParent)
+                    .Traverse(index, StyleRelation::GeneratedPseudo(PseudoId::kPseudoIdOverscrollAreaParent)).First()
                     .is_some()
                 {
                     document_owner.SetOverscrollAreaParentStyle(index, None);
@@ -1609,7 +1609,7 @@ impl DocumentStyleEngine {
                             .computed_style_owner
                             .clone();
                         let pseudo = document_owner
-                            .GeneratedPseudoElement(index, PseudoId::kPseudoIdOverscrollAreaParent)
+                            .Traverse(index, StyleRelation::GeneratedPseudo(PseudoId::kPseudoIdOverscrollAreaParent)).First()
                             .or_else(|| {
                                 document_owner.EnsureGeneratedPseudoElement(
                                     index,
@@ -1632,7 +1632,7 @@ impl DocumentStyleEngine {
                         )?;
                         document_owner.SetOverscrollAreaParentStyle(index, Some(style));
                     } else if document_owner
-                        .GeneratedPseudoElement(index, PseudoId::kPseudoIdOverscrollAreaParent)
+                        .Traverse(index, StyleRelation::GeneratedPseudo(PseudoId::kPseudoIdOverscrollAreaParent)).First()
                         .is_some()
                     {
                         document_owner.SetOverscrollAreaParentStyle(index, None);

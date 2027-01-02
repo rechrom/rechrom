@@ -965,7 +965,7 @@ impl<'d> StyleResolver<'d, '_> {
         if namespace != DOMNamespace::kHTML && namespace != DOMNamespace::kSVG {
             return self.CreatePresentationAttributeStyle(element);
         }
-        let direction = self.document.DirectionalityPresentationalHint(element);
+        let direction = self.document.Query(element).DirectionalityPresentationalHint();
         if namespace == DOMNamespace::kHTML
             && direction.is_none()
             && !node.AttributesWithoutUpdate().iter().any(|attribute| {
@@ -1028,7 +1028,8 @@ impl<'d> StyleResolver<'d, '_> {
         &self,
         element: usize,
     ) -> Option<RulePropertySetRef> {
-        let node = self.document.Query(element).node;
+        let view = self.document.Query(element);
+        let node = view.node;
         let has_html_presentation_attribute = node.Namespace() == DOMNamespace::kHTML
             && node.AttributesWithoutUpdate().iter().any(|attribute| {
                 attribute.namespace_uri.is_empty()
@@ -1036,10 +1037,7 @@ impl<'d> StyleResolver<'d, '_> {
             });
         if node.Namespace() == DOMNamespace::kHTML
             && !has_html_presentation_attribute
-            && self
-                .document
-                .DirectionalityPresentationalHint(element)
-                .is_none()
+            && view.DirectionalityPresentationalHint().is_none()
         {
             return None;
         }
@@ -1250,7 +1248,7 @@ impl<'d> StyleResolver<'d, '_> {
             }
         } else if let Some(direction) = self
             .document
-            .DirectionalityPresentationalHint(element)
+            .Query(element).DirectionalityPresentationalHint()
         {
             self.SetLonghandProperty(
                 properties.as_ref(),

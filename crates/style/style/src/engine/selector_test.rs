@@ -608,6 +608,8 @@ fn style_document_standalone_traversal_tracks_siblings_and_publication() {
         assert_eq!(document.Traverse(after, PreviousSibling).First(), Some(text));
         assert_eq!(document.Traverse(before, NextSibling).First(), Some(text));
         assert_eq!(document.Query(text).node.Type(), DOMNodeType::kText);
+        assert!(document.Query(text).Has(crate::embedder::StyleNodeState::Connected));
+        assert!(document.Query(text).Has(crate::embedder::StyleNodeState::InHTMLDocument));
         let style = document.Query(after).style.unwrap().ComputedStyle().unwrap();
         assert_eq!(style.Width().Pixels(), 17.0);
     }
@@ -616,6 +618,10 @@ fn style_document_standalone_traversal_tracks_siblings_and_publication() {
     engine.RecalcStyleForDocument(&mut owner).unwrap();
     assert_eq!(style(&owner, after).Width().Pixels(), 3.0);
     owner.GetDocumentMut().Remove(middle);
+    let detached = owner.Query(middle);
+    assert!(!detached.Has(crate::embedder::StyleNodeState::Connected));
+    assert!(!detached.Has(crate::embedder::StyleNodeState::InTreeScope));
+    assert!(detached.Has(crate::embedder::StyleNodeState::InHTMLDocument));
     engine.RecalcStyleForDocument(&mut owner).unwrap();
     assert_eq!(style(&owner, after).Width().Pixels(), 17.0);
 
@@ -650,6 +656,9 @@ fn style_document_distinguishes_dom_children_and_slot_assignment() {
     assert_eq!(document.Traverse(slot, FlatParent).First(), Some(host));
     assert_eq!(document.Traverse(fallback, FlatParent).First(), None);
     assert_eq!(document.Traverse(shadow, ShadowHost).First(), Some(host));
+    assert_eq!(document.Query(shadow).ShadowRootMode(), Some(DOMShadowRootMode::kOpen));
+    assert!(document.Query(fallback).Has(crate::embedder::StyleNodeState::InTreeScope));
+    assert!(document.Query(fallback).Has(crate::embedder::StyleNodeState::Connected));
 }
 
 #[test]

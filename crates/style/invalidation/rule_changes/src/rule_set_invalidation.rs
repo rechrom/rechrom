@@ -165,7 +165,7 @@ pub(super) fn InvalidateRuleSets(
             // The retained output stores ::placeholder's computed style
             // on its originating control. Resolve that same owner when
             // Chromium's collector invalidates its real UA element.
-            if document.ShadowPseudoId(index) == Some("-webkit-input-placeholder") {
+            if document.Query(index).ShadowPseudoId() == Some("-webkit-input-placeholder") {
                 if let Some(host) = document.OwnerShadowHost(index) {
                     invalidated.insert(host);
                 }
@@ -180,6 +180,7 @@ pub(super) fn InvalidateRuleSets(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dom::style_document::{IStyleDocument, StyleRelation};
     use dom::persistent_document::{DOMAttribute, DOMNamespace, DOMShadowRootMode};
     use foundation::{AtomicString, Persistent, String as WTFString};
     use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
@@ -439,7 +440,7 @@ mod tests {
 
         document.RemoveAttributeDefault(input, "placeholder");
         assert!(document
-            .UAShadowPseudoElement(input, "-webkit-input-placeholder")
+            .Traverse(input, StyleRelation::InputPlaceholder).First()
             .is_none());
         document.SetAttribute(
             input,
@@ -450,7 +451,7 @@ mod tests {
             },
         );
         assert!(document
-            .UAShadowPseudoElement(input, "-webkit-input-placeholder")
+            .Traverse(input, StyleRelation::InputPlaceholder).First()
             .is_some());
         document.SetAttribute(
             input,
@@ -461,7 +462,7 @@ mod tests {
             },
         );
         assert!(document
-            .UAShadowPseudoElement(input, "-webkit-input-placeholder")
+            .Traverse(input, StyleRelation::InputPlaceholder).First()
             .is_none());
     }
 

@@ -1,5 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Live tree-scope and flat-tree operations shared by Style passes.
+use dom::style_document::StyleNodeState;
 use dom::style_document::StyleRelation;
 use dom::{persistent_document::DOMNodeType, style_document::StyleDocument};
 use std::collections::HashSet;
@@ -25,10 +26,11 @@ pub fn ConnectedElements(document: &StyleDocument) -> impl Iterator<Item = usize
 }
 
 pub fn ConnectedElement(document: &StyleDocument, index: usize) -> bool {
-    if index >= document.NodeCount() || document.Query(index).node.Type() != DOMNodeType::kElement {
+    if index >= document.NodeCount() {
         return false;
     }
-    document.IsConnectedToDocument(index)
+    let view = document.Query(index);
+    view.node.Type() == DOMNodeType::kElement && view.Has(StyleNodeState::Connected)
 }
 
 // cpp: flat_tree_traversal.cc:104-123,161-191. DOM owns both named and manual

@@ -5,6 +5,7 @@
 //! does not exist at this revision).
 //! Source ranges come from the parser's SourceObserver calls, never a brace walker.
 #![allow(non_snake_case, unused_variables)]
+use dom::style_document::StyleNodeState;
 use style_parser::css_property_value_set::RulePropertySetRef;
 use style_parser::css_value::ValueRef;
 use foundation::StableSort;
@@ -1028,7 +1029,7 @@ pub fn ParseVTTStyleSheet(document: &dom::style_document::StyleDocument, text: &
             CSSParserMode::kHTMLStandardMode
         },
         style_parser::execution_context::Referrer::Empty(),
-        document.DocumentType(document.Root()) == dom::persistent_document::DOMDocumentType::kHTML,
+        document.Query(document.Root()).Has(StyleNodeState::InHTMLDocument),
         if facts.has_window && facts.secure {
             SecureContextMode::kSecureContext
         } else {

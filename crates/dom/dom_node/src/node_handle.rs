@@ -55,7 +55,7 @@ impl Node {
     /// The node's arena index in its live owner, or None when `document` is
     /// another arena or the node is gone.
     pub fn StyleIndex(self, document: &crate::style_document::StyleDocument) -> Option<usize> {
-        if document.ArenaId() != self.ArenaId() {
+        if document.RootHandle().ArenaId() != self.ArenaId() {
             return None;
         }
         document.FindNodeById(self.Id())

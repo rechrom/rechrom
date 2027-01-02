@@ -367,13 +367,13 @@ impl<'d> StyleResolver<'d, '_> {
 
     // cpp: Element::IsPseudoElement.
     pub(super) fn IsPseudoElement(&self, element: usize) -> bool {
-        self.document.PseudoElementFacts(element).is_some()
+        self.document.Query(element).PseudoElementFacts().is_some()
     }
 
     // cpp: PseudoElement::GetPseudoIdForStyling.
     pub(super) fn ElementPseudoIdForStyling(&self, element: usize) -> PseudoId {
         self.document
-            .PseudoElementFacts(element)
+            .Query(element).PseudoElementFacts()
             .map_or(PseudoId::kPseudoIdNone, |facts| facts.pseudo_id)
     }
 
@@ -382,7 +382,7 @@ impl<'d> StyleResolver<'d, '_> {
         if !self.IsPseudoElement(element) {
             element
         } else {
-            self.document.UltimateOriginatingElement(element)
+            self.document.Traverse(element, StyleRelation::UltimateOriginatingElement).First().unwrap_or(element)
         }
     }
 
@@ -421,7 +421,7 @@ impl<'d> StyleResolver<'d, '_> {
 
     // cpp: ShadowRoot::IsUserAgent.
     fn ShadowRootIsUserAgent(&self, root: usize) -> bool {
-        self.document.ShadowRootMode(root) == Some(DOMShadowRootMode::kUserAgent)
+        self.document.Query(root).ShadowRootMode() == Some(DOMShadowRootMode::kUserAgent)
     }
 
     // cpp: ShadowRoot::host.
@@ -451,7 +451,7 @@ impl<'d> StyleResolver<'d, '_> {
 
     // cpp: Element::ShadowPseudoId.
     pub(super) fn ShadowPseudoId(&self, element: usize) -> &'d str {
-        self.document.ShadowPseudoId(element).unwrap_or("")
+        self.document.Query(element).ShadowPseudoId().unwrap_or("")
     }
 
     // cpp: Element::GetPart / DOMTokenList::TokenSet. The `part` attribute
@@ -570,7 +570,7 @@ impl<'d> StyleResolver<'d, '_> {
         }
         let Some(placeholder) = self
             .document
-            .UAShadowPseudoElement(element, "-webkit-input-placeholder")
+            .Traverse(element, StyleRelation::InputPlaceholder).First()
         else {
             self.unsupported("base:missing-placeholder-ua-shadow-owner");
             return None;
@@ -1029,15 +1029,11 @@ impl<'d> StyleResolver<'d, '_> {
                 }
             } else {
                 assert!(current_part_names.is_some());
-                if self.document.PartNamesMap(element).is_some_and(|map| !map.IsEmpty()) {
+                if let Some(map) = self.document.Query(element).PartNamesMap().filter(|m| !m.IsEmpty()) {
                     current_part_names
                         .as_mut()
                         .expect("part state requires part names")
-                        .PushMap(
-                            self.document
-                                .PartNamesMap(element)
-                                .expect("HasPartNamesMap guards PartNamesMap"),
-                        );
+                        .PushMap(map);
                 } else {
                     state = MatchingState::kDone;
                 }
@@ -1281,7 +1277,8 @@ impl<'d> StyleResolver<'d, '_> {
         collector: &mut ElementRuleCollector<'_, 'd>,
     ) {
         let element = state.element;
-        if self.IsStyledElement(element) && !state.pseudo {
+        let view = self.document.Query(element);
+        if view.node.Type() == DOMNodeType::kElement && !state.pseudo {
             let properties = self.PresentationAttributeStyle(element);
             collector.AddElementStyleProperties(
                 properties,
@@ -1297,11 +1294,11 @@ impl<'d> StyleResolver<'d, '_> {
                 false,
             );
             if const { CSS_REGISTRY.HasCanonical(CSSPropertyID::kDirection) }
-                && self.IsHTMLElement(element)
-                && self.document.Query(element).Has(StyleNodeState::DirectionAuto)
+                && view.node.Namespace() == DOMNamespace::kHTML
+                && view.Has(StyleNodeState::DirectionAuto)
             {
                 let direction =
-                    if self.document.CachedDirectionality(element) == TextDirection::kLtr {
+                    if view.CachedDirectionality() == TextDirection::kLtr {
                         self.LeftToRightDeclaration()
                     } else {
                         self.RightToLeftDeclaration()

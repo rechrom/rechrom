@@ -58,6 +58,10 @@ pub enum StyleRelation {
     PopoverInvoker,
     MenuOwner,
     MenuItems,
+    GeneratedPseudo(layout_style::style::computed_style_constants::PseudoId),
+    InputPlaceholder,
+    InterestTarget,
+    UltimateOriginatingElement,
     ActiveOption,
     OptionOwnerDataList,
     OptionOwnerSelect,
@@ -158,6 +162,12 @@ impl IStyleDocument for Document {
                     .filter_map(|(&item, _)| self.FindNodeById(item))
                     .collect());
             }
+            GeneratedPseudo(kind) => self.GeneratedPseudoElement(index, kind),
+            InputPlaceholder => self.UAShadowPseudoElement(index, "-webkit-input-placeholder"),
+            InterestTarget => {
+                self.GetElementAttributeResolvingReferenceTarget(index, "interestfor")
+            }
+            UltimateOriginatingElement => Some(self.UltimateOriginatingElement(index)),
             ActiveOption => self.ActiveOption(index),
             OptionOwnerDataList => self.OptionOwnerDataList(index),
             OptionOwnerSelect => self.OptionOwnerSelect(index),
@@ -231,6 +241,18 @@ impl IStyleDocument for crate::DOM {
 // Shared projections of the borrowed tree. None of these require a
 // separate host implementation or another entry in the document vtable.
 impl dyn IStyleDocumentHost {
+    #[inline]
+    pub fn NodeHandle(&self, index: usize) -> crate::Node {
+        self.Query(index).handle(self)
+    }
+
+    #[inline]
+    pub fn ElementHandle(&self, index: usize) -> Option<crate::Element> {
+        let view = self.Query(index);
+        (view.node.Type() == crate::DOMNodeType::kElement)
+            .then(|| crate::Element(view.handle(self)))
+    }
+
     pub fn DocumentElement(&self) -> Option<usize> {
         self.Traverse(self.Root(), StyleRelation::Children)
             .AsSlice()

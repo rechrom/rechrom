@@ -191,6 +191,9 @@ pub enum StyleNodeState {
     HasInternals,
     DirectionAuto,
     Slot,
+    Connected,
+    InTreeScope,
+    InHTMLDocument,
     UserValid,
     ImageFallback,
     UserInvalid,
@@ -200,8 +203,17 @@ const _: () = assert!((StyleNodeState::UserInvalid as u8) < u64::BITS as u8);
 
 /// Compact storage for embedders that already maintain element state.
 /// Native documents keep state in the owning DOM subsystems.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct StyleNodeFlags(u64);
+
+impl Default for StyleNodeFlags {
+    fn default() -> Self {
+        // A standalone tree is a single connected HTML scope unless the
+        // embedder supplies different facts for an individual node.
+        use StyleNodeState::*;
+        Self((1 << Connected as u8) | (1 << InTreeScope as u8) | (1 << InHTMLDocument as u8))
+    }
+}
 
 impl StyleNodeFlags {
     pub fn Set(&mut self, state: StyleNodeState, present: bool) {
@@ -251,6 +263,83 @@ impl<'a> StyleNodeView<'a> {
             node: StyleNode(node),
             style,
             state: StateSource::Stored(flags),
+        }
+    }
+
+    // Style callbacks use stable handles. A live view already knows its
+    // arena, so projecting a handle needs no second virtual call.
+    #[inline]
+    pub(super) fn handle(&self, host: &super::StyleDocument) -> crate::Node {
+        crate::Node {
+            arena_id: match self.state {
+                StateSource::Live(document, _) => document.ArenaId(),
+                StateSource::Stored(_) => host.RootHandle().ArenaId(),
+            },
+            node_id: self.node.Id(),
+        }
+    }
+
+    #[inline]
+    pub fn CachedDirectionality(&self) -> foundation::TextDirection {
+        match self.state {
+            StateSource::Live(document, index) => document.CachedDirectionality(index),
+            StateSource::Stored(_) => foundation::TextDirection::kLtr,
+        }
+    }
+
+    #[inline]
+    pub fn DirectionalityPresentationalHint(&self) -> Option<foundation::TextDirection> {
+        match self.state {
+            StateSource::Live(document, index) => document.DirectionalityPresentationalHint(index),
+            StateSource::Stored(_) => None,
+        }
+    }
+
+    #[inline]
+    pub fn CustomElementState(&self) -> crate::custom_elements::CustomElementState {
+        match self.state {
+            StateSource::Live(document, index) => document.CustomElementState(index),
+            StateSource::Stored(_) => crate::custom_elements::CustomElementState::Uncustomized,
+        }
+    }
+
+    #[inline]
+    pub fn ElementInternalsHasState(&self, name: &str) -> bool {
+        match self.state {
+            StateSource::Live(document, index) => document.ElementInternalsHasState(index, name),
+            StateSource::Stored(_) => false,
+        }
+    }
+
+    #[inline]
+    pub fn PartNamesMap(&self) -> Option<&'a DOMPartNamesMap> {
+        match self.state {
+            StateSource::Live(document, index) => document.PartNamesMap(index),
+            StateSource::Stored(_) => None,
+        }
+    }
+
+    #[inline]
+    pub fn PseudoElementFacts(&self) -> Option<DOMPseudoElementFacts> {
+        match self.state {
+            StateSource::Live(document, index) => document.PseudoElementFacts(index),
+            StateSource::Stored(_) => None,
+        }
+    }
+
+    #[inline]
+    pub fn ShadowPseudoId(&self) -> Option<&'a str> {
+        match self.state {
+            StateSource::Live(document, index) => document.ShadowPseudoId(index),
+            StateSource::Stored(_) => None,
+        }
+    }
+
+    #[inline]
+    pub fn ShadowRootMode(&self) -> Option<DOMShadowRootMode> {
+        match self.state {
+            StateSource::Live(document, index) => document.ShadowRootMode(index),
+            StateSource::Stored(_) => None,
         }
     }
 
@@ -327,6 +416,9 @@ fn live_state(doc: &Document, i: usize, state: StyleNodeState) -> bool {
         HasInternals => doc.DidAttachElementInternals(i),
         DirectionAuto => doc.HasDirectionAuto(i),
         Slot => doc.IsSlotSupportingAssignment(i),
+        Connected => doc.IsConnectedToDocument(i),
+        InTreeScope => doc.IsInTreeScope(i),
+        InHTMLDocument => doc.IsInHTMLDocument(i),
         UserValid => doc.MatchesUserValidityPseudoClass(i, true),
         ImageFallback => doc.Node(i).HTMLImageUsesFallbackContent(),
         UserInvalid => doc.MatchesUserValidityPseudoClass(i, false),

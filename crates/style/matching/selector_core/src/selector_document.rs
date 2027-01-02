@@ -677,13 +677,13 @@ impl<'d> SelectorDocument<'d> {
     }
     /// cpp: Node::IsPseudoElement.
     pub fn IsPseudoElement(&self, e: &usize) -> bool {
-        self.document.PseudoElementFacts(*e).is_some()
+        self.document.Query(*e).PseudoElementFacts().is_some()
     }
     /// cpp: Node::IsScrollButtonPseudoElement (node.h): a PseudoElement whose
     /// id is one of the four kPseudoIdScrollButton* ids.
     pub fn IsScrollButtonPseudoElement(&self, e: &usize) -> bool {
         use layout_style::style::computed_style_constants::PseudoId as P;
-        self.document.PseudoElementFacts(*e).is_some_and(|facts| {
+        self.document.Query(*e).PseudoElementFacts().is_some_and(|facts| {
             matches!(
                 facts.pseudo_id,
                 P::kPseudoIdScrollButtonBlockStart
@@ -777,7 +777,7 @@ impl<'d> SelectorDocument<'d> {
     ) -> layout_style::style::computed_style_constants::PseudoId {
         use layout_style::style::computed_style_constants::PseudoId as P;
         self.document
-            .PseudoElementFacts(*e)
+            .Query(*e).PseudoElementFacts()
             .map_or(P::kPseudoIdNone, |facts| match facts.pseudo_id {
                 P::kPseudoIdScrollMarkerGroupBefore | P::kPseudoIdScrollMarkerGroupAfter => {
                     P::kPseudoIdScrollMarkerGroup
@@ -831,7 +831,7 @@ impl<'d> SelectorDocument<'d> {
     }
     /// cpp: Node::IsInHTMLDocument / Document::IsHTMLDocument.
     pub fn IsInHTMLDocument(&self, e: &usize) -> bool {
-        self.document.IsInHTMLDocument(*e)
+        self.document.Query(*e).Has(StyleNodeState::InHTMLDocument)
     }
     /// cpp: Element::AttributesWithoutUpdate.
     pub fn AttributesWithoutUpdate(&self, e: &usize) -> &'d [DOMAttribute] {
@@ -934,7 +934,7 @@ impl<'d> SelectorDocument<'d> {
             // element node (scroll_marker_pseudo_element.h).
             ScrollMarker => self
                 .document
-                .PseudoElementFacts(*e)
+                .Query(*e).PseudoElementFacts()
                 .is_some_and(|facts| {
                     facts.pseudo_id
                         == layout_style::style::computed_style_constants::PseudoId::kPseudoIdScrollMarker
@@ -1043,20 +1043,20 @@ impl<'d> SelectorDocument<'d> {
     pub fn ShadowRootIsUserAgent(&self, e: &usize) -> bool {
         self.document
             .Traverse(*e, StyleRelation::ShadowRoot).First()
-            .and_then(|root| self.document.ShadowRootMode(root))
+            .and_then(|root| self.document.Query(root).ShadowRootMode())
             == Some(DOMShadowRootMode::kUserAgent)
     }
     /// cpp: Element::ContainingShadowRoot()->IsUserAgent().
     pub fn ContainingShadowRootIsUserAgent(&self, e: &usize) -> Option<bool> {
         self.document
             .ContainingShadowRoot(*e)
-            .and_then(|root| self.document.ShadowRootMode(root))
+            .and_then(|root| self.document.Query(root).ShadowRootMode())
             .map(|mode| mode == DOMShadowRootMode::kUserAgent)
     }
     /// cpp: Element::ShadowPseudoId.
     pub fn ShadowPseudoId(&self, e: &usize) -> AtomicString {
         self.document
-            .ShadowPseudoId(*e)
+            .Query(*e).ShadowPseudoId()
             .map(AtomicString::from_str)
             .unwrap_or_default()
     }
@@ -1085,15 +1085,18 @@ impl<'d> SelectorDocument<'d> {
     /// both ends in a tree scope and a valid invoker class.
     fn InterestForElement(&self, invoker: usize) -> Option<usize> {
         let d = self.document;
-        let element = d.Query(invoker).node;
+        let view = d.Query(invoker);
+        let element = view.node;
         let target = d
-            .GetElementAttributeResolvingReferenceTarget(invoker, "interestfor")
+            .Traverse(invoker, StyleRelation::InterestTarget).First()
             .or_else(|| d.Traverse(invoker, StyleRelation::MenuItemInvokedSubmenu).First())?;
-        if !d.IsInTreeScope(invoker) || !d.IsInTreeScope(target) {
+        if !view.Has(StyleNodeState::InTreeScope)
+            || !d.Query(target).Has(StyleNodeState::InTreeScope)
+        {
             return None;
         }
         let valid = if element.IsHTMLElement("button") {
-            !d.Query(invoker).Has(StyleNodeState::DisabledFormControl)
+            !view.Has(StyleNodeState::DisabledFormControl)
         } else if element.IsHTMLElement("a") || element.IsHTMLElement("area") {
             element.FindAttribute("href").is_some()
         } else if element.IsHTMLElement("menuitem") {
@@ -1136,7 +1139,7 @@ impl<'d> SelectorDocument<'d> {
         if node1 == node2 {
             return 0;
         }
-        if !d.IsConnectedToDocument(node1) || !d.IsConnectedToDocument(node2) {
+        if !d.Query(node1).Has(StyleNodeState::Connected) || !d.Query(node2).Has(StyleNodeState::Connected) {
             return 0;
         }
         let parent = |n: usize| d.Traverse(n, StyleRelation::LayoutParent).First();
@@ -1240,7 +1243,7 @@ impl<'d> SelectorDocument<'d> {
     pub fn RecalcSlotAssignments(&self, _e: &usize) {}
     /// cpp: Element::CachedDirectionality() == TextDirection::kRtl.
     pub fn CachedDirectionIsRtl(&self, e: &usize) -> bool {
-        self.document.CachedDirectionality(*e) == foundation::TextDirection::kRtl
+        self.document.Query(*e).CachedDirectionality() == foundation::TextDirection::kRtl
     }
     /// cpp: HTMLElement::GetPopoverData()->invoker(): the PopoverData owner
     /// the DOM retains per popover (popup_state.rs PopoverData::invoker).
@@ -1257,7 +1260,7 @@ impl<'d> SelectorDocument<'d> {
     /// cpp: ElementInternals::HasState.
     pub fn InternalsHasState(&self, e: &usize, state: &AtomicString) -> bool {
         self.document
-            .ElementInternalsHasState(*e, &state.to_string())
+            .Query(*e).ElementInternalsHasState(&state.to_string())
     }
     /// cpp: Element::GetPseudoElement.
     pub fn GetPseudoElement(
@@ -1265,13 +1268,12 @@ impl<'d> SelectorDocument<'d> {
         e: &usize,
         pseudo: layout_style::style::computed_style_constants::PseudoId,
     ) -> Option<usize> {
-        let shadow_id = match pseudo {
+        match pseudo {
             layout_style::style::computed_style_constants::PseudoId::kPseudoIdPlaceholder => {
-                "-webkit-input-placeholder"
+                self.document.Traverse(*e, StyleRelation::InputPlaceholder).First()
             }
-            _ => return None,
-        };
-        self.document.UAShadowPseudoElement(*e, shadow_id)
+            _ => None,
+        }
     }
     /// cpp: Document::FocusedElement.
     pub fn FocusedElement(&self, _e: &usize) -> Option<usize> {
@@ -1509,7 +1511,7 @@ impl<'d> SelectorDocument<'d> {
     pub fn IsDefined(&self, e: &usize) -> bool {
         use dom::custom_elements::CustomElementState;
         matches!(
-            self.document.CustomElementState(*e),
+            self.document.Query(*e).CustomElementState(),
             CustomElementState::Uncustomized | CustomElementState::Custom
         )
     }

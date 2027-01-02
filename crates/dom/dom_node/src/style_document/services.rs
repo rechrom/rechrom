@@ -6,7 +6,7 @@ use super::IStyleDocument;
 use crate::persistent_document::*;
 use crate::{document_base_url::DocumentURLValue, Document, DOM};
 use cssom::{CSSDeclaration, CSSStyleSheet};
-use foundation::{Persistent, TextDirection};
+use foundation::Persistent;
 use layout_style::style::{computed_style::ComputedStyle, computed_style_constants::PseudoId};
 use memory_allocator::MemoryAllocator;
 use std::{collections::BTreeMap, rc::Rc};
@@ -472,7 +472,7 @@ service! { IStyleResources {
         index: usize
     ) -> layout_style::style::reference_clip_path_operation::SvgClipResourceScope {
         layout_style::style::reference_clip_path_operation::SvgClipResourceScope {
-            document_id: self.ArenaId(),
+            document_id: self.Context().arena,
             tree_scope_id: self.RootHandle().Id(),
         }
     }
@@ -582,40 +582,8 @@ service! { IStyleInteraction {
 }}
 
 service! { IStyleTree {
-    fn ArenaId(self: &Self) -> u64 {
-        self.Context().arena
-    }
-
-    fn CachedDirectionality(self: &Self, element: usize) -> TextDirection {
-        TextDirection::kLtr
-    }
-
     fn CharacterDataUTF16Slice(self: &Self, node: usize) -> &[u16] {
         self.TextUTF16(node)
-    }
-
-    fn CustomElementState(
-        self: &Self,
-        element: usize
-    ) -> crate::custom_elements::CustomElementState {
-        crate::custom_elements::CustomElementState::Uncustomized
-    }
-
-    fn DirectionalityPresentationalHint(self: &Self, element: usize) -> Option<TextDirection> {
-        None
-    }
-
-    fn DocumentType(self: &Self, document: usize) -> DOMDocumentType {
-        DOMDocumentType::kHTML
-    }
-
-    fn ElementHandle(self: &Self, index: usize) -> Option<crate::Element> {
-        (self.Query(index).node.Type() == DOMNodeType::kElement)
-            .then(|| crate::Element(self.NodeHandle(index)))
-    }
-
-    fn ElementInternalsHasState(self: &Self, element: usize, state: &str) -> bool {
-        false
     }
 
     fn ElementsByIdInTreeScope(self: &Self, scope: usize, id: &str) -> Vec<usize> {
@@ -631,6 +599,7 @@ service! { IStyleTree {
 
     fn EnsureGeneratedPseudoElement(self: &mut Self, parent: usize, kind: PseudoId, style: Persistent<ComputedStyle>) -> Option<usize> => { Some(Document::EnsureGeneratedPseudoElement(self, parent, kind, style)) }
         { None }
+
     fn FindElementByIdInTreeScope(self: &Self, element: usize, id: &str) -> Option<usize> {
         self.ElementsByIdInTreeScope(self.Root(), id)
             .first()
@@ -641,74 +610,22 @@ service! { IStyleTree {
         self.IndexForId(id)
     }
 
-    fn GeneratedPseudoElement(self: &Self, parent: usize, kind: PseudoId) -> Option<usize> {
-        None
-    }
-
     fn GetCompatibilityMode(self: &Self) -> CompatibilityMode {
         CompatibilityMode::kNoQuirks
-    }
-
-    fn GetElementAttributeResolvingReferenceTarget(
-        self: &Self,
-        element: usize,
-        name: &str
-    ) -> Option<usize> {
-        None
-    }
-
-    fn IsConnectedToDocument(self: &Self, node: usize) -> bool {
-        node < self.Len()
-    }
-
-    fn IsInHTMLDocument(self: &Self, node: usize) -> bool {
-        true
-    }
-
-    fn IsInTreeScope(self: &Self, node: usize) -> bool {
-        node < self.Len()
     }
 
     fn NodeCount(self: &Self) -> usize {
         self.Len()
     }
 
-    fn NodeHandle(self: &Self, node: usize) -> crate::Node {
-        crate::Node {
-            arena_id: self.ArenaId(),
-            node_id: self.Query(node).node.Id(),
-        }
-    }
-
-    fn PartNamesMap(self: &Self, element: usize) -> Option<&DOMPartNamesMap> {
-        None
-    }
-
-    fn PseudoElementFacts(self: &Self, node: usize) -> Option<DOMPseudoElementFacts> {
-        None
-    }
-
     fn RootHandle(self: &Self) -> crate::Node {
-        self.NodeHandle(self.Root())
-    }
-
-    fn ShadowPseudoId(self: &Self, element: usize) -> Option<&str> {
-        None
-    }
-
-    fn ShadowRootMode(self: &Self, root: usize) -> Option<DOMShadowRootMode> {
-        None
+        crate::Node {
+            arena_id: self.Context().arena,
+            node_id: self.Query(self.Root()).node.Id(),
+        }
     }
 
     fn TreeScopeContainsMultipleElementsWithId(self: &Self, scope: usize, id: &str) -> bool {
         self.ElementsByIdInTreeScope(scope, id).len() > 1
-    }
-
-    fn UAShadowPseudoElement(self: &Self, element: usize, pseudo_id: &str) -> Option<usize> {
-        None
-    }
-
-    fn UltimateOriginatingElement(self: &Self, element: usize) -> usize {
-        element
     }
 }}
