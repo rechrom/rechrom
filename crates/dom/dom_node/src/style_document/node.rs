@@ -611,7 +611,7 @@ impl<'a> StyleNodeView<'a> {
     }
 
     pub fn NeedsStyleSheetParsing(self) -> bool {
-        matches!(self.state, StateSource::Live(doc, _) if doc.NeedsStyleSheetParsing(self.node.Id()))
+        matches!(self.state, StateSource::Live(doc, _) if doc.Query().NeedsStyleSheetParsing(self.node.Id()))
     }
 
     /// The CSS tree scope identity is retained at its root. A document root

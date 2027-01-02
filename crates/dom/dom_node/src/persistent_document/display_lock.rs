@@ -588,13 +588,13 @@ impl PersistentDocument {
             return;
         }
         let id = self.arena[element].id;
-        self.style_state.geometry_input_nodes.insert(id);
-        self.style_state.paint_style_nodes.insert(id);
-        self.style_state
+        self.layout_updates.geometry_input_nodes.insert(id);
+        self.paint_updates.paint_style_nodes.insert(id);
+        self.paint_updates
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
-        self.style_state.measurement_geometry_revision = self
-            .style_state
+        self.layout_updates.measurement_geometry_revision = self
+            .layout_updates
             .measurement_geometry_revision
             .wrapping_add(1);
     }
@@ -967,7 +967,7 @@ impl PersistentDocument {
     /// child dirty bits and the top-layer term remain.
     fn IsDisplayLockElementDirtyForStyleRecalc(&self, element: usize) -> bool {
         self.DirtyForStyleRecalc(element)
-            || self.style_state.child_needs_style_recalc.contains(&element)
+            || self.style_inputs.child_needs_style_recalc.contains(&element)
             || self.arena[element]
                 .GetDisplayLockContext()
                 .is_some_and(|context| context.subtree_has_top_layer)

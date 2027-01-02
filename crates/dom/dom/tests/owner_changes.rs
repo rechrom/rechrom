@@ -2,6 +2,7 @@
 //! reports only the `LifecycleInvalidation` the change made dirty
 //! (AGENTS.md 1.6, "Live objects change only through their owner").
 
+use dom::style_document::IStyleDocument as _;
 use dom::document_mutation::{AppendStyleSheetTo, ApplyDOMMutation};
 use dom::dom_mutation::{DOMMutation, DOMMutationError, DOMMutationType};
 use dom::persistent_document::{DOMNamespace, PersistentDocument};
@@ -177,12 +178,12 @@ fn appended_style_sheet_changes_active_sheets() {
     let mut owner = DOM::new();
     let document = owner.GetDocumentMut();
     let sheets_before = document.StyleSheets(None).len();
-    let revision_before = document.StyleState().sheet_revision;
+    let revision_before = document.GetDirtyTraverser().SheetRevision();
 
     let effects = AppendStyleSheetTo(document, style::ParseCSS("div{color:red}"));
 
     assert_eq!(document.StyleSheets(None).len(), sheets_before + 1);
-    assert!(document.StyleState().sheet_revision > revision_before);
+    assert!(document.GetDirtyTraverser().SheetRevision() > revision_before);
     // Active-sheet diffing decides geometry, so layout is not invalidated.
     assert_eq!(effects.invalidation, LifecycleInvalidation::STYLE_AND_RESOURCES);
     assert!(effects.invalidation.active_style_sheets);
@@ -227,19 +228,17 @@ fn interaction_state_invalidates_style_only_when_it_changes() {
         invalidation,
         LifecycleInvalidation::STYLE | LifecycleInvalidation::PAINT
     );
-    assert!(owner.GetStyleImpact().paint);
+    assert!(owner.GetDocument().Query().StyleImpact().paint);
     assert!(owner
         .GetDocument()
-        .StyleState()
-        .paint_style_nodes
-        .contains(&id));
+        .GetUpdate().NeedsPaint(id));
 }
 
 #[test]
 fn fonts_need_update_invalidates_style_and_layout() {
     let mut owner = DOM::new();
     let invalidation = owner.FontsNeedUpdate();
-    assert!(owner.GetStyleImpact().layout);
+    assert!(owner.GetDocument().Query().StyleImpact().layout);
     assert_eq!(
         invalidation,
         LifecycleInvalidation::STYLE | LifecycleInvalidation::LAYOUT
@@ -261,4 +260,53 @@ fn image_failure_invalidates_once() {
         dom::image_resource::ImageNotifyFailed(&mut owner, source),
         LifecycleInvalidation::NONE
     );
+}
+
+#[test]
+fn style_layout_and_paint_acknowledge_only_their_own_work() {
+    use dom::style_state::{StyleDependencies, StyleUpdateImpact, StyleUpdateStats};
+    let _heap = foundation::LayoutHeapScope::new();
+    let (owner, first, first_id) = connected_div();
+    let mut owner = owner.borrow_mut();
+    let doc = owner.GetDocumentMut();
+    let second = doc.CreateElementDefault(DOMNamespace::kHTML, "span".into());
+    doc.AppendChild(first, second);
+    let second_id = doc.Node(second).Id();
+    doc.DidApplyLayoutTree();
+    doc.DidCommitPaint();
+    let revision = doc.Query().GeometryRevision();
+
+    doc.SetResolvedStyle(first, Default::default());
+    doc.SetResolvedStyle(second, Default::default());
+    doc.ClearDirty(
+        StyleUpdateStats {
+            resolved_nodes: 2,
+            ..Default::default()
+        },
+        StyleUpdateImpact::LAYOUT,
+        Some(StyleDependencies {
+            counters: None,
+            reattach: [second_id].into(),
+        }),
+    );
+    assert!(!doc.Query().HasStyleChanges());
+    assert_eq!(doc.Query().StyleStats().resolved_nodes, 2);
+    assert_eq!(doc.Query().GeometryRevision(), revision.wrapping_add(1));
+    assert!(doc.GetUpdate().LayoutStyleNodes().eq([first_id, second_id]));
+
+    doc.DidApplyLocalLayout(&[first_id]);
+    doc.ClearDirty(Default::default(), Default::default(), None);
+    assert!(doc.GetUpdate().LayoutStyleNodes().eq([second_id]));
+    assert!(doc.GetUpdate().NeedsReattach(second_id));
+    assert!(doc.GetUpdate().NeedsPaint(first_id));
+    doc.DidApplyLayoutTree();
+    assert!(!doc.GetUpdate().HasPendingAttachment());
+    assert!(doc.GetUpdate().NeedsPaint(second_id));
+    assert!(doc.Query().StyleImpact().paint);
+
+    doc.InvalidateAllStyles();
+    doc.DidCommitPaint();
+    assert!(doc.Query().HasStyleChanges());
+    assert!(doc.Query().StyleImpact().IsEmpty());
+    assert_eq!(doc.GetUpdate().PaintNodes().len(), 0);
 }

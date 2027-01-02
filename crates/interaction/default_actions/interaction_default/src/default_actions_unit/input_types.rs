@@ -753,13 +753,11 @@ fn BuildEntries(
 impl form_data::IFormDataFrame for InputTypeContext<'_> {
     fn LayoutIsCurrent(&self) -> bool {
         let owner = self.document.borrow();
-        let style = owner.GetDocument().StyleState();
+        let document = owner.GetDocument();
         self.host.HasEditingGeometry()
-            && self.host.EditingGeometryRevision() == Some(owner.GetMeasurementGeometryRevision())
-            && !style.all_dirty
-            && style.changes.is_empty()
-            && style.geometry_input_nodes.is_empty()
-            && style.editing_input_nodes.is_empty()
+            && self.host.EditingGeometryRevision() == Some(document.Query().GeometryRevision())
+            && !document.Query().HasStyleChanges()
+            && !document.GetUpdate().HasGeometryInputs()
             && self.host.AssertEditingGeometryPrepared()
     }
 

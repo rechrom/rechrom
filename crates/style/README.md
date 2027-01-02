@@ -136,7 +136,10 @@ computes its style after releasing the element borrow and publishes it with
 
 Implement `IStyleDocument` on the tree. The optional
 [StyleDocumentContext](../dom/dom_node/src/style_document/context.rs)
-owns storage for one tree. Give the document node type `kDocument`.
+owns storage for one tree. Delegate `GetDirtyTraverser()` to
+`self.context.GetDirtyTraverser(self)` and acknowledge successful passes
+with `self.context.ClearDirty(stats, impact, dependencies)`.
+Give the document node type `kDocument`.
 Return its local index from `Root()`. Map each stable node ID to its local
 index for the `NodeId` edge and implement scoped HTML ID lookup in tree order.
 Return `self.context.StyleSheets(self.Root())` for reads and pass writes to

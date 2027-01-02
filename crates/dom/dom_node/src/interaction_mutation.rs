@@ -238,15 +238,7 @@ impl DOM {
                     document.InvalidateFocusStateStyle(node, has_layout);
                 }
             }
-            M::InvalidatePaint => {
-                document
-                    .StyleStateMut()
-                    .impact
-                    .Merge(crate::style_state::StyleUpdateImpact {
-                        paint: true,
-                        ..Default::default()
-                    })
-            }
+            M::InvalidatePaint => document.InvalidatePaint([]),
             M::RemoveFirstAutofocusCandidate => document.RemoveFirstAutofocusCandidate(),
             M::FinalizeAutofocus => document.FinalizeAutofocus(),
         }

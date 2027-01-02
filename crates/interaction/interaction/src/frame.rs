@@ -875,7 +875,7 @@ impl<'a> Interaction<'a> {
         editing_geometry: Option<interaction_editing::core::editing::editing_position_context::PreparedEditingGeometry<'frame>>,
     ) -> EventDispatcher<'a, 'frame> {
         let editing_geometry_revision =
-            editing_geometry.map(|_| document.borrow().GetMeasurementGeometryRevision());
+            editing_geometry.map(|_| document.borrow().GetDocument().Query().GeometryRevision());
         let turn = Rc::new(crate::event_dispatch_unit::dispatcher::DispatchTurn::new(
             self.script_invocation,
             self.listeners.clone(),

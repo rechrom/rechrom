@@ -1,3 +1,4 @@
+use dom::style_document::IStyleDocument as _;
 use font_engine::description::{
     EastAsianForm, EastAsianWidth, FontSizeAdjustMetric, FontVariantCaps, FontVariantPosition, LigaturesState,
     NumericFigure, NumericFraction, NumericSpacing, Ordinal, SlashedZero, VariantLigatures,
@@ -91,17 +92,17 @@ fn font_metric_completion_invalidates_only_metric_dependent_styles() {
     assert!(owner.GetDocument().GeneratedPseudoElementNamed(pseudo, "before").is_some());
     assert_eq!(owner.GetDocumentMut().InvalidateStylesForFontMetrics(), 2);
     assert_eq!(owner.GetDocumentMut().InvalidateStylesForFontMetrics(), 0);
-    let state = owner.GetDocument().StyleState();
-    assert_eq!(state.changes.len(), 2);
+    let state = owner.GetDocument().GetDirtyTraverser();
+    assert_eq!(state.Notifications().len(), 2);
     for node in [metric, pseudo] {
-        assert!(state.changes.contains(&dom::style_state::StyleChange::Node(node)));
+        assert!(state.Notifications().any(|change| change == &dom::style_state::StyleChange::Node(node)));
     }
-    assert!(state.sibling_sensitive_nodes.is_empty());
-    assert!(state.descendant_sensitive_nodes.is_empty());
+    assert!(state.SiblingSensitiveNodes().is_empty());
+    assert!(state.DescendantSensitiveNodes().is_empty());
 
     recalc(&mut owner);
     assert!(
-        owner.GetDocument().StyleState().stats.resolved_nodes <= 2,
+        owner.GetDocument().Query().StyleStats().resolved_nodes <= 2,
         "font metrics must not trigger a document-wide recalc"
     );
     assert!(std::sync::Arc::ptr_eq(

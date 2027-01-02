@@ -19,6 +19,39 @@ longer sits above Layout through `dom`. `layout_base` depends on
 Callers of the `Emit*` / `DetachLayoutTree` methods import
 `dom::DOMLayoutMutations`.
 
+## Document style and rendering updates
+
+The document owns style invalidations, resolved style metadata, outstanding
+layout work and frame paint work. Callers borrow two views from the live
+[Document](dom_node/src/persistent_document/updates.rs).
+
+```rust
+let tree = owner.GetDocument();
+let query = tree.Query();
+let impact = query.StyleImpact();
+let revision = query.GeometryRevision();
+let update = tree.GetUpdate();
+for id in update.LayoutStyleNodes() {
+    // Check this node against the resident layout tree.
+    let reattach = update.NeedsReattach(id);
+}
+```
+
+Reading either view leaves all work pending. The ID iterators borrow the
+document and preserve the source queue's order. Release the borrow before
+acknowledging work.
+
+| Consumer | Completion | Work preserved |
+| --- | --- | --- |
+| Style | `IStyleDocument::ClearDirty` publishes results after a successful pass. | Pending attachment, geometry and paint work survive another recalc. |
+| Layout | `DidApplyEditingInputs` acknowledges editing metadata. `DidApplyLocalLayout` accepts a slice of applied IDs. `DidApplyLayoutTree` finishes attachment and geometry. | Rejected IDs remain available for a broader attachment. Synchronous layout preserves frame paint work. |
+| Paint | `DidCommitPaint` retires frame impact, paint clients and completed attachment work. | New style invalidations and outstanding geometry and editing inputs remain visible. |
+
+Style algorithms use `IStyleDocument::Query(tree, index)` for node facts and
+`GetDirtyTraverser()` for invalidation. On a concrete Document, `Query()`
+reads document-wide facts. Layout resolves counters through
+`tree.Query().FindCounterStyle(scope, name)`.
+
 ## Node construction
 
 `PersistentDocument::AllocateNode` assigns identity, stores the node and its

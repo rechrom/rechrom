@@ -348,11 +348,10 @@ impl FrameHost for FrameViewHost {
             .fold(0u64, u64::wrapping_add);
         let cursor_cache_key = {
             let dom_document = dom_ref.GetDocument();
-            let style_state = dom_document.StyleState();
+            let query = dom_document.Query();
             let clean = !page.widget.NeedsBeginMainFrame()
-                && !style_state.all_dirty
-                && style_state.changes.is_empty()
-                && style_state.dirty_style_elements.is_empty()
+                && !query.HasStyleChanges()
+                && !query.HasDirtyStyleElements()
                 && page.FrameStyleAndImpactClean(&doc)
                 && page.AllFramesPaintClean();
             if clean {

@@ -150,6 +150,7 @@ fn constructed_stylesheet_adoption_has_explicit_document_and_shadow_scope_owners
 }
 
 mod active_style_sheet_order {
+    use dom::style_document::IStyleDocument as _;
     use super::*;
     use dom::persistent_document::PersistentDocument;
 
@@ -159,6 +160,22 @@ mod active_style_sheet_order {
         let identity = sheet.Identity();
         document.AppendStyleSheet(sheet);
         identity
+    }
+
+    // Node::moveBefore keeps the existing CSSStyleSheet. A normal remove
+    // followed by insertion goes through the owner parsing path again.
+    fn move_before(document: &mut PersistentDocument, parent: usize, child: usize, before: usize) {
+        let _scope = document.EnterStatePreservingAtomicMove();
+        document.InsertBefore(parent, child, before);
+    }
+
+    fn reparse_style(document: &mut PersistentDocument, node: usize, previous: u64) -> u64 {
+        let id = document.Node(node).Id();
+        assert!(document.Query().NeedsStyleSheetParsing(id));
+        let replacement = append_owned_sheet(document, node);
+        assert_ne!(replacement, previous);
+        assert!(!document.Query().NeedsStyleSheetParsing(id));
+        replacement
     }
 
     fn identities(document: &PersistentDocument, scope: usize) -> Vec<u64> {
@@ -189,19 +206,10 @@ mod active_style_sheet_order {
                 ..Default::default()
             };
             document.SetAttribute(style_node, attribute.clone());
-            assert!(document
-                .StyleState()
-                .dirty_style_elements
-                .contains(&owner_id));
+            assert!(document.Query().IsStyleElementDirty(owner_id));
             append_owned_sheet(document, style_node);
-            assert!(document
-                .StyleState()
-                .parsed_style_elements
-                .contains(&owner_id));
-            assert!(!document
-                .StyleState()
-                .dirty_style_elements
-                .contains(&owner_id));
+            assert!(!document.Query().NeedsStyleSheetParsing(owner_id));
+            assert!(!document.Query().IsStyleElementDirty(owner_id));
 
             // Equal writes and attributes outside the HTML owner contract do
             // not trigger another stylesheet parse.
@@ -211,10 +219,7 @@ mod active_style_sheet_order {
             namespaced.namespace_uri = "urn:test".into();
             document.SetAttribute(style_node, namespaced);
             document.RemoveAttribute(style_node, name, "urn:test");
-            assert!(!document
-                .StyleState()
-                .dirty_style_elements
-                .contains(&owner_id));
+            assert!(!document.Query().IsStyleElementDirty(owner_id));
 
             document.SetAttribute(
                 style_node,
@@ -223,22 +228,13 @@ mod active_style_sheet_order {
                     ..attribute
                 },
             );
-            assert!(document
-                .StyleState()
-                .dirty_style_elements
-                .contains(&owner_id));
+            assert!(document.Query().IsStyleElementDirty(owner_id));
             append_owned_sheet(document, style_node);
             document.RemoveAttributeDefault(style_node, name);
-            assert!(document
-                .StyleState()
-                .dirty_style_elements
-                .contains(&owner_id));
+            assert!(document.Query().IsStyleElementDirty(owner_id));
             append_owned_sheet(document, style_node);
             document.RemoveAttributeDefault(style_node, name);
-            assert!(!document
-                .StyleState()
-                .dirty_style_elements
-                .contains(&owner_id));
+            assert!(!document.Query().IsStyleElementDirty(owner_id));
         }
     }
 
@@ -264,17 +260,19 @@ mod active_style_sheet_order {
         let first_id = append_owned_sheet(document, first);
         assert_eq!(identities(document, root), [first_id, link_id, last_id]);
 
-        let revision = document.StyleState().sheet_revision;
-        document.InsertBefore(root, last_group, first_group);
-        assert!(document.StyleState().sheet_revision > revision);
+        let revision = document.GetDirtyTraverser().SheetRevision();
+        move_before(document, root, last_group, first_group);
+        assert!(document.GetDirtyTraverser().SheetRevision() > revision);
         assert_eq!(identities(document, root), [last_id, first_id, link_id]);
 
-        document.InsertBefore(first_group, link, first);
+        move_before(document, first_group, link, first);
         assert_eq!(identities(document, root), [last_id, link_id, first_id]);
         document.Remove(last_group);
         assert_eq!(identities(document, root), [link_id, first_id]);
         document.AppendChild(root, last_group);
-        assert_eq!(identities(document, root), [link_id, first_id, last_id]);
+        assert_eq!(identities(document, root), [link_id, first_id]);
+        let replacement = reparse_style(document, last, last_id);
+        assert_eq!(identities(document, root), [link_id, first_id, replacement]);
     }
 
     #[test]
@@ -316,7 +314,7 @@ mod active_style_sheet_order {
                 adopted_last,
             ]
         );
-        document.InsertBefore(root, last, first);
+        move_before(document, root, last, first);
         assert_eq!(
             identities(document, root),
             [
@@ -354,10 +352,12 @@ mod active_style_sheet_order {
         assert_eq!(identities(document, shadow), [first_id, last_id, adopted]);
         assert!(identities(document, root).is_empty());
 
-        document.InsertBefore(shadow, last, first);
+        move_before(document, shadow, last, first);
         assert_eq!(identities(document, shadow), [last_id, first_id, adopted]);
         document.AppendChild(root, first);
         assert_eq!(identities(document, shadow), [last_id, adopted]);
+        assert!(identities(document, root).is_empty());
+        let first_id = reparse_style(document, first, first_id);
         assert_eq!(identities(document, root), [first_id]);
         document.Remove(host);
         assert_eq!(

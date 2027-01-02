@@ -5,7 +5,7 @@
 use crate::persistent_document::ResolvedNodeStyle;
 use crate::persistent_document::ResolvedStyleResources;
 pub use crate::persistent_document::StyleDirtyFlags;
-use crate::style_state::{StyleDependencies, StyleState, StyleUpdateImpact, StyleUpdateStats};
+use crate::style_state::{StyleDependencies, StyleUpdateImpact, StyleUpdateStats};
 pub use crate::style_state::{StyleDirtyNode, StyleDirtyTraverser};
 use crate::Document;
 use foundation::Persistent;
@@ -297,7 +297,7 @@ impl IStyleDocument for Document {
 
     #[inline]
     fn GetDirtyTraverser(&self) -> StyleDirtyTraverser<'_> {
-        self.StyleState().DirtyTraverser(self)
+        self.StyleDirtyTraverser()
     }
 
     fn InvalidateStyle(&mut self, cause: StyleInvalidationScope) {
@@ -323,8 +323,7 @@ impl IStyleDocument for Document {
         impact: StyleUpdateImpact,
         dependencies: Option<StyleDependencies>,
     ) {
-        self.StyleStateMut()
-            .FinishStyleUpdate(stats, impact, dependencies);
+        self.FinishStyleUpdate(stats, impact, dependencies);
     }
 
     fn SetStyleSheet(&mut self, update: StyleSheetUpdate<'_>) {
@@ -558,7 +557,7 @@ impl IStyleDocument for crate::DOM {
         self.GetDocument().Traverse(index, relation)
     }
     fn Query(&self, index: usize) -> StyleNodeView<'_> {
-        self.GetDocument().Query(index)
+        IStyleDocument::Query(self.GetDocument(), index)
     }
     fn SetComputedStyle(
         &mut self,

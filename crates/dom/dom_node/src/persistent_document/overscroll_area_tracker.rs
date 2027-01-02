@@ -240,7 +240,7 @@ impl PersistentDocument {
         // SetNeedsReattachLayoutTree on the original container, even when
         // no ComputedStyle value changed. Geometry queries must not reuse the
         // old attachment while these source pseudo children are pending.
-        self.style_state
+        self.layout_updates
             .layout_reattach_nodes
             .insert(self.arena[container].id);
         self.MarkOverscrollPseudoUpdate(container);
@@ -250,11 +250,11 @@ impl PersistentDocument {
             return;
         }
         self.RecordLayoutInputChange(node);
-        self.style_state
+        self.paint_updates
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::TREE);
-        self.style_state.measurement_geometry_revision = self
-            .style_state
+        self.layout_updates.measurement_geometry_revision = self
+            .layout_updates
             .measurement_geometry_revision
             .wrapping_add(1);
     }

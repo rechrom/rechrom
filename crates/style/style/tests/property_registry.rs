@@ -65,7 +65,7 @@ fn registered_custom_properties_apply_inherits_initial_invalid_and_dependency_fa
     let version = engine.PropertyRegistry().Version();
     update(&mut engine, &mut owner, 800.);
     assert_eq!(engine.PropertyRegistry().Version(), version);
-    assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 0);
+    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 0);
 }
 #[test]
 fn registered_font_relative_values_compute_before_inheritance_and_initial_units_are_absolute() {
@@ -249,7 +249,7 @@ fn viewport_variable_change_preserves_registered_inheritance_and_skips_unrelated
     assert_eq!(width(&owner, "child"), 32.);
     assert_eq!(width(&owner, "local"), 11.);
     assert_eq!(width(&owner, "typed"), 23.);
-    let stats = &owner.GetDocument().StyleState().stats;
+    let stats = &owner.GetDocument().Query().StyleStats();
     assert!(stats.resolved_nodes < 6, "{stats:?}");
     update(&mut engine, &mut owner, 400.);
     assert_eq!(width(&owner, "typed"), 44.);

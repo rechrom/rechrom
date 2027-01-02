@@ -319,7 +319,7 @@ impl PersistentDocument {
         }
         let node_id = self.arena[node].id;
         if self.RecordLayoutGeometryChange(node) {
-            self.style_state.geometry_input_nodes.insert(node_id);
+            self.layout_updates.geometry_input_nodes.insert(node_id);
             return true;
         }
         false

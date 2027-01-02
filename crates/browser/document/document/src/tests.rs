@@ -97,7 +97,7 @@ fn tree_mutation_invalidates_geometry_and_routes_subtree_discovery() {
         })
         .unwrap();
     assert_eq!(moved.invalidation.layout, true);
-    let geometry = engine.borrow().GetMeasurementGeometryRevision();
+    let geometry = engine.borrow().GetDocument().Query().GeometryRevision();
     let detached = engine
         .ApplyDOMMutation(&DOMMutation {
             mutation_type: DOMMutationType::kSetTextContent,
@@ -108,7 +108,7 @@ fn tree_mutation_invalidates_geometry_and_routes_subtree_discovery() {
         .unwrap();
     assert!(!detached.invalidation.style);
     assert!(!detached.invalidation.layout);
-    assert_eq!(engine.borrow().GetMeasurementGeometryRevision(), geometry);
+    assert_eq!(engine.borrow().GetDocument().Query().GeometryRevision(), geometry);
     let attached = engine
         .ApplyDOMMutation(&DOMMutation {
             mutation_type: DOMMutationType::kAppendChild,
@@ -119,7 +119,7 @@ fn tree_mutation_invalidates_geometry_and_routes_subtree_discovery() {
         .unwrap();
     assert_eq!(attached.invalidation.style, true);
     assert_eq!(attached.invalidation.layout, true);
-    assert!(engine.borrow().GetMeasurementGeometryRevision() > geometry);
+    assert!(engine.borrow().GetDocument().Query().GeometryRevision() > geometry);
     // A style element has no layout subtree. Its CSS invalidation still
     // reaches StyleEngine; Document must preserve query geometry meanwhile.
     let (sheet_id, option_id) = {
@@ -136,10 +136,10 @@ fn tree_mutation_invalidates_geometry_and_routes_subtree_discovery() {
             select,
             dom::persistent_document::ResolvedNodeStyle::default(),
         );
-        tree.StyleStateMut().all_dirty = false;
+        dom::style_document::IStyleDocument::ClearDirty(tree, Default::default(), Default::default(), None);
         (tree.Node(sheet).Id(), tree.Node(option).Id())
     };
-    let geometry = engine.borrow().GetMeasurementGeometryRevision();
+    let geometry = engine.borrow().GetDocument().Query().GeometryRevision();
     let stylesheet = engine
         .ApplyDOMMutation(&DOMMutation {
             mutation_type: DOMMutationType::kSetTextContent,
@@ -150,7 +150,7 @@ fn tree_mutation_invalidates_geometry_and_routes_subtree_discovery() {
         .unwrap();
     assert_eq!(stylesheet.invalidation.style, true);
     assert!(!stylesheet.invalidation.layout);
-    assert_eq!(engine.borrow().GetMeasurementGeometryRevision(), geometry);
+    assert_eq!(engine.borrow().GetDocument().Query().GeometryRevision(), geometry);
     // Option text also feeds a rendered select even without option style.
     let option = engine
         .ApplyDOMMutation(&DOMMutation {
@@ -161,14 +161,14 @@ fn tree_mutation_invalidates_geometry_and_routes_subtree_discovery() {
         })
         .unwrap();
     assert_eq!(option.invalidation.layout, true);
-    assert!(engine.borrow().GetMeasurementGeometryRevision() > geometry);
+    assert!(engine.borrow().GetDocument().Query().GeometryRevision() > geometry);
     let textarea_id = {
         let mut owner = engine.borrow_mut();
         let tree = owner.GetDocumentMut();
         let textarea = tree.CreateElementDefault(DOMNamespace::kHTML, "textarea".into());
         let root = tree.Root();
         tree.AppendChild(root, textarea);
-        tree.StyleStateMut().all_dirty = true;
+        tree.InvalidateAllStyles();
         tree.Node(textarea).Id()
     };
     let value = DOMMutation {
@@ -181,9 +181,9 @@ fn tree_mutation_invalidates_geometry_and_routes_subtree_discovery() {
         engine.ApplyDOMMutation(&value).unwrap().invalidation.layout,
         true
     );
-    let geometry = engine.borrow().GetMeasurementGeometryRevision();
+    let geometry = engine.borrow().GetDocument().Query().GeometryRevision();
     assert!(!engine.ApplyDOMMutation(&value).unwrap().invalidation.layout);
-    assert_eq!(engine.borrow().GetMeasurementGeometryRevision(), geometry);
+    assert_eq!(engine.borrow().GetDocument().Query().GeometryRevision(), geometry);
     let changed = DOMMutation {
         value: "different value".into(),
         ..value
@@ -196,7 +196,7 @@ fn tree_mutation_invalidates_geometry_and_routes_subtree_discovery() {
             .layout,
         true
     );
-    assert!(engine.borrow().GetMeasurementGeometryRevision() > geometry);
+    assert!(engine.borrow().GetDocument().Query().GeometryRevision() > geometry);
 }
 
 #[test]

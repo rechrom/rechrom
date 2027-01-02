@@ -125,7 +125,7 @@ impl StyleDirtyFlags {
     #[inline]
     pub(crate) fn MarkInvalidation(
         &self,
-        state: &crate::style_state::StyleState,
+        state: &crate::style_state::StyleInputs,
         index: usize,
         descendant: bool,
     ) {
@@ -140,7 +140,7 @@ impl StyleDirtyFlags {
     #[inline]
     pub(crate) fn RequestRecalc(
         &self,
-        state: &crate::style_state::StyleState,
+        state: &crate::style_state::StyleInputs,
         index: usize,
         change: StyleChangeType,
     ) {
@@ -151,7 +151,7 @@ impl StyleDirtyFlags {
     }
 
     #[inline]
-    fn SetNodeStyleFlags(&self, state: &crate::style_state::StyleState, index: usize, flags: u8) {
+    fn SetNodeStyleFlags(&self, state: &crate::style_state::StyleInputs, index: usize, flags: u8) {
         if self.0.get() & !RECALC_MASK == 0 && flags & !RECALC_MASK != 0 {
             state.style_flag_nodes.borrow_mut().push(index);
         }

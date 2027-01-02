@@ -185,7 +185,7 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
     let Some((refresh_cull_rect, all_resident)) = admission else {
         return ScrollLayoutResult::Refused(ScrollLayoutFallback::NoResidentResult);
     };
-    let style_impact = owner.GetDocument().StyleState().impact;
+    let style_impact = owner.GetDocument().Query().StyleImpact();
     if style_impact.layout || style_impact.reattach {
         return ScrollLayoutResult::Refused(ScrollLayoutFallback::LayoutStyleImpact);
     }
@@ -591,7 +591,7 @@ mod layout_tests {
                 &UserInteractionState::default(),
                 &cs,
             );
-            owner.GetDocumentMut().StyleStateMut().impact = Default::default();
+            owner.DidCommitPaint();
             let index = dom_id(&owner, "s");
             let id = owner.GetDocument().Node(index).Id();
             let origin = fragment(&fragments, id).paint.LastCullRectUpdateScrollPosition();
@@ -628,7 +628,7 @@ mod layout_tests {
             // With nothing pending, Document::UpdateStyleAndLayoutTree
             // attaches nothing; request the whole-document AttachLayoutTree
             // so Layout reconciles the unchanged DOM against its tree.
-            owner.GetDocumentMut().StyleStateMut().layout_inputs_require_tree = true;
+            owner.InvalidateLayout();
             let same_root =
                 crate::test_thread::BuildDOMProjection(&mut owner, &interaction, &mut engine);
             assert_eq!(root, same_root);
@@ -696,7 +696,7 @@ mod layout_tests {
             drop(_lease);
             drop(heap);
             let first = engine.WithPaintInput(|input| input.Handle().clone()).unwrap();
-            owner.GetDocumentMut().StyleStateMut().impact = Default::default();
+            owner.DidCommitPaint();
 
             assert!(!LayoutDocumentWithEngineAtStage(
                 &mut engine,
@@ -729,7 +729,7 @@ mod layout_tests {
                 &UserInteractionState::default(),
                 &cs,
             );
-            owner.GetDocumentMut().StyleStateMut().impact = Default::default();
+            owner.DidCommitPaint();
             let index = dom_id(&owner, "s");
             let id = owner.GetDocument().Node(index).Id();
 
@@ -802,7 +802,7 @@ mod layout_tests {
                     &UserInteractionState::default(),
                     &cs,
                 );
-                owner.GetDocumentMut().StyleStateMut().impact = Default::default();
+                owner.DidCommitPaint();
                 let index = dom_id(&owner, "s");
                 let id = owner.GetDocument().Node(index).Id();
                 let offset = Offset { x: 0.0, y: 10.0 };
@@ -884,7 +884,7 @@ mod layout_tests {
                                 &cs,
                             );
                         } else {
-                            owner.GetDocumentMut().StyleStateMut().impact = Default::default();
+                            owner.DidCommitPaint();
                             assert!(LayoutPersistentScrollDocument(
                                 &mut engine,
                                 &mut owner,
@@ -1044,7 +1044,7 @@ mod layout_tests {
             );
             let a = dom_id(&owner, "a");
             for color in ["red", "transparent"] {
-                owner.GetDocumentMut().StyleStateMut().impact = Default::default();
+                owner.DidCommitPaint();
                 owner.GetDocumentMut().SetAttribute(
                     a,
                     DOMAttribute {
@@ -1059,7 +1059,7 @@ mod layout_tests {
                 // box-fragment need is Layout's own decision in
                 // LayoutInline::StyleDidChange -> UpdateShouldCreateBoxFragment
                 // (layout_inline.cc), checked by the pixels below.
-                let impact = owner.GetDocument().StyleState().impact;
+                let impact = owner.GetDocument().Query().StyleImpact();
                 assert!(impact.paint || impact.layout);
                 LayoutPersistentDocument(
                     &mut engine,
@@ -1119,7 +1119,7 @@ mod layout_tests {
             // With nothing pending, Document::UpdateStyleAndLayoutTree
             // attaches nothing; request the whole-document AttachLayoutTree
             // so Layout reconciles the unchanged DOM against its tree.
-            owner.GetDocumentMut().StyleStateMut().layout_inputs_require_tree = true;
+            owner.InvalidateLayout();
             let root_again = crate::test_thread::BuildDOMProjection(
                 &mut owner,
                 &UserInteractionState::default(),

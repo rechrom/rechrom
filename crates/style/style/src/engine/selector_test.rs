@@ -390,7 +390,7 @@ fn canonical_candidate_signatures_preserve_cascade_and_diagnostic_fallbacks() {
     attribute(&mut owner, root, "class", "unrelated");
     update(&mut engine, &mut owner);
     assert_eq!(style(&owner, target).Width().Pixels(), 20.);
-    assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 1);
+    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 1);
 
     // Global-to-ordinary transitions must not upgrade an unresolved empty
     // signature. This also covers inactive/global rules outside AllRuleData.
@@ -542,7 +542,7 @@ fn canonical_candidate_signatures_preserve_cascade_and_diagnostic_fallbacks() {
     engine.UpdateWith(&mut owner, &media(), &ua).unwrap();
     assert_eq!(style(&owner, target).Width().Pixels(), 20.);
     assert_eq!(style(&owner, target).Height().Pixels(), 5.);
-    assert!(owner.GetDocument().StyleState().stats.resolved_nodes >= 2);
+    assert!(owner.GetDocument().Query().StyleStats().resolved_nodes >= 2);
     // Conditional probes retain the old diagnostic path and multiplicity.
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS("@scope (.scope::before){.hit{width:21px}} @container style(--x: var(--y)){.hit{height:1px}}"));
     engine.UpdateWith(&mut owner, &media(), &ua).unwrap();
@@ -783,10 +783,10 @@ fn standalone_host_recalculates_without_a_browser_document() {
             self.scrollbar_dependencies.insert(i);
         }
         fn GetDirtyTraverser(&self) -> dom::style_document::StyleDirtyTraverser<'_> {
-            self.context.changes.DirtyTraverser(self)
+            self.context.GetDirtyTraverser(self)
         }
         fn ClearDirty(&mut self, stats: StyleUpdateStats, impact: StyleUpdateImpact, dependencies: Option<dom::style_state::StyleDependencies>) {
-            self.context.changes.FinishStyleUpdate(stats, impact, dependencies);
+            self.context.ClearDirty(stats, impact, dependencies);
         }
         fn InvalidateStyle(&mut self, _: StyleInvalidationScope) {
             self.context.InvalidateAllStyles();
@@ -1037,12 +1037,11 @@ fn full_dirty_traversal_is_lazy_and_style_ack_preserves_downstream_work() {
     assert!(elements.contains(&index));
     assert!(!elements.contains(&orphan));
     assert!(elements.iter().all(|&i| tree.ElementHandle(i).is_some()));
-    tree.StyleStateMut().layout_style_nodes.insert(id);
-    tree.StyleStateMut().paint_style_nodes.insert(id);
+    tree.SetResolvedStyleWithImpact(index, Default::default(), dom::style_state::StyleUpdateImpact::TREE);
     tree.ClearDirty(Default::default(), Default::default(), None);
     assert_eq!(tree.GetDirtyTraverser().into_iter().count(), 0);
-    assert!(tree.StyleState().layout_style_nodes.contains(&id));
-    assert!(tree.StyleState().paint_style_nodes.contains(&id));
+    assert!(tree.GetUpdate().HasLayoutStyle(id));
+    assert!(tree.GetUpdate().NeedsPaint(id));
 }
 
 #[test]

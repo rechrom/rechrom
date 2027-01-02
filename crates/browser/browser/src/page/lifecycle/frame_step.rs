@@ -459,7 +459,7 @@ impl LocalFrame {
         trace.set("pending_scrolls", doc.document.PendingScrollUpdateCount() as f64);
         let document::PendingScrollUpdates { updates: scrollers, compositor_owned } =
             doc.document.TakePendingScrollUpdates();
-        let style_impact = doc.document.borrow().GetStyleImpact();
+        let style_impact = doc.document.borrow().GetDocument().Query().StyleImpact();
         // The offsets sit on their areas: a layout covers them.
         let relayout = || {
             doc.document.borrow_mut().InvalidateLayoutGeometry();
@@ -541,14 +541,14 @@ impl LocalFrame {
         let owner = doc.document.borrow();
         let document = owner.GetDocument();
         if document.Lifecycle().GetState() < LifecycleState::LayoutClean
-            || document.HasPendingGeometryInputs()
+            || document.GetUpdate().HasGeometryInputs()
         {
             return false;
         }
         match purpose {
             LayoutUpdateKind::Layout => true,
             LayoutUpdateKind::Paint => {
-                owner.GetStyleImpact().IsEmpty() && HasPaintReadyLayoutResult(doc)
+                document.Query().StyleImpact().IsEmpty() && HasPaintReadyLayoutResult(doc)
             }
         }
     }
@@ -842,7 +842,7 @@ impl LocalFrame {
         if !self.IsLocalRoot() {
             return false;
         }
-        let impact = doc.document.borrow().GetStyleImpact();
+        let impact = doc.document.borrow().GetDocument().Query().StyleImpact();
         if !impact.paint || impact.layout || impact.reattach {
             return false;
         }

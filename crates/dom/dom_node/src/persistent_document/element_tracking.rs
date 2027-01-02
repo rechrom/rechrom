@@ -113,10 +113,10 @@ impl PersistentDocument {
     /// element is delivered as element state its LayoutObject reads
     /// (LayoutTreeUpdate::UpdateFromElement), not as a SetStyle.
     fn ScheduleElementTrackingUpdate(&mut self, node_id: u64) {
-        self.style_state.paint_style_nodes.insert(node_id);
-        self.style_state.geometry_input_nodes.insert(node_id);
-        self.style_state.paint_style_requires_export = true;
-        self.style_state
+        self.paint_updates.paint_style_nodes.insert(node_id);
+        self.layout_updates.geometry_input_nodes.insert(node_id);
+        self.paint_updates.paint_style_requires_export = true;
+        self.paint_updates
             .impact
             .Merge(crate::style_state::StyleUpdateImpact {
                 paint: true,
@@ -175,11 +175,11 @@ mod tests {
         let id = doc.Node(node).Id();
         assert!(doc.SetTrackedElementSubRect(id, rect(5)));
         assert!(doc.SetRegionCaptureCropId(id, [8, 9]));
-        assert!(doc.style_state.paint_style_nodes.remove(&id));
-        assert!(doc.style_state.geometry_input_nodes.remove(&id));
+        assert!(doc.paint_updates.paint_style_nodes.remove(&id));
+        assert!(doc.layout_updates.geometry_input_nodes.remove(&id));
         assert!(doc.ClearTrackedElementSubRect(id, 5));
-        assert!(doc.style_state.paint_style_nodes.contains(&id));
-        assert!(doc.style_state.geometry_input_nodes.contains(&id));
+        assert!(doc.paint_updates.paint_style_nodes.contains(&id));
+        assert!(doc.layout_updates.geometry_input_nodes.contains(&id));
         assert_eq!(doc.Node(node).RegionCaptureCropId(), Some([8, 9]));
         assert!(doc.Node(node).TrackedElementSubRects().is_empty());
     }

@@ -98,8 +98,9 @@ that point, including definitions in enclosing tree scopes.
 - Handle `PseudoContent::Counter` in exhaustive matches. An inline factory
   must forward `LayoutObjectCreation::counter` for document content as
   well as page margins.
-- Code that initializes `StyleState` directly must provide `counter_styles`.
-  Start with `None` until the document has computed author definitions.
+- Style publishes counter definitions through `StyleDependencies` on a
+  successful pass. Layout calls `document.Query().FindCounterStyle(scope, name)`.
+  A pass without new dependencies preserves the previous definitions.
 - Pass a `StyleRequest` to `CollectShadowRuleMatchesInto`. A custom
   `match_result::TreeScope` supplies its arena root through `RootNode`.
   The default represents the document.

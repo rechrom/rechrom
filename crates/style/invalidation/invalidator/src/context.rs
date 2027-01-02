@@ -53,7 +53,7 @@ impl<'a> StyleInvalidationContext<'a> {
         }
     }
 
-    /// Includes the pending DOM changes recorded in Document::StyleState.
+    /// Includes the pending DOM changes recorded by the document.
     pub fn GetDocument(&self) -> &'a StyleDocument {
         self.request.document
     }

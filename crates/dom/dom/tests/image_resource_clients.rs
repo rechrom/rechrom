@@ -32,7 +32,7 @@ fn replaced_image_client_tracks_the_current_resource_binding() {
             ..Default::default()
         },
     );
-    document.StyleStateMut().geometry_input_nodes.clear();
+    document.DidApplyLayoutTree();
 
     document.SetImageResourceContentDPR(1, Some(2.0));
     document.SetImageResource(
@@ -44,10 +44,7 @@ fn replaced_image_client_tracks_the_current_resource_binding() {
             ..Default::default()
         },
     );
-    assert!(!document
-        .StyleState()
-        .geometry_input_nodes
-        .contains(&image_id));
+    assert!(!document.GetUpdate().HasGeometry(image_id));
     assert!(!document.IsUseCounted(WebFeature::kClientHintsContentDPR));
 
     document.SetImageResourceContentDPR(2, Some(4.0));
@@ -60,10 +57,7 @@ fn replaced_image_client_tracks_the_current_resource_binding() {
             ..Default::default()
         },
     );
-    assert!(document
-        .StyleState()
-        .geometry_input_nodes
-        .contains(&image_id));
+    assert!(document.GetUpdate().HasGeometry(image_id));
     assert!(document.IsUseCounted(WebFeature::kClientHintsContentDPR));
 }
 

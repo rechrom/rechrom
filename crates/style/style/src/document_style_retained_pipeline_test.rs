@@ -1,3 +1,4 @@
+use dom::style_document::IStyleDocument as _;
 use crate::{media_queries::MediaValuesCachedData, ParseCSS, ParseUserAgentCSS, StyleEngine};
 use dom::persistent_document::{DOMAttribute, DOMNamespace, DOMShadowRootMode};
 use foundation::{TextDirection};
@@ -102,7 +103,7 @@ fn viewport_resize_retains_unaffected_styles_until_media_result_changes() {
         &retained_style,
         &owner.GetDocument().ResolvedStyleHandle(retained).unwrap()
     ));
-    assert!(owner.GetDocument().StyleState().stats.resolved_nodes < 3);
+    assert!(owner.GetDocument().Query().StyleStats().resolved_nodes < 3);
 
     engine.UpdateWith(&mut owner, &media(400.0), &[]).unwrap();
     assert_eq!(engine.TranslatedRuleShadowStats().rule_sets_built, 1);
@@ -121,7 +122,7 @@ fn viewport_resize_retains_unaffected_styles_until_media_result_changes() {
         &retained_style,
         &owner.GetDocument().ResolvedStyleHandle(retained).unwrap()
     ));
-    let resolved = owner.GetDocument().StyleState().stats.resolved_nodes;
+    let resolved = owner.GetDocument().Query().StyleStats().resolved_nodes;
     assert!(
         resolved <= 3,
         "resolved {resolved} nodes across one media-query change"
@@ -192,7 +193,7 @@ fn shadow_media_breakpoint_does_not_recalc_unrelated_document_scope() {
         &unrelated_style,
         &owner.GetDocument().ResolvedStyleHandle(unrelated).unwrap()
     ));
-    let resolved = owner.GetDocument().StyleState().stats.resolved_nodes;
+    let resolved = owner.GetDocument().Query().StyleStats().resolved_nodes;
     assert!(
         resolved <= 3,
         "resolved {resolved} nodes for one shadow-scope media change"
@@ -229,7 +230,7 @@ fn media_breakpoint_does_not_recalc_unrelated_matches_from_the_same_sheet() {
     }
     .Width()
     .IsAuto());
-    let resolved = owner.GetDocument().StyleState().stats.resolved_nodes;
+    let resolved = owner.GetDocument().Query().StyleStats().resolved_nodes;
     assert!(
         resolved <= 2,
         "resolved {resolved} nodes for one breakpoint selector"
@@ -320,7 +321,7 @@ fn retained_directionality_drives_presentational_hints_and_flat_tree_auto() {
         owner.GetDocument().CachedDirectionality(probe),
         TextDirection::kLtr
     );
-    assert!(!owner.GetDocument().StyleState().changes.iter().any(|change| matches!(change,
+    assert!(!owner.GetDocument().GetDirtyTraverser().Notifications().any(|change| matches!(change,
         dom::style_state::StyleChange::Node(index) | dom::style_state::StyleChange::Directionality(index) if *index == probe)));
     for element in [rtl, inherited, host, shadow_inherited] {
         assert_eq!(
@@ -1864,19 +1865,18 @@ fn detached_preparation_does_not_queue_document_invalidation_and_attaches_curren
                 ..Default::default()
             },
         );
-        let state = document.StyleState();
-        assert!(state.changes.is_empty());
-        assert!(state.attribute_changes.is_empty());
-        assert!(state.sibling_sensitive_nodes.is_empty());
-        assert!(state.descendant_sensitive_nodes.is_empty());
-        assert!(state.non_append_children.is_empty());
-        assert!(state.append_only_children.is_empty());
-        assert!(state.child_change_boundaries.is_empty());
-        assert!(state.inserted_style_subtrees.is_empty());
+        let state = document.GetDirtyTraverser();
+        assert!(!state.HasNodeChanges());
+        assert!(state.AttributeChanges().is_empty());
+        assert!(state.SiblingSensitiveNodes().is_empty());
+        assert!(state.DescendantSensitiveNodes().is_empty());
+        assert!(!state.HasChildListChanges());
+        assert!(state.ChildChangeBoundaries().is_empty());
+        assert!(state.InsertedStyleSubtrees().is_empty());
         (root, shadow_child)
     };
     engine.UpdateWith(&mut owner, &media(800.0), &[]).unwrap();
-    assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 0);
+    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 0);
     let first = owner.GetDocument().Node(prepared.0).Children()[0];
     owner.GetDocumentMut().AppendChild(host, prepared.0);
     engine.UpdateWith(&mut owner, &media(800.0), &[]).unwrap();

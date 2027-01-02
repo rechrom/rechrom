@@ -239,7 +239,7 @@ impl PersistentDocument {
         }
         // Carries Document::ScheduleLayoutTreeUpdateIfNeeded across the DOM
         // boundary. No transition is completed or top-layer element removed.
-        self.style_state
+        self.paint_updates
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
     }
@@ -286,8 +286,8 @@ impl PersistentDocument {
             }
         }
         self.RequireLayoutTree("PopupTopLayer");
-        self.style_state.measurement_geometry_revision = self
-            .style_state
+        self.layout_updates.measurement_geometry_revision = self
+            .layout_updates
             .measurement_geometry_revision
             .wrapping_add(1);
     }

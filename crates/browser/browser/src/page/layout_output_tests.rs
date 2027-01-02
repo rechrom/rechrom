@@ -97,10 +97,8 @@ fn styles_resolved(state: &PageState) -> bool {
     let main = main_document(&state);
     let owner = main.document.borrow();
     let document = owner.GetDocument();
-    let pending = document.StyleState();
     document.Lifecycle().GetState() >= dom::document_lifecycle::LifecycleState::StyleClean
-        && !pending.all_dirty
-        && pending.changes.is_empty()
+        && !document.Query().HasStyleChanges()
 }
 fn geometry(state: &PageState, id: u64) -> Vec<PaintRect> {
     update_style_and_layout(state);
@@ -1795,14 +1793,13 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
             !styles_resolved(&state),
             "web-font completion must recompute font-relative ch/ex/cap/ic lengths"
         );
-        assert!(main_document(&state).document.borrow().GetStyleImpact().layout);
+        assert!(main_document(&state).document.borrow().GetDocument().Query().StyleImpact().layout);
         assert!(
             !main_document(&state)
                 .document
                 .borrow()
                 .GetDocument()
-                .StyleState()
-                .layout_inputs_require_tree,
+                .GetUpdate().RequiresTree(),
             "font completion invalidates text geometry without rebuilding the resident tree"
         );
         let _ = geometry(&state, node);

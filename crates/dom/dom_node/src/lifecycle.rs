@@ -1,22 +1,12 @@
 #![allow(non_snake_case)]
 
-use crate::{style_state::StyleUpdateImpact, DOM};
+use crate::DOM;
 use cssom::CSSDeclaration;
 use paint_input_types::layout_input::TrackedElementSubRect;
 
 /// Lifecycle admission uses the document's existing accumulated impact and
 /// geometry revision; these methods do not resolve or copy a separate tree.
 impl DOM {
-    pub fn GetStyleImpact(&self) -> StyleUpdateImpact {
-        self.GetDocument().StyleState().impact
-    }
-
-    pub fn GetMeasurementGeometryRevision(&self) -> u64 {
-        self.GetDocument()
-            .StyleState()
-            .measurement_geometry_revision
-    }
-
     pub fn InvalidateLayout(&mut self) {
         self.GetDocumentMut().RequireLayoutTree("InvalidateLayout");
         self.InvalidateLayoutGeometry();
@@ -27,10 +17,7 @@ impl DOM {
     /// themselves; rebuilding every DOM input is unnecessary when topology is
     /// unchanged.
     pub fn InvalidateLayoutGeometry(&mut self) {
-        self.GetDocumentMut()
-            .StyleStateMut()
-            .impact
-            .Merge(StyleUpdateImpact::LAYOUT);
+        self.GetDocumentMut().InvalidateLayoutGeometry();
     }
 
     /// StyleEngine::FontsNeedUpdate (core/css/style_engine.cc:1373-1385),
@@ -48,28 +35,24 @@ impl DOM {
     /// and `fonts_need_update` asks the StyleEngine to drop its
     /// MatchedPropertiesCache at its next Update.
     pub fn FontsNeedUpdate(&mut self) -> foundation::LifecycleInvalidation {
-        let document = self.GetDocumentMut();
-        document.StyleState().fonts_need_update.set(true);
-        document.InvalidateStylesForFontMetrics();
-        self.InvalidateLayoutGeometry();
+        self.GetDocumentMut().InvalidateFontMetrics();
         foundation::LifecycleInvalidation::STYLE | foundation::LifecycleInvalidation::LAYOUT
     }
 
     #[track_caller]
     pub fn InvalidatePaint(&mut self) {
+        self.InvalidatePaintNodes([]);
+    }
+
+    #[track_caller]
+    pub(crate) fn InvalidatePaintNodes(&mut self, nodes: impl IntoIterator<Item = u64>) {
         let caller = std::panic::Location::caller();
         browser_tracing::instant(
             "lifecycle",
             "DOM.InvalidatePaint",
             &[("source_line", caller.line() as f64)],
         );
-        self.GetDocumentMut()
-            .StyleStateMut()
-            .impact
-            .Merge(StyleUpdateImpact {
-                paint: true,
-                ..Default::default()
-            });
+        self.GetDocumentMut().InvalidatePaint(nodes);
     }
 
     /// Targeted equivalent of Blink's
@@ -81,12 +64,7 @@ impl DOM {
         if self.GetDocument().FindNodeById(node_id).is_none() {
             return false;
         }
-        let state = self.GetDocumentMut().StyleStateMut();
-        state.paint_style_nodes.insert(node_id);
-        state.impact.Merge(StyleUpdateImpact {
-            paint: true,
-            ..Default::default()
-        });
+        self.GetDocumentMut().InvalidatePaint([node_id]);
         true
     }
 
@@ -110,15 +88,7 @@ impl DOM {
     }
 
     pub fn DidCommitPaint(&mut self) {
-        let state = self.GetDocumentMut().StyleStateMut();
-        state.impact = Default::default();
-        state.layout_inputs_require_tree = false;
-        state.layout_tree_roots.clear();
-        state.child_needs_reattach_layout_tree.clear();
-        state.layout_reattach_nodes.clear();
-        state.layout_style_nodes.clear();
-        state.paint_style_nodes.clear();
-        state.paint_style_requires_export = false;
+        self.GetDocumentMut().DidCommitPaint();
     }
 
     pub fn SetAnimationStyle(
@@ -139,9 +109,5 @@ impl DOM {
     ) {
         self.GetDocumentMut()
             .SetTransitionStyle(node_id, effect_id, declarations);
-    }
-
-    pub fn NeedsStyleSheetParsing(&self, node_id: u64) -> bool {
-        self.GetDocument().NeedsStyleSheetParsing(node_id)
     }
 }

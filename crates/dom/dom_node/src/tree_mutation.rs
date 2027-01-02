@@ -815,7 +815,7 @@ mod text_content_tests {
         drop(other);
         assert!(d.ReleaseTextContentChild(&stream, old.Id()));
         assert_eq!(old.Index(d), None);
-        assert!(!d.StyleState().editing_input_nodes.contains(&old.Id()));
+        assert!(!d.GetUpdate().EditingNodes().any(|id| id == old.Id()));
 
         let capacity = d.NodeCount();
         d.SetTextContent(parent, "third".into());

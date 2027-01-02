@@ -635,7 +635,7 @@ impl PageLifecycle<'_> {
         // Replaced-content sizes change only with layout or resources.
         if main_laid_out
             || self.state.paint_resources_dirty.get()
-            || !main.document.borrow().GetStyleImpact().IsEmpty()
+            || !main.document.borrow().GetDocument().Query().StyleImpact().IsEmpty()
             || !self.presentation.rendering_has_begun
         {
             self.ReconcileResponsiveAutoSizes()?;
@@ -674,7 +674,7 @@ impl PageLifecycle<'_> {
             // DirectlyUpdateScrollOffsetTransform recorded nothing; other
             // Paint work (a child frame, a resource, the caret) still records.
             let other_paint_work = self.state.paint_resources_dirty.get()
-                || !main.document.borrow().GetStyleImpact().IsEmpty()
+                || !main.document.borrow().GetDocument().Query().StyleImpact().IsEmpty()
                 || child_paint.iter().any(|child| {
                     child.runtime.document.borrow().GetDocument().Lifecycle().GetState()
                         != LifecycleState::PaintClean
@@ -853,8 +853,8 @@ impl PageState {
     pub(super) fn FrameStyleAndImpactClean(&self, doc: &DocumentEngines) -> bool {
         let owner = doc.document.borrow();
         StyleClean(doc, owner.GetDocument())
-            && owner.GetStyleImpact().IsEmpty()
-            && !owner.GetDocument().HasPendingGeometryInputs()
+            && owner.GetDocument().Query().StyleImpact().IsEmpty()
+            && !owner.GetDocument().GetUpdate().HasGeometryInputs()
     }
 
     /// Every non-throttled frame's Document is at kPaintClean with nothing

@@ -267,7 +267,7 @@ impl PersistentDocument {
         let appearance = style.HasEffectiveAppearance();
         self.RecordStyleChange(StyleChange::Node(element));
         if subtree {
-            self.style_state.subtree_style_recalc_roots.insert(element);
+            self.style_inputs.subtree_style_recalc_roots.insert(element);
         }
         for pseudo in [
             UserActionPseudoState::Focus,
@@ -277,7 +277,7 @@ impl PersistentDocument {
             self.InvalidateFocusPseudo(element, pseudo);
         }
         if appearance {
-            self.style_state.impact.paint = true;
+            self.paint_updates.impact.paint = true;
         }
     }
     pub fn IsElementHovered(&self, element: usize) -> bool {
@@ -679,7 +679,7 @@ mod tests {
         let next = element(&mut document, parent, "button");
         let first_id = document.ElementHandle(first).unwrap();
         let next_id = document.ElementHandle(next).unwrap();
-        document.StyleStateMut().all_dirty = false;
+        document.style_inputs.all_dirty = false;
         document.UpdateHoverActiveState(true, true, Some(first_id.AsNode()));
         let update = document.UpdateHoverActiveState(true, false, Some(next_id.AsNode()));
         assert_eq!(update.active_element, Some(first_id));
@@ -707,7 +707,7 @@ mod tests {
         assert!(!document.IsElementActive(next));
         assert!(document.IsElementActive(parent));
         assert!(document
-            .StyleState()
+            .style_inputs
             .changes
             .contains(&StyleChange::UserAction(
                 parent,

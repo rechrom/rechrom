@@ -648,7 +648,7 @@ impl PersistentDocument {
     }
 
     pub(super) fn RecordEditingNodeFactsChange(&mut self, node: usize) {
-        self.style_state
+        self.layout_updates
             .editing_input_nodes
             .insert(self.arena[node].id);
     }
@@ -657,7 +657,7 @@ impl PersistentDocument {
         // Text has no ComputedStyle of its own. Empty child eligibility also
         // consults its DOM parent's editability after the parent's recalc.
         for &child in &self.arena[node].children {
-            self.style_state
+            self.layout_updates
                 .editing_input_nodes
                 .insert(self.arena[child].id);
         }

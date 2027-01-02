@@ -851,7 +851,7 @@ fn check_class_invalidation(
             } else {
                 assert_eq!(*resolved, [subject]);
             }
-            assert_eq!(tree.StyleState().stats.resolved_nodes, resolved.len());
+            assert_eq!(tree.Query().StyleStats().resolved_nodes, resolved.len());
             if mutation_type == kSetAttribute {
                 assert_eq!(style.Width().Pixels(), 31.);
             } else {
@@ -860,7 +860,7 @@ fn check_class_invalidation(
         } else {
             assert_eq!(*traversal.sources.borrow(), [tree.NodeHandle(source)]);
             assert_eq!(style.Width().Pixels(), 31.);
-            assert_eq!(tree.StyleState().stats.resolved_nodes, if subtree { 3 } else { 2 });
+            assert_eq!(tree.Query().StyleStats().resolved_nodes, if subtree { 3 } else { 2 });
         }
         assert!(Arc::ptr_eq(
             &retained,
@@ -917,10 +917,10 @@ fn check_sheet_invalidation(page: &mut Page, rules: &RuleSetLog, traversal: &Tra
             .unwrap().ComputedStyle().unwrap();
         if replacing {
             assert_eq!(style.Width().Pixels(), 43.);
-            assert_eq!(tree.StyleState().stats.resolved_nodes, 2);
+            assert_eq!(tree.Query().StyleStats().resolved_nodes, 2);
         } else {
             assert!(style.Width().IsAuto());
-            assert_eq!(tree.StyleState().stats.resolved_nodes, 1);
+            assert_eq!(tree.Query().StyleStats().resolved_nodes, 1);
         }
         assert!(Arc::ptr_eq(
             &retained,
@@ -1171,7 +1171,7 @@ fn injected_engines_drive_updates_after_navigation() {
         assert!(invalidation.style && invalidation.layout && invalidation.image_sources);
         assert_eq!(frame.View().LayoutSize(), size);
         assert_eq!(geometry.layout_size.take(), Some(size));
-        assert!(page.MainDocument().document.borrow().GetStyleImpact().layout);
+        assert!(page.MainDocument().document.borrow().GetDocument().Query().StyleImpact().layout);
         assert_eq!(
             frame.ResizeLayoutViewport(size),
             LifecycleInvalidation::STYLE | LifecycleInvalidation::LAYOUT,

@@ -10,7 +10,7 @@ use layout_style::style::computed_style::ComputedStyle;
 use memory_allocator::MemoryAllocator;
 use std::{collections::BTreeMap, rc::Rc};
 
-use super::StyleState;
+use crate::style_state::{StyleInputs, StyleResults, LayoutUpdates, PaintUpdates};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -18,7 +18,10 @@ use std::sync::{
 
 /// Per-host state, separate from the caller's tree and computed styles.
 pub struct StyleDocumentContext {
-    pub changes: StyleState,
+    changes: StyleInputs,
+    results: StyleResults,
+    layout: LayoutUpdates,
+    paint: PaintUpdates,
     pub sheets: Vec<CSSStyleSheet>,
     arena: u64,
     versions: super::StyleTreeVersions,
@@ -40,6 +43,25 @@ pub struct StyleDocumentContext {
 }
 
 impl StyleDocumentContext {
+    pub fn GetDirtyTraverser<'a>(
+        &'a self,
+        document: &'a dyn super::IStyleDocument,
+    ) -> super::StyleDirtyTraverser<'a> {
+        self.changes.DirtyTraverser(document)
+    }
+
+    pub fn ClearDirty(
+        &mut self,
+        stats: super::StyleUpdateStats,
+        impact: super::StyleUpdateImpact,
+        dependencies: Option<super::StyleDependencies>,
+    ) {
+        self.results.FinishStyleUpdate(
+            &mut self.changes, &mut self.layout, &mut self.paint,
+            stats, impact, dependencies,
+        );
+    }
+
     pub fn StyleSheets(&self, root: usize) -> super::StyleSheetCollection<'_> {
         super::StyleSheetCollection::new(root, self)
     }
@@ -154,6 +176,9 @@ impl Default for StyleDocumentContext {
         let allocator = MemoryAllocator::default();
         Self {
             changes: Default::default(),
+            results: Default::default(),
+            layout: Default::default(),
+            paint: Default::default(),
             sheets: vec![],
             arena: NEXT_ARENA_ID.fetch_add(1, Ordering::Relaxed),
             versions: super::StyleTreeVersions {

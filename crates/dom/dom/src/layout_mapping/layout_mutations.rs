@@ -118,13 +118,13 @@ impl DOMLayoutMutations for DOM {
         // previous inline items. The dirty parent still goes through the
         // ordinary whitespace and reattachment decisions below.
         let document = self.GetDocument();
-        let state = document.StyleState();
-        if !state.layout_inputs_require_tree && !state.layout_tree_roots.is_empty() {
-            let edits = state.editing_input_nodes.iter().filter_map(|&id| {
+        let update = document.GetUpdate();
+        if !update.RequiresTree() && update.TreeRoots().len() != 0 {
+            let edits = update.EditingNodes().filter_map(|id| {
                 let index = document.FindNodeById(id)?;
                 let node = document.Node(index);
                 if node.Type() != crate::persistent_document::DOMNodeType::kText
-                    || !state.layout_tree_roots.contains(&document.Node(node.Parent()?).Id())
+                    || !update.HasTreeRoot(document.Node(node.Parent()?).Id())
                     || !document.IsConnectedToDocument(index)
                 {
                     return None;
@@ -137,25 +137,22 @@ impl DOMLayoutMutations for DOM {
         }
         // LayoutObjects read editing facts (Node::IsEditable,
         // CanStartSelection) on their live node; nothing is copied to Layout.
-        self.GetDocumentMut()
-            .StyleStateMut()
-            .editing_input_nodes
-            .clear();
-        let state = self.GetDocument().StyleState();
+        self.GetDocumentMut().DidApplyEditingInputs();
+        let update = self.GetDocument().GetUpdate();
         let mut trace = browser_tracing::span("layout", "DOM.EmitLayoutMutations");
         trace.set(
             "requires_tree",
-            state.layout_inputs_require_tree as u8 as f64,
+            update.RequiresTree() as u8 as f64,
         );
-        trace.set("attachment_roots", state.layout_tree_roots.len() as f64);
-        trace.set("reattach_nodes", state.layout_reattach_nodes.len() as f64);
-        trace.set("reattach", state.impact.reattach as u8 as f64);
+        trace.set("attachment_roots", update.TreeRoots().len() as f64);
+        trace.set("reattach_nodes", update.ReattachNodes().len() as f64);
+        trace.set("reattach", self.GetDocument().Query().StyleImpact().reattach as u8 as f64);
         trace.set(
             "paint_requires_export",
-            state.paint_style_requires_export as u8 as f64,
+            update.RequiresPaintExport() as u8 as f64,
         );
-        trace.set("layout_style_nodes", state.layout_style_nodes.len() as f64);
-        trace.set("paint_style_nodes", state.paint_style_nodes.len() as f64);
+        trace.set("layout_style_nodes", update.LayoutStyleCount() as f64);
+        trace.set("paint_style_nodes", update.PaintNodes().len() as f64);
         // Style/layout can already have consumed attachment inputs during a
         // synchronous query while the frame's paint impact remains pending.
         // Blink's LayoutView exists from Document::Initialize on
@@ -163,12 +160,7 @@ impl DOMLayoutMutations for DOM {
         // Document::UpdateStyleAndLayoutTree attaches nothing. Layout knows
         // whether its LayoutView is resident; a new engine still attaches the
         // whole document in the same transaction.
-        if !state.layout_inputs_require_tree
-            && state.layout_tree_roots.is_empty()
-            && state.layout_reattach_nodes.is_empty()
-            && state.layout_style_nodes.is_empty()
-            && state.geometry_input_nodes.is_empty()
-        {
+        if !update.HasPendingAttachment() {
             let owner: &DOM = self;
             receive(owner.GetDocument(), LayoutTreeUpdate::EnsureAttached(&mut |tree, view| {
                 super::AttachLayoutTree(owner, interaction, tree, view);
@@ -183,16 +175,15 @@ impl DOMLayoutMutations for DOM {
         // another element in the same lifecycle needs layout-tree attachment.
         // Keep those two work lists independent: one structural root must not
         // turn every unrelated style input into a subtree transaction.
-        let can_apply_local = !state.layout_inputs_require_tree;
-        let reattach_nodes = state.layout_reattach_nodes.clone();
+        let can_apply_local = !update.RequiresTree();
         let can_consume_unrepresented_geometry =
-            can_apply_local && state.layout_tree_roots.is_empty() && reattach_nodes.is_empty();
+            can_apply_local && update.TreeRoots().len() == 0 && update.ReattachNodes().len() == 0;
         // Style publishes this work in its parent-first recalc order. Preserve
         // that source order instead of recovering it from the DOM afterward.
-        let mut nodes = state.layout_style_nodes.iter().copied().collect::<Vec<_>>();
+        let mut nodes = update.LayoutStyleNodes().collect::<Vec<_>>();
         let mut needs_parent_sort = false;
-        for &id in &state.geometry_input_nodes {
-            if !state.layout_style_nodes.contains(&id) {
+        for id in update.GeometryNodes() {
+            if !update.HasLayoutStyle(id) {
                 nodes.push(id);
                 needs_parent_sort = true;
             }
@@ -217,7 +208,7 @@ impl DOMLayoutMutations for DOM {
         let mut unrepresented_geometry = 0;
         if can_apply_local {
             for id in nodes {
-                if reattach_nodes.contains(&id) {
+                if update.NeedsReattach(id) {
                     continue;
                 }
                 local_attempts += 1;
@@ -228,8 +219,8 @@ impl DOMLayoutMutations for DOM {
                 // work. Generated pseudos remain structural because they may
                 // still own exported layout objects.
                 let geometry_has_no_layout_consumer = can_consume_unrepresented_geometry
-                    && state.geometry_input_nodes.contains(&id)
-                    && !state.layout_style_nodes.contains(&id)
+                    && update.HasGeometry(id)
+                    && !update.HasLayoutStyle(id)
                     && document
                         .FindNodeById(id)
                         .and_then(|index| document.ResolvedStyleFor(index))
@@ -244,8 +235,8 @@ impl DOMLayoutMutations for DOM {
                                 && resolved.scroll_marker_group_before.is_none()
                                 && resolved.scroll_marker_group_after.is_none()
                         });
-                let geometry_only = state.geometry_input_nodes.contains(&id)
-                    && !state.layout_style_nodes.contains(&id);
+                let geometry_only = update.HasGeometry(id)
+                    && !update.HasLayoutStyle(id);
                 let applied = geometry_has_no_layout_consumer
                     || if geometry_only {
                         self.EmitGeometryInput(id, interaction, &mut receive)
@@ -258,7 +249,7 @@ impl DOMLayoutMutations for DOM {
                         // (display_lock_context.cc:666-705) still marks the
                         // locked element for layout when a forced update scope
                         // starts.
-                        if applied && state.geometry_input_nodes.contains(&id) {
+                        if applied && update.HasGeometry(id) {
                             self.EmitGeometryInput(id, interaction, &mut receive);
                         }
                         applied
@@ -270,11 +261,7 @@ impl DOMLayoutMutations for DOM {
             }
         }
         if !locally_applied.is_empty() {
-            let state = self.GetDocumentMut().StyleStateMut();
-            for id in &locally_applied {
-                state.layout_style_nodes.remove(id);
-                state.geometry_input_nodes.remove(id);
-            }
+            self.GetDocumentMut().DidApplyLocalLayout(&locally_applied);
         }
         trace.set("local_inputs_attempted", local_attempts as f64);
         trace.set("local_inputs_applied", locally_applied.len() as f64);
@@ -282,14 +269,10 @@ impl DOMLayoutMutations for DOM {
             "geometry_inputs_without_layout_object",
             unrepresented_geometry as f64,
         );
-        let state = self.GetDocument().StyleState();
-        let has_pending_attachment = state.layout_inputs_require_tree
-            || !state.layout_tree_roots.is_empty()
-            || !state.layout_reattach_nodes.is_empty()
-            || !state.layout_style_nodes.is_empty()
-            || !state.geometry_input_nodes.is_empty();
+        let update = self.GetDocument().GetUpdate();
+        let has_pending_attachment = update.HasPendingAttachment();
         let mut accepted = !locally_applied.is_empty() && !has_pending_attachment;
-        if !accepted && !state.layout_inputs_require_tree {
+        if !accepted && !update.RequiresTree() {
             accepted =
                 super::persistent_tree_builder::RebuildLayoutTree(self, interaction, &mut receive);
         }
@@ -302,13 +285,7 @@ impl DOMLayoutMutations for DOM {
             accepted = true;
         }
         if accepted {
-            let state = self.GetDocumentMut().StyleStateMut();
-            state.layout_inputs_require_tree = false;
-            state.layout_tree_roots.clear();
-            state.child_needs_reattach_layout_tree.clear();
-            state.layout_reattach_nodes.clear();
-            state.layout_style_nodes.clear();
-            state.geometry_input_nodes.clear();
+            self.GetDocumentMut().DidApplyLayoutTree();
         }
         // ScrollMarkerPseudoElement::AttachLayoutTree's SetScrollMarkerGroup
         // for the groups this attach populated (PopulateScrollMarkerGroup).
@@ -436,14 +413,14 @@ impl DOMLayoutMutations for DOM {
         let mut trace = browser_tracing::span("layout", "Document.UpdatePaintInputs");
         let mut heap_scope = foundation::LayoutHeapScope::new();
         heap_scope.DeferCollection();
-        let state = self.GetDocument().StyleState();
+        let update = self.GetDocument().GetUpdate();
         let mut nodes = Vec::new();
         let mut area_images = Vec::new();
         // ImagePainter reads the focused HTMLAreaElement through its
         // LayoutImage. A style/focus change on the display:none area
         // therefore notifies the associated image's LayoutImage
         // (LayoutImage::AreaElementFocusChanged), not an invented area box.
-        for id in state.paint_style_nodes.iter().copied() {
+        for id in update.PaintNodes() {
             if let Some(image) = self.GetDocument().ImageMapImageForAreaId(id) {
                 if self.GetDocument().ImageMapAreaHasPotentialPath(id) && !area_images.contains(&image) {
                     area_images.push(image);
@@ -454,11 +431,11 @@ impl DOMLayoutMutations for DOM {
                 nodes.push(id);
             }
         }
-        trace.set("requires_export", state.paint_style_requires_export as u8 as f64);
+        trace.set("requires_export", update.RequiresPaintExport() as u8 as f64);
         trace.set("input_nodes", nodes.len() as f64);
         // Pending SVG resource invalidations (Document::
         // InvalidatePendingSVGResources) are delivered by EmitLayoutMutations.
-        let targeted = !state.paint_style_requires_export
+        let targeted = !update.RequiresPaintExport()
             && !self.GetDocument().HasPendingSVGResourceInvalidations()
             && area_images.is_empty()
             && !nodes.is_empty()

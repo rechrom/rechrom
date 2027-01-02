@@ -324,7 +324,7 @@ impl PersistentDocument {
         }
         // The invalidation is delivered with the next layout-tree update;
         // make sure a lifecycle runs (Document::ScheduleLayoutTreeUpdate).
-        self.style_state
+        self.paint_updates
             .impact
             .Merge(crate::style_state::StyleUpdateImpact {
                 reattach: false,
@@ -352,7 +352,7 @@ impl PersistentDocument {
             }
             registry.targets_dirty = true;
         }
-        self.style_state
+        self.paint_updates
             .impact
             .Merge(crate::style_state::StyleUpdateImpact {
                 reattach: false,
@@ -455,9 +455,9 @@ impl PersistentDocument {
                 continue;
             }
             let id = self.arena[dependent].id;
-            self.style_state.geometry_input_nodes.insert(id);
-            self.style_state.MarkLayoutTreeRoot(id);
-            self.style_state
+            self.layout_updates.geometry_input_nodes.insert(id);
+            self.layout_updates.MarkLayoutTreeRoot(id);
+            self.paint_updates
                 .impact
                 .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
             self.lifecycle.ScheduleVisualUpdate();

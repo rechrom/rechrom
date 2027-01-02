@@ -170,6 +170,8 @@ pub use editable_facts::DOMEditableFacts;
 
 mod node_child_removal_tracker;
 mod node_style_flags;
+mod updates;
+pub use updates::{DocumentQuery, DocumentUpdate};
 pub use node_style_flags::{StyleChangeType, StyleDirtyFlags};
 pub use node_child_removal_tracker::NodeChildRemovalTracker;
 use user_action_elements::UserActionElements;
@@ -1938,7 +1940,10 @@ pub struct PersistentDocument {
     // resource owner that such references appeared, so a style write never
     // needs a document-wide rediscovery to find them.
     style_image_reference_revision: u64,
-    style_state: crate::style_state::StyleState,
+    style_inputs: crate::style_state::StyleInputs,
+    style_results: crate::style_state::StyleResults,
+    layout_updates: crate::style_state::LayoutUpdates,
+    paint_updates: crate::style_state::PaintUpdates,
     style_tree_scopes: std::cell::OnceCell<Box<StyleTreeScopes>>,
     control_checked_state: TrustedIdentityHashMap<u64, bool>,
     radio_groups: HashMap<(DOMRadioGroupScope, String), radio_button_group_scope::RadioButtonGroup>,
@@ -2235,7 +2240,10 @@ impl PersistentDocument {
             style_image_consumers: HashMap::new(),
             page_image_sources: Vec::new(),
             style_image_reference_revision: 0,
-            style_state: crate::style_state::StyleState::new_in(allocator.child("StyleUpdates")),
+            style_inputs: crate::style_state::StyleInputs::new_in(allocator.child("StyleInputs")),
+            style_results: Default::default(),
+            layout_updates: crate::style_state::LayoutUpdates::new_in(allocator.child("LayoutUpdates")),
+            paint_updates: crate::style_state::PaintUpdates::new_in(allocator.child("PaintUpdates")),
             style_tree_scopes: Default::default(),
             control_checked_state: Default::default(),
             radio_groups: HashMap::new(),
@@ -2958,8 +2966,8 @@ impl PersistentDocument {
         // back to the whole-document attach.
         if self.IsConnectedToDocument(self.Root()) {
             let id = self.arena[self.Root()].id;
-            self.style_state.layout_style_nodes.insert(id);
-            self.style_state
+            self.layout_updates.layout_style_nodes.insert(id);
+            self.paint_updates
                 .impact
                 .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
         }
@@ -3452,7 +3460,7 @@ impl PersistentDocument {
         self.MarkStyleElementTextDirty(index);
         if self.IsConnectedToDocument(index) {
             self.RequireLayoutTree("NodeMut");
-            self.style_state
+            self.paint_updates
                 .impact
                 .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
         }
@@ -4452,11 +4460,11 @@ impl PersistentDocument {
         self.ForceElementLayoutReattach(element);
     }
     pub fn ForceElementLayoutReattach(&mut self, element: usize) {
-        self.style_state
+        self.layout_updates
             .layout_reattach_nodes
             .insert(self.arena[element].id);
         self.RecordLayoutGeometryChange(element);
-        self.style_state
+        self.paint_updates
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::TREE);
     }
@@ -4468,7 +4476,7 @@ impl PersistentDocument {
     /// subtree recalc, independent of selector descendant dependencies.
     pub fn SetInputValueAttributeSubtreeStyleRecalc(&mut self, element: usize) {
         if self.IsConnectedToDocument(element) {
-            self.style_state.subtree_style_recalc_roots.insert(element);
+            self.style_inputs.subtree_style_recalc_roots.insert(element);
             self.RecordStyleChange(crate::style_state::StyleChange::Node(element));
         }
     }
@@ -4478,7 +4486,7 @@ impl PersistentDocument {
     /// UA shadow inner editor with it.
     fn SetControlValueSubtreeStyleRecalc(&mut self, element: usize) {
         if self.IsConnectedToDocument(element) {
-            self.style_state.subtree_style_recalc_roots.insert(element);
+            self.style_inputs.subtree_style_recalc_roots.insert(element);
             self.RecordStyleChange(crate::style_state::StyleChange::SubtreeStyleChange(element));
         }
     }
@@ -5881,7 +5889,7 @@ impl PersistentDocument {
         // children from the flat tree. Revisit that subtree, including its
         // new shadow scope, without invalidating unrelated document styles.
         if self.ShouldRecordStyleChange(host) {
-            self.style_state.inserted_style_subtrees.insert(host);
+            self.style_inputs.inserted_style_subtrees.insert(host);
         }
         root
     }
@@ -6353,7 +6361,7 @@ impl PersistentDocument {
         if !self.IsConnectedToDocument(node) {
             return false;
         }
-        if !self.style_state.all_dirty
+        if !self.style_inputs.all_dirty
             && self.arena[node].node_type == DOMNodeType::kElement
             && self.ResolvedStyleFor(node).is_none_or(|style| {
                 unsafe { style.computed_style_owner.Get().as_ref() }
@@ -6369,8 +6377,8 @@ impl PersistentDocument {
         if !self.IsConnectedToDocument(node) {
             return;
         }
-        self.style_state.MarkLayoutTreeRoot(self.arena[node].id);
-        self.style_state
+        self.layout_updates.MarkLayoutTreeRoot(self.arena[node].id);
+        self.paint_updates
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
     }
@@ -6389,15 +6397,15 @@ impl PersistentDocument {
             return false;
         }
         if children_only {
-            self.style_state.MarkChildLayoutTreeRoot(self.arena[node].id);
+            self.layout_updates.MarkChildLayoutTreeRoot(self.arena[node].id);
         } else {
-            self.style_state.MarkLayoutTreeRoot(self.arena[node].id);
+            self.layout_updates.MarkLayoutTreeRoot(self.arena[node].id);
         }
-        self.style_state
+        self.paint_updates
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
-        self.style_state.measurement_geometry_revision = self
-            .style_state
+        self.layout_updates.measurement_geometry_revision = self
+            .layout_updates
             .measurement_geometry_revision
             .wrapping_add(1);
         true
@@ -6417,7 +6425,7 @@ impl PersistentDocument {
             self.SVGResourceTargetsMayHaveChanged();
         }
         if self.RecordLayoutGeometryChangeFor(node, true) {
-            self.style_state
+            self.paint_updates
                 .impact
                 .Merge(crate::style_state::StyleUpdateImpact::TREE);
         }
@@ -6542,7 +6550,7 @@ impl PersistentDocument {
         let was_active = self.cssom.IsConstructedStyleSheetAdopted(identity);
         let changed = self.cssom.RegisterConstructedStyleSheet(sheet)?;
         if changed && was_active {
-            self.style_state.sheet_revision += 1;
+            self.style_inputs.sheet_revision += 1;
         }
         Ok(identity)
     }
@@ -6562,7 +6570,7 @@ impl PersistentDocument {
             .cssom
             .SetAdoptedStyleSheets(scope, identities, |_| {})?;
         if changed {
-            self.style_state.sheet_revision += 1;
+            self.style_inputs.sheet_revision += 1;
         }
         Ok(changed)
     }
@@ -6642,7 +6650,7 @@ impl PersistentDocument {
         materialize: impl FnMut(&CSSStyleSheet) -> Option<CSSStyleSheet>,
     ) {
         if self.cssom.CommitLiveEdits(materialize) {
-            self.style_state.sheet_revision += 1;
+            self.style_inputs.sheet_revision += 1;
         }
     }
 
@@ -6656,7 +6664,7 @@ impl PersistentDocument {
             .cssom
             .ReplaceConstructedStyleSheet(identity, sheet, |_| {})?;
         if changed && active {
-            self.style_state.sheet_revision += 1;
+            self.style_inputs.sheet_revision += 1;
         }
         Ok(changed)
     }
@@ -7300,7 +7308,7 @@ impl PersistentDocument {
                 let id = self.arena[node].id;
                 if self.arena[node].IsStyleElement() {
                     self.cssom.ClearOwnerNode(id);
-                    self.style_state.parsed_style_elements.remove(&id);
+                    self.style_inputs.parsed_style_elements.remove(&id);
                 } else if self.arena[node].IsHTMLElement("link") {
                     self.cssom.ClearOwnerNode(id);
                     self.link_style_requests.remove(&id);
@@ -7624,7 +7632,7 @@ impl PersistentDocument {
         if self.ShouldRecordStyleChange(parent)
             && self.arena[child].node_type == DOMNodeType::kElement
         {
-            self.style_state.inserted_style_subtrees.insert(child);
+            self.style_inputs.inserted_style_subtrees.insert(child);
         }
         let owner = if self.arena[parent].node_type == DOMNodeType::kDocument {
             Some(crate::Node {
@@ -7849,19 +7857,19 @@ impl PersistentDocument {
         self.InvalidateSelectorAttributes(element, "style", existing.is_none());
         let inline = crate::style_state::StyleChange::InlineStyle(element);
         let independent = independent
-            && (!self.style_state.changes.contains(&inline)
+            && (!self.style_inputs.changes.contains(&inline)
                 || self
-                    .style_state
+                    .style_inputs
                     .independent_inline_styles
                     .contains(&element));
         self.RecordStyleChange(inline);
         if independent && self.ShouldRecordStyleChange(element) {
-            self.style_state.independent_inline_styles.insert(element);
+            self.style_inputs.independent_inline_styles.insert(element);
         } else {
-            self.style_state.independent_inline_styles.remove(&element);
+            self.style_inputs.independent_inline_styles.remove(&element);
         }
         if sibling_sensitive_before && self.ShouldRecordStyleChange(element) {
-            self.style_state.sibling_sensitive_nodes.insert(element);
+            self.style_inputs.sibling_sensitive_nodes.insert(element);
         }
         // InlineCSSStyleDeclaration::DidMutate -> SetInlineStyleNeedsSync:
         // the declaration owner changes and the attribute becomes dirty. The
@@ -8162,19 +8170,19 @@ impl PersistentDocument {
         {
             let inline = crate::style_state::StyleChange::InlineStyle(element);
             let independent = independent
-                && (!self.style_state.changes.contains(&inline)
+                && (!self.style_inputs.changes.contains(&inline)
                     || self
-                        .style_state
+                        .style_inputs
                         .independent_inline_styles
                         .contains(&element));
             self.RecordStyleChange(inline);
             if independent && self.ShouldRecordStyleChange(element) {
-                self.style_state.independent_inline_styles.insert(element);
+                self.style_inputs.independent_inline_styles.insert(element);
             } else {
-                self.style_state.independent_inline_styles.remove(&element);
+                self.style_inputs.independent_inline_styles.remove(&element);
             }
             if sibling_sensitive_before && self.ShouldRecordStyleChange(element) {
-                self.style_state.sibling_sensitive_nodes.insert(element);
+                self.style_inputs.sibling_sensitive_nodes.insert(element);
             }
             false
         } else {
@@ -8189,12 +8197,12 @@ impl PersistentDocument {
         // selector/attr() presentation change is merged by the style resolver.
         if affects_metadata && !selector_only && self.IsConnectedToDocument(element) {
             if self.MayHaveRenderedSubtree(element) {
-                self.style_state
+                self.layout_updates
                     .geometry_input_nodes
                     .insert(self.arena[element].id);
             }
-            self.style_state.MarkLayoutTreeRoot(self.arena[element].id);
-            self.style_state
+            self.layout_updates.MarkLayoutTreeRoot(self.arena[element].id);
+            self.paint_updates
                 .impact
                 .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
         }
@@ -8638,9 +8646,9 @@ impl PersistentDocument {
         }
         let selector_only = if local_name == "style" && namespace_uri.is_empty() {
             self.RecordStyleChange(crate::style_state::StyleChange::InlineStyle(element));
-            self.style_state.independent_inline_styles.remove(&element);
+            self.style_inputs.independent_inline_styles.remove(&element);
             if sibling_sensitive_before && self.ShouldRecordStyleChange(element) {
-                self.style_state.sibling_sensitive_nodes.insert(element);
+                self.style_inputs.sibling_sensitive_nodes.insert(element);
             }
             false
         } else {
@@ -8656,12 +8664,12 @@ impl PersistentDocument {
             && self.IsConnectedToDocument(element)
         {
             if self.MayHaveRenderedSubtree(element) {
-                self.style_state
+                self.layout_updates
                     .geometry_input_nodes
                     .insert(self.arena[element].id);
             }
-            self.style_state.MarkLayoutTreeRoot(self.arena[element].id);
-            self.style_state
+            self.layout_updates.MarkLayoutTreeRoot(self.arena[element].id);
+            self.paint_updates
                 .impact
                 .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
         }
@@ -9209,7 +9217,7 @@ impl PersistentDocument {
         let id = self.arena[index].id;
         // RemoveResolvedStyle queued editing facts for this id. No
         // LayoutObject can read them after its Text is collected.
-        self.style_state.editing_input_nodes.remove(&id);
+        self.layout_updates.editing_input_nodes.remove(&id);
         self.arena[index].id = 0;
         self.arena[index].data =
             AllocatedString::new_in(String::new(), &self.character_data_allocator);
@@ -9401,8 +9409,8 @@ impl PersistentDocument {
             // and re-adding left computed overlay style unchanged. Top-layer
             // ordering belongs to the LayoutView, not a DOM-local subtree.
             self.RequireLayoutTree("AddToTopLayer");
-            self.style_state.measurement_geometry_revision = self
-                .style_state
+            self.layout_updates.measurement_geometry_revision = self
+                .layout_updates
                 .measurement_geometry_revision
                 .wrapping_add(1);
         }
@@ -9423,8 +9431,8 @@ impl PersistentDocument {
             if self.top_layer_elements.len() != previous {
                 self.ScheduleDisplayLockTopLayerCheck(element);
                 self.RequireLayoutTree("RemoveFromTopLayer");
-                self.style_state.measurement_geometry_revision = self
-                    .style_state
+                self.layout_updates.measurement_geometry_revision = self
+                    .layout_updates
                     .measurement_geometry_revision
                     .wrapping_add(1);
             }
@@ -9454,7 +9462,7 @@ impl PersistentDocument {
         // Fullscreen changes inertness across most of the document and also
         // changes :fullscreen, :modal and ancestor selector state.
         self.InvalidateAllStyles();
-        self.style_state
+        self.paint_updates
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::TREE);
     }
@@ -9484,7 +9492,7 @@ impl PersistentDocument {
             }
         }
         self.InvalidateAllStyles();
-        self.style_state
+        self.paint_updates
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::TREE);
     }
@@ -9547,7 +9555,7 @@ impl PersistentDocument {
         self.svg_image_view_root = Some(root_id);
         self.svg_image_view_spec = view_spec;
         self.RequireLayoutTree("SetSVGImageViewInfo");
-        self.style_state
+        self.paint_updates
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
     }
@@ -9641,7 +9649,7 @@ impl PersistentDocument {
         self.InvalidateNodeStyle(element);
         // cpp: html_dialog_element.cc:596-597
         self.InertSubtreesChanged(old_modal_dialog);
-        self.style_state
+        self.paint_updates
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::TREE);
     }
@@ -9690,7 +9698,7 @@ impl PersistentDocument {
         self.InvalidateNodeStyle(element);
         // cpp: html_dialog_element.cc:192
         self.InertSubtreesChanged(old_modal_dialog);
-        self.style_state
+        self.paint_updates
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::TREE);
     }
@@ -9779,7 +9787,7 @@ impl PersistentDocument {
         data.visibility_state = dom_values::popup_types::PopoverVisibilityState::Showing;
         self.open_popovers.insert(self.arena[element].id);
         self.InvalidateNodeStyle(element);
-        self.style_state
+        self.paint_updates
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::TREE);
     }
@@ -9802,7 +9810,7 @@ impl PersistentDocument {
         self.SetPopoverInvoker(element, None);
         self.RemoveFromTopLayerIfUnused(element);
         self.InvalidateNodeStyle(element);
-        self.style_state
+        self.paint_updates
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::TREE);
     }
@@ -10003,7 +10011,7 @@ impl PersistentDocument {
             self.InvalidateNodeStyle(select);
         }
         self.RequireLayoutTree("SetOptionSelectedState");
-        self.style_state
+        self.paint_updates
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
         if !skip_observer {
@@ -10084,7 +10092,7 @@ impl PersistentDocument {
         self.SetControlNeedsValidityCheck(select);
         self.InvalidateNodeStyle(select);
         self.RequireLayoutTree("SelectOptionInternal");
-        self.style_state
+        self.paint_updates
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
     }
@@ -11227,11 +11235,11 @@ impl PersistentDocument {
     fn RecordImageMapPaintOwnerChanges(&mut self, owners: impl IntoIterator<Item = Option<u64>>) {
         let mut changed = false;
         for owner in owners.into_iter().flatten() {
-            changed |= self.style_state.paint_style_nodes.insert(owner);
-            changed |= self.style_state.geometry_input_nodes.insert(owner);
+            changed |= self.paint_updates.paint_style_nodes.insert(owner);
+            changed |= self.layout_updates.geometry_input_nodes.insert(owner);
         }
         if changed {
-            self.style_state
+            self.paint_updates
                 .impact
                 .Merge(crate::style_state::StyleUpdateImpact {
                     paint: true,
@@ -11275,7 +11283,7 @@ impl PersistentDocument {
             .find(|sheet| sheet.owner_node_id == owner)
         {
             if sheet.SetMediaQueries(media) {
-                self.style_state.sheet_revision += 1;
+                self.style_inputs.sheet_revision += 1;
             }
         }
     }
@@ -11286,13 +11294,8 @@ impl PersistentDocument {
     pub fn ClearLinkStyleSheet(&mut self, owner: u64) {
         if self.HasLinkStyleSheet(owner) {
             self.cssom.ClearOwnerNode(owner);
-            self.style_state.sheet_revision += 1;
+            self.style_inputs.sheet_revision += 1;
         }
-    }
-
-    pub fn NeedsStyleSheetParsing(&self, node_id: u64) -> bool {
-        !self.style_state.parsed_style_elements.contains(&node_id)
-            || self.style_state.dirty_style_elements.contains(&node_id)
     }
 
     // cpp: dom/document.h:134-141
@@ -11308,13 +11311,13 @@ impl PersistentDocument {
             .FindNodeById(sheet.owner_node_id)
             .is_some_and(|node| self.arena[node].IsStyleElement())
         {
-            self.style_state
+            self.style_inputs
                 .parsed_style_elements
                 .insert(sheet.owner_node_id);
             // StyleElement::CreateSheet (style_element.cc:235-245)
             // replaces the sheet after a text edit. CSSOM rule edits,
             // in contrast, keep the existing sheet.
-            if self.style_state.dirty_style_elements.remove(&sheet.owner_node_id) {
+            if self.style_inputs.dirty_style_elements.remove(&sheet.owner_node_id) {
                 self.cssom.ClearWrappedOwnerNode(sheet.owner_node_id);
             }
         }
@@ -11329,7 +11332,7 @@ impl PersistentDocument {
             (document != root_handle).then_some(document)
         });
         let affects_active_sheets = detached_owner.is_none();
-        let state = &mut self.style_state;
+        let state = &mut self.style_inputs;
         self.cssom.ApplyMutation(
             CSSOMMutation::AddStyleSheet {
                 sheet,
@@ -11370,7 +11373,7 @@ impl PersistentDocument {
                     .TreeScopeHandle(node)
                     .is_some_and(|scope| self.cssom.HasAdoptedStyleSheets(&scope))
             {
-                self.style_state.sheet_revision += 1;
+                self.style_inputs.sheet_revision += 1;
                 // StyleEngine compares the retained active-sheet sequence,
                 // including inline/adopted sheets carried by nested hosts.
                 return;
@@ -11786,7 +11789,7 @@ impl PersistentDocument {
                 && self.CurrentImageSource(index) == Some(source)
                 && self.RecordLayoutGeometryChange(index)
             {
-                self.style_state
+                self.layout_updates
                     .geometry_input_nodes
                     .insert(self.arena[index].id);
             }
@@ -11852,7 +11855,7 @@ impl PersistentDocument {
         for loader in content.Observers() {
             if let Some(node) = self.FindNodeById(loader.Element().node_id) {
                 if self.RecordLayoutGeometryChange(node) {
-                    self.style_state
+                    self.layout_updates
                         .geometry_input_nodes
                         .insert(self.arena[node].id);
                 }
@@ -11946,7 +11949,7 @@ impl PersistentDocument {
             previous.width != metadata.width || previous.height != metadata.height
         });
         if geometry_changed && self.RecordLayoutGeometryChange(node) {
-            self.style_state.geometry_input_nodes.insert(node_id);
+            self.layout_updates.geometry_input_nodes.insert(node_id);
         }
         geometry_changed
     }
@@ -12126,7 +12129,7 @@ impl PersistentDocument {
         // Candidate changes alter the replaced resource id, intrinsic size
         // and image_device_pixel_ratio without changing selector matching.
         if self.RecordLayoutGeometryChange(node) {
-            self.style_state
+            self.layout_updates
                 .geometry_input_nodes
                 .insert(self.arena[node].id);
         }
@@ -12195,36 +12198,19 @@ impl PersistentDocument {
     pub fn ClearResolvedStyles(&mut self) {
         self.InvalidateAllStyles();
     }
-    pub fn StyleState(&self) -> &crate::style_state::StyleState {
-        &self.style_state
-    }
-    /// Element state a LayoutObject reads from its node is pending for the
-    /// next layout-tree update: Element::AttributeChanged and the resource
-    /// observers notify the element's LayoutObject (LayoutObject::
-    /// UpdateFromElement -> SetNeedsLayoutAndIntrinsicWidthsRecalc), and
-    /// editing changes the text a LayoutText shapes. Until that update runs,
-    /// geometry read for script (Document::UpdateStyleAndLayoutForNode) is
-    /// not current even when no style changed.
-    pub fn HasPendingGeometryInputs(&self) -> bool {
-        !self.style_state.editing_input_nodes.is_empty()
-            || !self.style_state.geometry_input_nodes.is_empty()
-    }
-    pub fn StyleStateMut(&mut self) -> &mut crate::style_state::StyleState {
-        &mut self.style_state
-    }
     pub fn InvalidateAllStyles(&mut self) {
-        self.style_state.all_dirty = true;
-        self.style_state.changes.clear();
-        self.style_state.independent_inline_styles.clear();
-        self.style_state.attribute_changes.clear();
-        self.style_state.sibling_sensitive_nodes.clear();
-        self.style_state.append_only_children.clear();
-        self.style_state.non_append_children.clear();
-        self.style_state.child_change_boundaries.clear();
-        self.style_state.has_changed_children.clear();
-        self.style_state.inserted_style_subtrees.clear();
+        self.style_inputs.all_dirty = true;
+        self.style_inputs.changes.clear();
+        self.style_inputs.independent_inline_styles.clear();
+        self.style_inputs.attribute_changes.clear();
+        self.style_inputs.sibling_sensitive_nodes.clear();
+        self.style_inputs.append_only_children.clear();
+        self.style_inputs.non_append_children.clear();
+        self.style_inputs.child_change_boundaries.clear();
+        self.style_inputs.has_changed_children.clear();
+        self.style_inputs.inserted_style_subtrees.clear();
         self.RequireLayoutTree("InvalidateAllStyles");
-        self.style_state
+        self.paint_updates
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
     }
@@ -12269,7 +12255,7 @@ impl PersistentDocument {
                 .any(pseudo_depends_on_font_metrics)
         }
 
-        if self.style_state.all_dirty {
+        if self.style_inputs.all_dirty {
             return 0;
         }
         let nodes = self
@@ -12282,7 +12268,7 @@ impl PersistentDocument {
                 .then_some(node)
             })
             .collect::<Vec<_>>();
-        let already_dirty = self.style_state.style_recalc_dirty_nodes.len();
+        let already_dirty = self.style_inputs.style_recalc_dirty_nodes.len();
         for node in nodes {
             // node.cc:1489-1515, element.cc:11264-11297. ResolvedStyles
             // includes generated pseudos outside the child list. Blink
@@ -12290,7 +12276,7 @@ impl PersistentDocument {
             // requests a local change only if it still needs one.
             let node = self.PseudoElementFacts(node)
                 .map_or(node, |pseudo| pseudo.originating_element);
-            if self.style_state.style_recalc_dirty_nodes.contains(&node) {
+            if self.style_inputs.style_recalc_dirty_nodes.contains(&node) {
                 continue;
             }
             // Font completion does not change selector inputs. Match Blink's
@@ -12298,13 +12284,13 @@ impl PersistentDocument {
             // selector sensitivity through the ordinary DOM mutation helper.
             self.RecordStyleChange(crate::style_state::StyleChange::Node(node));
         }
-        self.style_state.style_recalc_dirty_nodes.len() - already_dirty
+        self.style_inputs.style_recalc_dirty_nodes.len() - already_dirty
     }
     // cpp: StyleEngine::ShouldSkipInvalidationFor / Node::SetNeedsStyleRecalc.
     // Detached preparation keeps DOM/selector data current, but cannot dirty
     // the active document. Insertion records the complete newly connected tree.
     fn ShouldRecordStyleChange(&self, node: usize) -> bool {
-        !self.style_state.all_dirty && self.IsConnectedToDocument(node)
+        !self.style_inputs.all_dirty && self.IsConnectedToDocument(node)
     }
     fn RecordStyleChange(&mut self, change: crate::style_state::StyleChange) {
         use crate::style_state::StyleChange as C;
@@ -12340,12 +12326,12 @@ impl PersistentDocument {
                     | C::Resource(_)
                     | C::SubtreeStyleChange(_)
             ) {
-                self.style_state.style_recalc_dirty_nodes.insert(node);
+                self.style_inputs.style_recalc_dirty_nodes.insert(node);
             }
             if !matches!(change, C::InlineStyle(_) | C::FinishedParsingChildren(_)) {
-                self.style_state.independent_inline_styles.remove(&node);
+                self.style_inputs.independent_inline_styles.remove(&node);
             }
-            self.style_state.changes.insert(change);
+            self.style_inputs.changes.insert(change);
         }
     }
     fn NodeMayAffectSiblingSelectors(&self, node: usize) -> bool {
@@ -12364,7 +12350,7 @@ impl PersistentDocument {
         }
         let sensitive = conservative || self.NodeMayAffectSiblingSelectors(node);
         if sensitive {
-            self.style_state.sibling_sensitive_nodes.insert(node);
+            self.style_inputs.sibling_sensitive_nodes.insert(node);
         }
     }
     fn RecordDescendantSensitivity(&mut self, node: usize, conservative: bool) {
@@ -12372,14 +12358,14 @@ impl PersistentDocument {
             return;
         }
         if conservative || self.NodeMayAffectDescendantSelectors(node) {
-            self.style_state.descendant_sensitive_nodes.insert(node);
+            self.style_inputs.descendant_sensitive_nodes.insert(node);
         }
     }
     fn MarkStyleElementTextDirty(&mut self, node: usize) {
         let mut ancestor = Some(node);
         while let Some(index) = ancestor {
             if self.arena[index].IsStyleElement() {
-                self.style_state
+                self.style_inputs
                     .dirty_style_elements
                     .insert(self.arena[index].id);
                 break;
@@ -12453,7 +12439,7 @@ impl PersistentDocument {
     }
 
     fn InvalidateAncestorSelectContainsInput(&mut self, node: usize) {
-        if self.style_state.all_dirty {
+        if self.style_inputs.all_dirty {
             return;
         }
         let mut current = Some(node);
@@ -12505,7 +12491,7 @@ impl PersistentDocument {
     }
 
     fn InvalidateDatalistInputs(&mut self) {
-        if self.style_state.all_dirty {
+        if self.style_inputs.all_dirty {
             return;
         }
         let inputs = self
@@ -12532,7 +12518,7 @@ impl PersistentDocument {
 
     fn InvalidateRadioInputs(&mut self) {
         self.SynchronizeRadioGroups();
-        if self.style_state.all_dirty {
+        if self.style_inputs.all_dirty {
             return;
         }
         let radios = self
@@ -12554,7 +12540,7 @@ impl PersistentDocument {
     // association, submit-button type, form id, or children mutation can move
     // :default from one control to another without mutating the new control.
     fn InvalidateDefaultPseudoCandidates(&mut self) {
-        if self.style_state.all_dirty {
+        if self.style_inputs.all_dirty {
             return;
         }
         let candidates = self
@@ -12585,7 +12571,7 @@ impl PersistentDocument {
             return;
         }
         let entry = self
-            .style_state
+            .style_inputs
             .child_change_boundaries
             .entry(parent)
             .or_insert_with(|| Some(Vec::new()));
@@ -12616,7 +12602,7 @@ impl PersistentDocument {
             return;
         }
         let entry = self
-            .style_state
+            .style_inputs
             .has_changed_children
             .entry(parent)
             .or_insert_with(|| Some(Vec::new()));
@@ -12645,8 +12631,8 @@ impl PersistentDocument {
         if !self.ShouldRecordStyleChange(parent) {
             return;
         }
-        self.style_state.non_append_children.insert(parent);
-        self.style_state.append_only_children.remove(&parent);
+        self.style_inputs.non_append_children.insert(parent);
+        self.style_inputs.append_only_children.remove(&parent);
     }
     fn RecordAppendChildrenChange(
         &mut self,
@@ -12666,11 +12652,11 @@ impl PersistentDocument {
         if !self.ShouldRecordStyleChange(parent) {
             return;
         }
-        if !self.style_state.non_append_children.contains(&parent) {
-            self.style_state.append_only_children.insert(parent);
+        if !self.style_inputs.non_append_children.contains(&parent) {
+            self.style_inputs.append_only_children.insert(parent);
         }
         if self.arena[child].node_type == DOMNodeType::kElement {
-            self.style_state.inserted_style_subtrees.insert(child);
+            self.style_inputs.inserted_style_subtrees.insert(child);
         }
     }
     // cpp: StyleEngine::ClassChangedForElement / IdChangedForElement.
@@ -12685,7 +12671,7 @@ impl PersistentDocument {
         if !self.ShouldRecordStyleChange(node) {
             return;
         }
-        let change = self.style_state.attribute_changes.entry(node).or_insert_with(Default::default);
+        let change = self.style_inputs.attribute_changes.entry(node).or_insert_with(Default::default);
         // A repeated write of the same attribute in one style batch records
         // the existing name fact; do not allocate a second key string.
         if !change.names.contains(name) {
@@ -12746,7 +12732,7 @@ impl PersistentDocument {
     ) -> bool {
         self.RecordStyleChange(crate::style_state::StyleChange::AttributeValue(node));
         if sibling_sensitive && self.ShouldRecordStyleChange(node) {
-            self.style_state.sibling_sensitive_nodes.insert(node);
+            self.style_inputs.sibling_sensitive_nodes.insert(node);
         }
         // Blink core/mathml/mathml_padded_element.cc:15-32,54-69. These
         // lengths reach layout only through computed style. Preserve the
@@ -12826,7 +12812,7 @@ impl PersistentDocument {
     /// the requesting site so full rebuilds remain attributable.
     pub(crate) fn RequireLayoutTree(&mut self, site: &'static str) {
         browser_tracing::instant_with_text("layout", "DOM.RequireLayoutTree", site, &[]);
-        self.style_state.layout_inputs_require_tree = true;
+        self.layout_updates.layout_inputs_require_tree = true;
     }
     pub fn SetResolvedStyle(&mut self, node: usize, style: ResolvedNodeStyle) {
         self.SetResolvedStyleInternal(node, style, None);
@@ -12893,12 +12879,12 @@ impl PersistentDocument {
                 || !same_pseudo(&old.scroll_marker_group_after, &style.scroll_marker_group_after)
                 || !same_pseudo(&old.scroll_marker, &style.scroll_marker)
         });
-        self.style_state
+        self.layout_updates
             .layout_style_nodes
             .insert(self.arena[node].id);
         let needs_visual_update = visual_impact.is_none_or(|impact| !impact.IsEmpty());
         if needs_visual_update {
-            self.style_state
+            self.paint_updates
                 .paint_style_nodes
                 .insert(self.arena[node].id);
         }
@@ -12907,12 +12893,12 @@ impl PersistentDocument {
             // newly styled element has no resident attachment yet, so start
             // at its parent rather than enqueueing every new child separately.
             if let Some(parent) = self.FlatTreeParentElement(node).filter(|_| !has_committed_style) {
-                self.style_state.MarkChildLayoutTreeRoot(self.arena[parent].id);
+                self.layout_updates.MarkChildLayoutTreeRoot(self.arena[parent].id);
             } else {
-                self.style_state.MarkLayoutTreeRoot(self.arena[node].id);
+                self.layout_updates.MarkLayoutTreeRoot(self.arena[node].id);
             }
         }
-        self.style_state.paint_style_requires_export |= needs_visual_update && requires_export;
+        self.paint_updates.paint_style_requires_export |= needs_visual_update && requires_export;
         if needs_visual_update {
             // The style of SVG content inside a resource changed: a
             // LayoutObject child runs LayoutSVGResourceContainer::StyleChanged
@@ -12970,7 +12956,7 @@ impl PersistentDocument {
         if sizes_changed
             || current.svg_marker_resolved_lengths != resources.svg_marker_resolved_lengths
         {
-            self.style_state.geometry_input_nodes.insert(self.arena[node].id);
+            self.layout_updates.geometry_input_nodes.insert(self.arena[node].id);
         }
         self.arena[node].resolved_style.SetResources(resources);
         if region_lengths_changed {
@@ -12979,7 +12965,7 @@ impl PersistentDocument {
             // invalidates the filter chain (svg_filter_element.cc:105-121).
             self.InvalidateSVGResourcesFor(node, false);
         }
-        self.style_state
+        self.paint_updates
             .paint_style_nodes
             .insert(self.arena[node].id);
         self.resolved_style_revision = self.resolved_style_revision.saturating_add(1);
@@ -13006,13 +12992,13 @@ impl PersistentDocument {
         // update can skip clean siblings (container_node.cc:1622-1642).
         // Keep the path to this suppressed box dirty unless an ancestor
         // will actually detach its entire subtree.
-        let covered_by_attachment_ancestor = self.style_state.layout_inputs_require_tree || {
+        let covered_by_attachment_ancestor = self.layout_updates.layout_inputs_require_tree || {
             let mut ancestor = self.FlatTreeParentElement(node);
             let mut covered = false;
             while let Some(index) = ancestor {
                 let id = self.arena[index].id;
-                if self.style_state.layout_tree_roots.contains(&id)
-                    && !self.style_state.child_needs_reattach_layout_tree.contains(&id)
+                if self.layout_updates.layout_tree_roots.contains(&id)
+                    && !self.layout_updates.child_needs_reattach_layout_tree.contains(&id)
                 {
                     covered = true;
                     break;
@@ -13022,16 +13008,16 @@ impl PersistentDocument {
             covered
         };
         if !covered_by_attachment_ancestor {
-            self.style_state
+            self.layout_updates
                 .layout_style_nodes
                 .insert(self.arena[node].id);
-            self.style_state.MarkLayoutTreeRoot(self.arena[node].id);
-            self.style_state
+            self.layout_updates.MarkLayoutTreeRoot(self.arena[node].id);
+            self.paint_updates
                 .paint_style_nodes
                 .insert(self.arena[node].id);
         }
         self.InvalidateSVGResourcesFor(node, false);
-        self.style_state.paint_style_requires_export = true;
+        self.paint_updates.paint_style_requires_export = true;
         self.RemoveResolvedStyle(node);
         self.UserActionElementDetached(node);
         self.VTTNodeDidRecalcStyle(node);
@@ -13483,11 +13469,9 @@ mod task_ownership_tests {
     fn image_completion_tracks_current_style_and_pseudo_consumers() {
         use crate::style_state::StyleChange;
         fn reset(document: &mut PersistentDocument) {
-            let state = document.StyleStateMut();
-            state.all_dirty = false;
-            state.changes.clear();
-            state.geometry_input_nodes.clear();
-            state.impact = Default::default();
+            document.style_inputs.ClearStyleDirty();
+            document.DidApplyLayoutTree();
+            document.DidCommitPaint();
         }
         let mut document = PersistentDocument::new();
         let first = document.CreateElementDefault(DOMNamespace::kHTML, "div".into());
@@ -13529,14 +13513,14 @@ mod task_ownership_tests {
         reset(&mut document);
         document.SetImageResource("shared".into(), Default::default());
         assert_eq!(
-            document.StyleState().changes.iter().copied().collect::<std::collections::HashSet<_>>(),
+            document.style_inputs.changes.iter().copied().collect::<std::collections::HashSet<_>>(),
             [StyleChange::Resource(first), StyleChange::Resource(second)]
                 .into_iter()
                 .collect()
         );
-        assert!(document.StyleState().impact.layout);
-        assert_eq!(document.StyleState().geometry_input_nodes.len(), 1);
-        assert!(document.StyleState().geometry_input_nodes.contains(&document.Node(image).Id()));
+        assert!(document.paint_updates.impact.layout);
+        assert_eq!(document.layout_updates.geometry_input_nodes.len(), 1);
+        assert!(document.layout_updates.geometry_input_nodes.contains(&document.Node(image).Id()));
         for node in [first, second] {
             assert!(document.ResolvedStyleFor(node).is_none());
             assert!(document.ResourceInvalidatedStyleFor(node).is_some());
@@ -13545,10 +13529,10 @@ mod task_ownership_tests {
         for source in ["before", "after", "first-letter", "placeholder"] {
             reset(&mut document);
             document.SetImageResource(source.into(), Default::default());
-            assert!(!document.StyleState().impact.layout);
-            assert!(document.StyleState().geometry_input_nodes.is_empty());
+            assert!(!document.paint_updates.impact.layout);
+            assert!(document.layout_updates.geometry_input_nodes.is_empty());
             assert_eq!(
-                document.StyleState().changes.iter().copied().collect::<std::collections::HashSet<_>>(),
+                document.style_inputs.changes.iter().copied().collect::<std::collections::HashSet<_>>(),
                 [StyleChange::Resource(first)].into_iter().collect()
             );
         }
@@ -13565,14 +13549,14 @@ mod task_ownership_tests {
         assert!(document.ResolvedStyleFor(second).is_none());
         reset(&mut document);
         document.SetImageResource("unreferenced".into(), Default::default());
-        assert!(document.StyleState().changes.is_empty());
-        assert!(!document.StyleState().impact.layout);
-        assert!(document.StyleState().geometry_input_nodes.is_empty());
+        assert!(document.style_inputs.changes.is_empty());
+        assert!(!document.paint_updates.impact.layout);
+        assert!(document.layout_updates.geometry_input_nodes.is_empty());
         assert!(document.ResolvedStyleFor(first).is_some());
         reset(&mut document);
         document.SetImageResource("replacement".into(), Default::default());
         assert_eq!(
-            document.StyleState().changes.iter().copied().collect::<std::collections::HashSet<_>>(),
+            document.style_inputs.changes.iter().copied().collect::<std::collections::HashSet<_>>(),
             [StyleChange::Resource(first)].into_iter().collect()
         );
     }
@@ -13581,11 +13565,9 @@ mod task_ownership_tests {
     fn image_failure_updates_only_consumers_and_preserves_terminal_state() {
         use crate::style_state::StyleChange;
         fn reset(document: &mut PersistentDocument) {
-            let state = document.StyleStateMut();
-            state.all_dirty = false;
-            state.changes.clear();
-            state.geometry_input_nodes.clear();
-            state.impact = Default::default();
+            document.style_inputs.ClearStyleDirty();
+            document.DidApplyLayoutTree();
+            document.DidCommitPaint();
         }
         let mut document = PersistentDocument::new();
         let consumer = document.CreateElementDefault(DOMNamespace::kHTML, "div".into());
@@ -13604,11 +13586,11 @@ mod task_ownership_tests {
         assert!(document.ImageResourceFailedFor("mask.svg#icon"));
         assert!(document.ImageResourceFor("mask.svg#icon").is_none());
         assert_eq!(
-            document.StyleState().changes.iter().copied().collect::<std::collections::HashSet<_>>(),
+            document.style_inputs.changes.iter().copied().collect::<std::collections::HashSet<_>>(),
             [StyleChange::Resource(consumer)].into_iter().collect()
         );
-        assert!(!document.StyleState().impact.layout);
-        assert!(document.StyleState().geometry_input_nodes.is_empty());
+        assert!(!document.paint_updates.impact.layout);
+        assert!(document.layout_updates.geometry_input_nodes.is_empty());
         assert!(document.ResolvedStyleFor(consumer).is_none());
         assert!(document.ResourceInvalidatedStyleFor(consumer).is_some());
         assert!(document.ResolvedStyleFor(unrelated).is_some());
@@ -13617,8 +13599,8 @@ mod task_ownership_tests {
         assert!(!document.SetImageResourceFailed("mask.svg#icon".into()));
         assert!(!document.UpdateImageResourceIntrinsicSize("mask.svg#icon", Default::default()));
         assert!(document.ImageResourceFailedFor("mask.svg#icon"));
-        assert!(document.StyleState().changes.is_empty());
-        assert!(!document.StyleState().impact.layout);
+        assert!(document.style_inputs.changes.is_empty());
+        assert!(!document.paint_updates.impact.layout);
         document.SetImageResource(
             "mask.svg#icon".into(),
             ImageResourceMetadata {
@@ -13648,8 +13630,8 @@ mod task_ownership_tests {
         assert!(!document.SetImageResourceFailed("mask.svg#icon".into()));
         assert!(!document.ImageResourceFailedFor("mask.svg#icon"));
         assert_eq!(document.ImageResourceFor("mask.svg#icon").unwrap().id, 7);
-        assert!(document.StyleState().changes.is_empty());
-        assert!(!document.StyleState().impact.layout);
+        assert!(document.style_inputs.changes.is_empty());
+        assert!(!document.paint_updates.impact.layout);
 
         // AddImageResourceWithContent checks image IDs for uniqueness. A
         // later response with a different ID may rebind the same URL.
@@ -13665,8 +13647,8 @@ mod task_ownership_tests {
         assert_eq!(document.ImageResourceFor("mask.svg#icon").unwrap().id, 8);
         assert!(!document.SetImageResourceFailed("mask.svg#icon".into()));
         assert!(!document.ImageResourceFailedFor("mask.svg#icon"));
-        assert_eq!(document.StyleState().changes.iter().copied().collect::<Vec<_>>(), [StyleChange::Resource(consumer)]);
-        assert!(!document.StyleState().impact.layout);
+        assert_eq!(document.style_inputs.changes.iter().copied().collect::<Vec<_>>(), [StyleChange::Resource(consumer)]);
+        assert!(!document.paint_updates.impact.layout);
     }
 
     #[test]
@@ -13872,19 +13854,19 @@ mod collection_membership_epoch_tests {
         let before = d.CollectionMembershipKey();
         *d.NodeMut(e) = replacement;
         assert_ne!(before, d.CollectionMembershipKey());
-        d.style_state.impact = Default::default();
-        let geometry = d.style_state.measurement_geometry_revision;
+        d.paint_updates.impact = Default::default();
+        let geometry = d.layout_updates.measurement_geometry_revision;
         let fragment = d.CreateDocumentFragment();
         let temporary = d.CreateElementDefault(DOMNamespace::kHTML, "div".into());
         d.AppendChild(fragment, temporary);
         let text = d.AppendText(temporary, "first");
         d.AppendText(temporary, " and second");
         d.Remove(text);
-        assert_eq!(d.style_state.measurement_geometry_revision, geometry);
-        assert!(d.style_state.impact.IsEmpty());
+        assert_eq!(d.layout_updates.measurement_geometry_revision, geometry);
+        assert!(d.paint_updates.impact.IsEmpty());
         d.AppendChild(root, fragment);
-        assert!(d.style_state.measurement_geometry_revision > geometry);
-        assert!(d.style_state.impact.reattach);
+        assert!(d.layout_updates.measurement_geometry_revision > geometry);
+        assert!(d.paint_updates.impact.reattach);
         let before = d.CollectionMembershipKey();
         let clone = d.CloneNode(e, true);
         assert_ne!(before, d.CollectionMembershipKey());

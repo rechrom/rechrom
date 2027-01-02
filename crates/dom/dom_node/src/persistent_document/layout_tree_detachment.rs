@@ -67,9 +67,9 @@ impl PersistentDocument {
         })
     }
     pub(super) fn DirtyForStyleRecalc(&self, node: usize) -> bool {
-        self.style_state.all_dirty
-            || self.style_state.style_recalc_dirty_nodes.contains(&node)
-            || self.style_state.subtree_style_recalc_roots.contains(&node)
+        self.style_inputs.all_dirty
+            || self.style_inputs.style_recalc_dirty_nodes.contains(&node)
+            || self.style_inputs.subtree_style_recalc_roots.contains(&node)
     }
     /// Node.cc1568-1615. Preserve the real style-parent chain, dirty-bit early
     /// exits, flat-tree membership and original display-lock stopping points.
@@ -81,13 +81,13 @@ impl PersistentDocument {
         let parent_dirty = parent.is_some_and(|parent| self.DirtyForStyleRecalc(parent));
         let mut ancestor = parent;
         while let Some(current) = ancestor {
-            if self.style_state.child_needs_style_recalc.contains(&current) {
+            if self.style_inputs.child_needs_style_recalc.contains(&current) {
                 break;
             }
             if !self.IsConnectedToDocument(current) {
                 return;
             }
-            self.style_state.child_needs_style_recalc.insert(current);
+            self.style_inputs.child_needs_style_recalc.insert(current);
             if self.DirtyForStyleRecalc(current) || !self.DisplayLockShouldStyleChildren(current) {
                 break;
             }
@@ -106,10 +106,10 @@ impl PersistentDocument {
                 current = self.FlatTreeParentElement(ancestor);
             }
         }
-        self.style_state.detach_parent_recalc_roots.insert(node);
+        self.style_inputs.detach_parent_recalc_roots.insert(node);
         // This is the existing targeted layout-tree attachment input, not a
         // layout flush. Rebuild revisits native whitespace/list-item flags.
-        self.style_state.MarkChildLayoutTreeRoot(id);
+        self.layout_updates.MarkChildLayoutTreeRoot(id);
         self.lifecycle.ScheduleVisualUpdate();
     }
 }

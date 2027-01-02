@@ -2155,10 +2155,8 @@ pub fn AttachLayoutTree(
     let document = owner.GetDocument();
     tree.Reattach(
         &document
-            .StyleState()
-            .layout_reattach_nodes
-            .iter()
-            .copied()
+            .GetUpdate()
+            .ReattachNodes()
             .collect::<Vec<_>>(),
     );
     let document_element = document.DocumentElement();
@@ -2249,12 +2247,12 @@ fn IsWithinAttachmentRoots(document: &Document, roots: &HashSet<usize>, mut inde
 // 1634-1675). Keep the paths of the pending inputs before coalescing their
 // roots. Style recalc and synchronous layout consume different batches.
 fn LayoutTreeRebuildPaths(document: &Document) -> HashSet<usize> {
-    let state = document.StyleState();
+    let update = document.GetUpdate();
     let mut paths = HashSet::new();
-    for &id in state.layout_tree_roots.iter()
-        .chain(state.layout_style_nodes.iter())
-        .chain(&state.geometry_input_nodes)
-        .chain(&state.layout_reattach_nodes)
+    for id in update.TreeRoots()
+        .chain(update.LayoutStyleNodes())
+        .chain(update.GeometryNodes())
+        .chain(update.ReattachNodes())
     {
         let mut node = document.FindNodeById(id);
         while let Some(index) = node {
@@ -2282,11 +2280,11 @@ fn RebuildChildrenLayoutTrees(
 ) -> bool {
     let node = document.Node(root);
     let id = node.Id();
-    let state = document.StyleState();
-    if !state.child_needs_reattach_layout_tree.contains(&id)
-        || state.layout_reattach_nodes.contains(&id)
-        || state.layout_style_nodes.contains(&id)
-        || state.geometry_input_nodes.contains(&id)
+    let update = document.GetUpdate();
+    if !update.ChildNeedsReattach(id)
+        || update.NeedsReattach(id)
+        || update.HasLayoutStyle(id)
+        || update.HasGeometry(id)
         || node.Namespace() != DOMNamespace::kHTML
         || parent == document.Root()
         || document.HasScrollMarkerGroups()
@@ -2362,42 +2360,40 @@ pub(super) fn RebuildLayoutTree(
     receive: &mut impl FnMut(&Document, LayoutTreeUpdate<'_>) -> bool,
 ) -> bool {
     let document = owner.GetDocument();
-    let state = document.StyleState();
-    if state.layout_inputs_require_tree {
+    let update = document.GetUpdate();
+    if update.RequiresTree() {
         return false;
     }
     // The Document's own LayoutView (a viewport style its in-place SetStyle
     // did not apply) has no element attachment root; only the
     // whole-document attach re-creates or re-styles it.
     let document_id = document.Node(document.Root()).Id();
-    if state.layout_tree_roots.contains(&document_id)
-        || state.layout_style_nodes.contains(&document_id)
+    if update.HasTreeRoot(document_id)
+        || update.HasLayoutStyle(document_id)
     {
         return false;
     }
     let mut select_trace = browser_tracing::span("layout", "DOM.SelectAttachmentRoots");
-    select_trace.set("tree_roots", state.layout_tree_roots.len() as f64);
-    select_trace.set("style_nodes", state.layout_style_nodes.len() as f64);
-    select_trace.set("geometry_nodes", state.geometry_input_nodes.len() as f64);
-    select_trace.set("reattach_nodes", state.layout_reattach_nodes.len() as f64);
-    let mut roots = state
-        .layout_tree_roots
-        .iter()
-        .filter_map(|&id| {
+    select_trace.set("tree_roots", update.TreeRoots().len() as f64);
+    select_trace.set("style_nodes", update.LayoutStyleCount() as f64);
+    select_trace.set("geometry_nodes", update.GeometryNodes().len() as f64);
+    select_trace.set("reattach_nodes", update.ReattachNodes().len() as f64);
+    let mut roots = update
+        .TreeRoots()
+        .filter_map(|id| {
             document
                 .FindNodeById(id)
                 .and_then(|index| AttachmentRoot(document, index))
         })
         .collect::<Vec<_>>();
     let mut candidates = roots.iter().copied().collect::<HashSet<_>>();
-    for id in state
-        .layout_style_nodes
-        .iter()
-        .chain(&state.geometry_input_nodes)
-        .chain(&state.layout_reattach_nodes)
+    for id in update
+        .LayoutStyleNodes()
+        .chain(update.GeometryNodes())
+        .chain(update.ReattachNodes())
     {
         let Some(index) = document
-            .FindNodeById(*id)
+            .FindNodeById(id)
             .filter(|&i| document.IsConnectedToDocument(i))
         else {
             continue;
@@ -2449,12 +2445,10 @@ pub(super) fn RebuildLayoutTree(
         return false;
     }
     let _apply_trace = browser_tracing::span("layout", "DOM.ApplyAttachmentSubtrees");
-    let mut reattach = state
-        .layout_reattach_nodes
-        .iter()
-        .copied()
+    let mut reattach = update
+        .ReattachNodes()
         .collect::<Vec<_>>();
-    let rebuild_paths = (!state.child_needs_reattach_layout_tree.is_empty())
+    let rebuild_paths = update.HasChildReattachments()
         .then(|| LayoutTreeRebuildPaths(document));
     let mut completed = HashSet::new();
     for mut root in roots {

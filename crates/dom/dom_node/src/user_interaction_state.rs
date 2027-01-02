@@ -115,18 +115,14 @@ impl DOM {
         // class, so any change is a selector-state change.
         let mut invalidation = LifecycleInvalidation::STYLE;
         if needs_paint {
-            self.InvalidatePaint();
-            self.GetDocumentMut()
-                .StyleStateMut()
-                .paint_style_nodes
-                .extend(
-                    previous
-                        .Elements()
-                        .into_iter()
-                        .chain(state.Elements())
-                        .flatten()
-                        .map(Element::Id),
-                );
+            self.InvalidatePaintNodes(
+                previous
+                    .Elements()
+                    .into_iter()
+                    .chain(state.Elements())
+                    .flatten()
+                    .map(Element::Id),
+            );
             // Focus/hover/active change native appearance and focus/caret
             // paint, not box geometry: the last geometry stays current.
             invalidation |= LifecycleInvalidation::PAINT;

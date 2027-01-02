@@ -515,8 +515,8 @@ impl StyleInvalidationEngine {
 
     /// cpp: StyleEngine::ScheduleInvalidationsForHasPseudoAffectedByInsertion /
     /// ...ByRemoval (style_engine.cc:2304-2423) for the element children
-    /// `parent` gained or lost in this batch (StyleState::
-    /// has_changed_children). Propagates the :has() flags onto inserted
+    /// `parent` gained or lost in this batch (StyleDirtyTraverser::
+    /// HasChangedChildren). Propagates the :has() flags onto inserted
     /// subtrees as Blink does at insertion, and returns which :has()
     /// invalidation the change needs: None for none, Some(false) for the
     /// ordinary walk (ForInsertion / ForRemoval), Some(true) for the walk

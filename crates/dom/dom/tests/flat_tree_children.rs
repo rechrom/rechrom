@@ -54,40 +54,40 @@ fn flat_tree_mutations_revoke_geometry_independently_of_style_equality() {
     // Geometry invalidation belongs to the active document. Detached shadow
     // construction is covered separately by the retained style pipeline test.
     d.AppendChild(d.Root(), host);
-    d.StyleStateMut().impact = Default::default();
-    let before = d.StyleState().measurement_geometry_revision;
+    d.DidCommitPaint();
+    let before = d.Query().GeometryRevision();
     let root = d.AttachShadowRootWithSlotAssignment(
         host,
         DOMShadowRootMode::kClosed,
         DOMSlotAssignmentMode::kManual,
     );
-    assert!(d.StyleState().impact.reattach);
-    assert_ne!(d.StyleState().measurement_geometry_revision, before);
+    assert!(d.Query().StyleImpact().reattach);
+    assert_ne!(d.Query().GeometryRevision(), before);
     let slot = element(d, "slot", root);
     let a = element(d, "span", host);
     let b = d.CreateText("text".into());
     d.AppendChild(host, b);
     d.AssignSlotNodes(slot, vec![a, b]);
     assert_eq!(d.FlatTreeChildren(slot).as_ref(), &[a, b]);
-    let before = d.StyleState().measurement_geometry_revision;
+    let before = d.Query().GeometryRevision();
     d.AssignSlotNodes(slot, vec![b, a]);
-    assert_ne!(d.StyleState().measurement_geometry_revision, before);
+    assert_ne!(d.Query().GeometryRevision(), before);
     assert_eq!(d.FlatTreeChildren(slot).as_ref(), &[b, a]);
-    let before = d.StyleState().measurement_geometry_revision;
+    let before = d.Query().GeometryRevision();
     assert!(!d.AssignSlotNodes(slot, vec![b, a]));
-    assert_eq!(d.StyleState().measurement_geometry_revision, before);
+    assert_eq!(d.Query().GeometryRevision(), before);
     attribute(d, slot, "name", "renamed");
-    assert_ne!(d.StyleState().measurement_geometry_revision, before);
-    let before = d.StyleState().measurement_geometry_revision;
+    assert_ne!(d.Query().GeometryRevision(), before);
+    let before = d.Query().GeometryRevision();
     attribute(d, slot, "name", "renamed");
-    assert_eq!(d.StyleState().measurement_geometry_revision, before);
+    assert_eq!(d.Query().GeometryRevision(), before);
     attribute(d, a, "slot", "named");
-    assert_ne!(d.StyleState().measurement_geometry_revision, before);
-    let before = d.StyleState().measurement_geometry_revision;
+    assert_ne!(d.Query().GeometryRevision(), before);
+    let before = d.Query().GeometryRevision();
     attribute(d, a, "slot", "named");
-    assert_eq!(d.StyleState().measurement_geometry_revision, before);
+    assert_eq!(d.Query().GeometryRevision(), before);
     d.RemoveAttributeDefault(slot, "name");
-    assert_ne!(d.StyleState().measurement_geometry_revision, before);
+    assert_ne!(d.Query().GeometryRevision(), before);
 }
 
 #[test]

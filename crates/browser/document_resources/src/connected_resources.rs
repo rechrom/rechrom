@@ -100,7 +100,7 @@ impl ConnectedResourceDiscovery {
                         .filter(|&parent| tree.Node(parent).IsStyleElement())
                 };
                 style
-                    .filter(|&index| owner.NeedsStyleSheetParsing(tree.Node(index).Id()))
+                    .filter(|&index| tree.Query().NeedsStyleSheetParsing(tree.Node(index).Id()))
                     .map(|index| {
                         fn AppendText(document: &Document, index: usize, result: &mut String) {
                             if document.Node(index).Type() == DOMNodeType::kText {

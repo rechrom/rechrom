@@ -1,4 +1,5 @@
 // Link the Rust layout destructor boundary retained by DOM.
+use dom::style_document::IStyleDocument as _;
 use layout as _;
 
 use dom::persistent_document::{DOMAttribute, DOMNamespace, DOMNodeType, PersistentDocument, DOM};
@@ -500,7 +501,7 @@ fn parser_text_preserves_mutations_without_api_edit_notifications() {
             HTMLParserStatus::kNeedMoreInput
         );
         let parent = find(doc, "host").unwrap();
-        doc.StyleStateMut().all_dirty = false;
+        dom::style_document::IStyleDocument::ClearDirty(doc, Default::default(), Default::default(), None);
         let observer = doc.AllocateMutationObserverId();
         assert!(doc.RegisterMutationObserver(
             observer,
@@ -525,7 +526,7 @@ fn parser_text_preserves_mutations_without_api_edit_notifications() {
         }
         let text = doc.Node(parent).Children()[0];
         assert_eq!(doc.Node(text).Data(), "甲😀");
-        assert!(doc.StyleState().child_change_boundaries[&parent]
+        assert!(doc.GetDirtyTraverser().ChildChangeBoundaries()[&parent]
             .as_ref()
             .unwrap()
             .is_empty());

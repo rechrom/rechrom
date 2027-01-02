@@ -338,7 +338,7 @@ impl PersistentDocument {
             .or_else(|| self.Node(area).Parent());
         if let Some(container) = container {
             let id = self.Node(container).Id();
-            self.StyleStateMut().layout_reattach_nodes.insert(id);
+            self.layout_updates.layout_reattach_nodes.insert(id);
             self.RecordLayoutInputChange(container);
         }
     }

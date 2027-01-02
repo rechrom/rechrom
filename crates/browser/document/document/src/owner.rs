@@ -113,16 +113,7 @@ impl IDocumentEngine for DocumentEngine {
         let tree = owner.GetDocument();
         // Document::UpdateStyleAndLayoutTree (document.cc:2625-2672).
         // Element and resource inputs can arrive without a style recalc.
-        let style = tree.StyleState();
-        let tree_changed = self.pending_layout.take()
-            || style.layout_inputs_require_tree
-            || !style.layout_tree_roots.is_empty()
-            || !style.layout_reattach_nodes.is_empty()
-            || !style.layout_style_nodes.is_empty()
-            || !style.geometry_input_nodes.is_empty()
-            || !style.editing_input_nodes.is_empty()
-            || tree.HasLayoutTreeDetachments()
-            || tree.HasPendingSVGResourceInvalidations();
+        let tree_changed = self.pending_layout.take() || tree.GetUpdate().NeedsLayoutTreeUpdate();
         let blocks = tree.FullscreenElement()
             .is_some_and(|element| Some(element) != tree.DocumentElement());
         let fullscreen_scroll_block_changed =

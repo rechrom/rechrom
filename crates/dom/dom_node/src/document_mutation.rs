@@ -245,7 +245,7 @@ pub fn ApplyDOMMutationInTurn(
         mutation.mutation_type,
         DOMMutationType::kSetAttribute | DOMMutationType::kRemoveAttribute
     );
-    let geometry_before = owner.borrow().GetMeasurementGeometryRevision();
+    let geometry_before = owner.borrow().GetDocument().Query().GeometryRevision();
     let geometry_recorded_by_dom = matches!(
         mutation.mutation_type,
         DOMMutationType::kAppendChild
@@ -265,7 +265,7 @@ pub fn ApplyDOMMutationInTurn(
     if no_lifecycle_change {
         return Ok(DocumentEffects::default());
     }
-    let geometry_changed = owner.borrow().GetMeasurementGeometryRevision() != geometry_before;
+    let geometry_changed = owner.borrow().GetDocument().Query().GeometryRevision() != geometry_before;
     let connected_subtree = match mutation.mutation_type {
         // InlineCSSStyleDeclaration::DidMutate -> Element::
         // InvalidateStyleAttribute (inline_css_style_declaration.cc:36-55,
