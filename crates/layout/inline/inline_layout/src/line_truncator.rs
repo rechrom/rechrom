@@ -14,7 +14,7 @@ use foundation::{
     DirectionFromLevel, IsLtr, IsRtl, LayoutUnit, Member, RuntimeEnabledFeatures, String,
     TextDirection, To, Visitor,
 };
-use icu::UBiDiLevel;
+use icu_text::UBiDiLevel;
 use crate::logical_line_item::{LogicalLineItem, LogicalLineItems};
 use crate::physical_box_fragment::PhysicalBoxFragment;
 use layout_base::internal::style_variant::StyleVariant;

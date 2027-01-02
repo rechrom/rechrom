@@ -1,22 +1,17 @@
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-//! The ICU4C API surface Blink and Chromium call, implemented on ICU4X and
-//! pure-Rust Unicode crates; no system ICU is linked.
-
-mod collation_search;
-#[cfg(test)]
-mod tests;
-mod ustring;
+//! Unicode operations for WTF strings, text breaking and shaping.
+//! The embedding selects locale services and passes a word provider to the
+//! iterator. Text operations have no dependency on the Intl service bundle.
 
 pub mod case_map;
-pub mod date_time_locale;
-pub mod idna;
-pub mod intl;
-pub mod string_search;
 pub mod text_codec;
-pub mod text_search_icu;
 pub mod ubidi_ffi;
 pub mod ubrk_ffi;
+mod ustring;
+pub mod words;
+
+pub use ustring::code_points;
 
 // C ABI values from the vendored ICU headers used by the C++ tree.
 // cpp: icu/unicode/ubidi.h:340-340
@@ -27,7 +22,3 @@ pub const USCRIPT_CODE_LIMIT: i32 = 213;
 
 // cpp: icu/unicode/uscript.h:115-115
 pub const USCRIPT_LATIN: i32 = 25;
-
-pub mod filename_unicode;
-
-pub mod spoof;

@@ -34,13 +34,21 @@ an adjusted description. Native layout recovers its own concrete font
 through `LayoutStyleFont` for shaping. Neither the style engine nor its
 shared computed values require the native font engine in production.
 
-## Graphics dependencies
+## Production dependencies
 
-The DOM owns canvas elements through `canvas_element`. CSS animation planning
-uses the target properties and element identity exposed by `compositor_animation`.
-Neither path constructs a drawing context or imports compositor property trees.
-`style_three_doors` checks the transitive workspace dependencies. To inspect
-the production graph without test-only engines, run `cargo tree -p style -e normal`.
+| Operation | Style uses | The embedding supplies |
+|---|---|---|
+| CSS animations and transitions | [CSSAnimationUpdate](../animation/css/css_animation_update/src/lib.rs) values computed during recalc | The frame delivers these values to the animation engine for sampling and compositor planning. |
+| Unicode text | [icu_text](../base/icu/icu_text/src/lib.rs) for case mapping, bidi and segmentation | The browser selects Intl services and the editing locale. |
+| Canvas elements | The DOM's `canvas_element` context owner | Context factories select a recorder and a drawing backend. |
+
+The animation engine re-exports the same update type. The frame can move
+`changes.animation` directly into `AnimationMutation::ApplyCSSAnimationUpdate`.
+Recalculation requires no animation engine instance.
+
+`style_three_doors` checks the transitive workspace dependencies. Inspect
+the production graph with `cargo tree -p style -e normal` and check the
+standalone library with `cargo check -p style --lib`.
 
 ## Standalone style calculation
 

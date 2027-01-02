@@ -58,9 +58,9 @@ impl Character {
             // ICU u_getIntPropertyValue supports binary as well as enum
             // properties. UCHAR_IDEOGRAPHIC = 17; DECOMPOSITION_TYPE = 0x1003.
             let ideographic =
-                unsafe { icu::ubidi_ffi::u_getIntPropertyValue(character, 17) } != 0;
+                unsafe { icu_text::ubidi_ffi::u_getIntPropertyValue(character, 17) } != 0;
             let decomposition =
-                unsafe { icu::ubidi_ffi::u_getIntPropertyValue(character, 0x1003) };
+                unsafe { icu_text::ubidi_ffi::u_getIntPropertyValue(character, 0x1003) };
             return ideographic && decomposition != 1 && decomposition != 2;
         }
         let key = ((character as u64) << 21) | selector as u64;
@@ -82,11 +82,11 @@ impl Character {
                 == 0
     }
     pub fn IsEmojiComponent(c: i32) -> bool {
-        unsafe { icu::ubidi_ffi::u_getIntPropertyValue(c, 61) != 0 }
+        unsafe { icu_text::ubidi_ffi::u_getIntPropertyValue(c, 61) != 0 }
     }
     pub fn IsCommonOrInheritedScript(c: i32) -> bool {
         let mut error = 0;
-        let script = unsafe { icu::ubidi_ffi::uscript_getScript(c, &mut error) };
+        let script = unsafe { icu_text::ubidi_ffi::uscript_getScript(c, &mut error) };
         error <= 0 && (script == 0 || script == 1)
     }
     pub fn IsCjkIdeographOrSymbol(c: i32) -> bool {

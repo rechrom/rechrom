@@ -14,6 +14,6 @@ web_capabilities = { path = "../web_capabilities" }
 gfx = { path = "../gfx" }
 browser_tracing = { path = "../tracing" }
 # Keep translated primitives independent of the higher-level interfaces here.
-icu = { path = "../icu" }
+icu_text = { path = "../icu/icu_text" }
 smallvec = { version = "1.16.2", features = ["const_generics"] }
 

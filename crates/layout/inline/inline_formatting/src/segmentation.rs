@@ -80,7 +80,7 @@ fn InlineNodeSegmentScriptRuns(
             let range = RunSegmenterRange {
                 start: 0,
                 end: text_content.length(),
-                script: icu::USCRIPT_LATIN,
+                script: icu_text::USCRIPT_LATIN,
                 render_orientation: RenderOrientation::kOrientationKeep,
                 font_fallback_priority: FontFallbackPriority::kText,
             };

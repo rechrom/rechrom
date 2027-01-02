@@ -8,7 +8,7 @@ line_layout = { path = "../line_layout" }
 layout_geometry = { path = "../../layout_geometry" }
 inline_runs = { path = "../inline_runs" }
 text_break = { path = "../../../text/text_break" }
-icu = { path = "../../../base/icu" }
+icu_text = { path = "../../../base/icu/icu_text" }
 browser_tracing = { path = "../../../base/tracing" }
 font_engine = { path = "../../../text/font_engine" }
 foundation = { path = "../../../base/foundation" }

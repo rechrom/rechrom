@@ -16,11 +16,17 @@ and a flat `src/` with a `lib.rs` entry point.
 | `animation` | `DocumentEngines` | Order mutations and Window work, collect paint changes | `engine.rs`, `tests.rs` |
 | `document_timeline` | `AnimationEngine` | Validate source sequence and time, map timelines, schedule service | `engine.rs` |
 | `web_animations` | `AnimationEngine` | Window objects, timing, pending tasks, samples and notifications | `engine.rs`, `objects.rs`, `timing.rs`, `keyframes.rs` |
+| `css/css_animation_update` | Style and `animation_data` | Typed animation lists, timelines, timing and property changes exchanged after recalc | `lib.rs` |
 | `css/css_animations` | `AnimationEngine` | Retain CSS effects, sample document and scroll timelines, expose script and image views | `engine.rs`, `sampling.rs`, `scroll_timeline.rs`, `objects.rs`, `image.rs` |
 | `css/transitions` | `CSSAnimationEngine` | Retain transitions, resolve starts, reverse, sample and cancel | `engine.rs` |
 | `css/compositor_planning` | `CSSAnimationEngine` | Resolve curves and plan cc model installation, replacement and removal | `engine.rs`, `curves.rs` |
 | `animation_data` | Shared | Update and result values, timeline contract, interpolation, paint batch | `effects.rs`, `timeline.rs`, `interpolation.rs`, `batch.rs` |
 | `css/playback` | Shared | CSS animation and transition playback, promise state and mutable view | `state.rs` |
+
+Style publishes `CSSAnimationUpdate` from the shared `css_animation_update`
+package. The frame moves the result into the selected animation engine.
+`animation_data` re-exports that type for the consumer and owns the runtime
+samples and events. The update package depends only on CSSOM and values.
 
 Only the direct parent selects a child. This example assembles a document
 with CSS effects and no script service. An embedding can replace any of

@@ -9,7 +9,7 @@ platform = { path = "../platform" }
 font_engine = { path = "../../text/font_engine" }
 foundation = { path = "../../base/foundation" }
 style_values = { path = "../../base/style_values" }
-icu = { path = "../../base/icu" }
+icu_text = { path = "../../base/icu/icu_text" }
 text_break = { path = "../../text/text_break" }
 interaction = { path = "../../interaction/interaction", optional = true }
 webaudio = { path = "../../media/webaudio", optional = true }

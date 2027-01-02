@@ -88,7 +88,7 @@ impl DocumentStyleEngine {
     /// taken. The caller hands them to the Document's AnimationEngine
     /// (`animation::AnimationMutation::ApplyCSSAnimationUpdate`). Empty when no
     /// element's animation list or @keyframes rule changed.
-    pub(super) fn TakePendingAnimationUpdate(&mut self) -> animation::CSSAnimationUpdate {
+    pub(super) fn TakePendingAnimationUpdate(&mut self) -> css_animation_update::CSSAnimationUpdate {
         self.css_animations
             .first_mut()
             .map(animations::CSSAnimations::TakePendingUpdate)

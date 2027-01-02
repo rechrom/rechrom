@@ -22,7 +22,7 @@ use icu_properties::props::{GeneralCategory, GeneralCategoryGroup, Script};
 use icu_properties::script::ScriptWithExtensions;
 use icu_properties::{CodePointMapData, PropertyParser};
 
-use crate::ustring::code_points;
+use icu_text::code_points;
 
 const U_ILLEGAL_ARGUMENT_ERROR: i32 = 1;
 const U_REGEX_RULE_SYNTAX: i32 = 0x10300;

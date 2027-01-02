@@ -1,6 +1,6 @@
 //! Context-owned internationalization services. Locale and time zone preferences
 //! stay on the platform. Providers must answer synchronously on any thread.
-use std::{ffi::CString, sync::Arc};
+use std::sync::Arc;
 
 mod collation;
 mod date;
@@ -22,9 +22,10 @@ pub use collation::{CollationProvider, CollationRequest, IcuCollationProvider};
 pub use date::{DateTimeProvider, DateTimeRequest, IcuDateTimeProvider};
 pub use relative::{IcuRelativeTimeProvider, RelativeTimeProvider, RelativeTimeRequest};
 mod names;
-mod words;
 pub use names::{IcuDisplayNamesProvider, IcuTimeZoneNamesProvider};
-pub use words::{IcuWordBreakProvider, UnicodeWordBreakProvider};
+pub use icu_text::words::{
+    IcuWordBreakProvider, TextBreakLocale, UnicodeWordBreakProvider, WordBreakProvider, WordKind,
+};
 
 #[derive(Clone)]
 pub struct IntlProvider {
@@ -84,47 +85,6 @@ impl Default for IntlProvider {
             Self::full()
         }
     }
-}
-
-/// The editing locale travels with its Page's word iterator factory.
-#[derive(Clone)]
-pub struct TextBreakLocale {
-    pub locale: CString,
-    pub word_break: Arc<dyn WordBreakProvider>,
-}
-
-impl Default for TextBreakLocale {
-    fn default() -> Self {
-        Self {
-            locale: CString::default(),
-            word_break: if cfg!(target_arch = "wasm32") {
-                Arc::new(UnicodeWordBreakProvider)
-            } else {
-                Arc::new(IcuWordBreakProvider)
-            },
-        }
-    }
-}
-
-impl std::fmt::Debug for TextBreakLocale {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TextBreakLocale")
-            .field("locale", &self.locale)
-            .finish_non_exhaustive()
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WordKind {
-    None,
-    Letter,
-    Number,
-}
-
-pub trait WordBreakProvider: Send + Sync {
-    /// Report each segment's end in UTF-16 code units and kind, in order.
-    /// Include whitespace and punctuation as segments of kind None.
-    fn segments(&self, locale: &str, text: &[u16], emit: &mut dyn FnMut(usize, WordKind));
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

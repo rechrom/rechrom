@@ -10,4 +10,4 @@ interaction_output = { path = "../../interaction_output" }
 foundation = { path = "../../../base/foundation" }
 
 [dev-dependencies]
-icu = { path = "../../../base/icu" }
+icu = { path = "../../../base/icu/icu" }

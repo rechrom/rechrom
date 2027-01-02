@@ -184,6 +184,7 @@ dependencies = [
 name = "animation_data"
 version = "0.0.1"
 dependencies = [
+ "css_animation_update",
  "cssom",
  "foundation",
  "scroll_animation",
@@ -1349,6 +1350,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "css_animation_update"
+version = "0.0.1"
+dependencies = [
+ "cssom",
+ "foundation",
+ "style_values",
+]
+
+[[package]]
 name = "css_animations"
 version = "0.0.1"
 dependencies = [
@@ -2342,8 +2352,8 @@ dependencies = [
  "foundation",
  "gfx",
  "harfrust",
- "icu",
  "icu_properties",
+ "icu_text",
  "memory_allocator",
  "read-fonts 0.47.0",
  "text_break",
@@ -2442,7 +2452,7 @@ dependencies = [
  "base_containers",
  "browser_tracing",
  "gfx",
- "icu",
+ "icu_text",
  "memory_allocator",
  "smallvec",
  "web_capabilities",
@@ -3000,10 +3010,8 @@ dependencies = [
 name = "icu"
 version = "0.0.1"
 dependencies = [
- "encoding_rs",
  "fixed_decimal",
  "icu_calendar",
- "icu_casemap",
  "icu_collator",
  "icu_collections",
  "icu_datetime",
@@ -3017,12 +3025,11 @@ dependencies = [
  "icu_properties",
  "icu_provider",
  "icu_segmenter",
+ "icu_text",
  "icu_time",
  "idna",
  "jiff",
  "regex",
- "unicode-bidi",
- "unicode-segmentation",
  "writeable",
 ]
 
@@ -3398,6 +3405,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae293c039020f9ec10710af98d29ce6aa2051486638b49c9a6409f3b4a9e98ad"
 
 [[package]]
+name = "icu_text"
+version = "0.0.1"
+dependencies = [
+ "encoding_rs",
+ "icu_casemap",
+ "icu_locale_core",
+ "icu_normalizer",
+ "icu_properties",
+ "icu_segmenter",
+ "unicode-bidi",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "icu_time"
 version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3541,7 +3562,7 @@ dependencies = [
  "browser_tracing",
  "font_engine",
  "foundation",
- "icu",
+ "icu_text",
  "inline_runs",
  "layout_base",
  "layout_style",
@@ -3556,7 +3577,7 @@ dependencies = [
  "browser_tracing",
  "font_engine",
  "foundation",
- "icu",
+ "icu_text",
  "inline_formatting",
  "inline_runs",
  "layout_base",
@@ -4649,7 +4670,7 @@ dependencies = [
  "font_engine",
  "foundation",
  "gfx",
- "icu",
+ "icu_text",
  "image_resource",
  "intersection_observer",
  "layout_geometry",
@@ -6383,7 +6404,7 @@ dependencies = [
  "cc",
  "font_engine",
  "foundation",
- "icu",
+ "icu_text",
  "image_resource",
  "interaction",
  "media",
@@ -8024,9 +8045,9 @@ dependencies = [
 name = "style"
 version = "0.0.1"
 dependencies = [
- "animation",
  "browser_tracing",
  "container_query",
+ "css_animation_update",
  "cssom",
  "dom_node",
  "font_contracts",
@@ -8495,6 +8516,7 @@ dependencies = [
  "foundation",
  "icu",
  "icu_properties",
+ "icu_text",
 ]
 
 [[package]]

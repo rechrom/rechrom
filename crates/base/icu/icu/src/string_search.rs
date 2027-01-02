@@ -43,6 +43,11 @@ fn BasicFind(pattern: &[u16], text: &[u16]) -> Option<(usize, usize)> {
         .map(|i| (i, pattern.len()))
 }
 
+pub fn StartsWithIgnoringCaseAndAccents(text: &[u16], prefix: &[u16]) -> bool {
+    StringSearchIgnoringCaseAndAccents(prefix, text)
+        .is_some_and(|(index, _)| index == 0)
+}
+
 /// The first match of `pattern` in `text`, ignoring case and accents.
 pub fn StringSearchIgnoringCaseAndAccents(pattern: &[u16], text: &[u16]) -> Option<(usize, usize)> {
     find_in_locale(&default_locale(),pattern,text)

@@ -49,6 +49,7 @@ const ROOTS: &[(&str, Root)] = &[
     ("discardable_memory", Root::Base),
     ("executor", Root::Base),
     ("skia", Root::Base),
+    ("icu_text", Root::Base),
     ("icu", Root::Base),
     ("xml", Root::Base),
     // The checksummed append-only record log under the profile's on-disk
@@ -196,7 +197,7 @@ const ENGINES: &[Engine] = &[
         // StyleResolver::ApplyAnimatedStyle -> CSSAnimations::CalculateAnimationUpdate
         // (core/animation/css/css_animations.cc): Style computes each element's
         // animation update at recalc.
-        uses: &["dom_node", "cssom", "animation"],
+        uses: &["dom_node", "cssom", "css_animation_update"],
     },
     Engine {
         name: "Layout",
@@ -653,6 +654,15 @@ const ENGINES: &[Engine] = &[
         // engine's records and frames.
         uses: &["canvas"],
     },
+    // Typed Style output shared with animation_data. The producer
+    // never needs a timeline, playback state or compositor planner.
+    Engine {
+        name: "css_animation_update",
+        pipeline: false,
+        facades: &["css_animation_update"],
+        internals: &[],
+        uses: &["cssom"],
+    },
     Engine {
         name: "animation",
         pipeline: false,
@@ -661,7 +671,7 @@ const ENGINES: &[Engine] = &[
             "animation_data", "document_timeline", "web_animations", "css_animations",
             "playback", "transitions", "compositor_planning",
         ],
-        uses: &["cssom"],
+        uses: &["cssom", "css_animation_update"],
     },
     // DOM and context implementations use the element owner and its
     // contracts. The element cannot depend on a concrete context.
@@ -2348,8 +2358,8 @@ fn style_three_doors() {
     let style_root = normalize(&root().join("crates/style"));
     let mut violations = Vec::new();
 
-    // The cascade also reaches DOM and CSS animation. Check the production
-    // dependency closure so a new path through either cannot select a backend.
+    // Follow all production paths through DOM, animation updates and
+    // shared text primitives. Only the embedding selects these engines.
     let deps = graph();
     let mut visited = BTreeSet::new();
     let mut pending = vec!["style"];
@@ -2358,7 +2368,11 @@ fn style_three_doors() {
             continue;
         }
         for child in &deps[owner] {
-            if matches!(child.as_str(), "skia" | "font_engine" | "canvas_2d" | "compositor_tree") {
+            if matches!(
+                child.as_str(),
+                "skia" | "font_engine" | "canvas_2d" | "compositor_tree"
+                    | "icu" | "animation" | "animation_data" | "compositor_animation"
+            ) {
                 violations.push(format!("style reaches {child} through {owner}"));
             } else {
                 pending.push(child.as_str());

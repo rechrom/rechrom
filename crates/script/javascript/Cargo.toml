@@ -7,7 +7,7 @@ edition = "2021"
 inspector = []
 
 [dependencies]
-icu = { path = "../../base/icu" }
+icu = { path = "../../base/icu/icu" }
 dom_values = { path = "../../base/dom_values" }
 foundation = { path = "../../base/foundation" }
 executor = { path = "../../base/executor" }

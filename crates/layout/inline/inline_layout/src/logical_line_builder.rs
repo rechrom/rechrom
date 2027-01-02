@@ -9,7 +9,7 @@ use text_break::bidi_paragraph::BidiParagraph;
 use font_engine::description::FontBaseline;
 use foundation::{HeapVector, IsA, IsLtr, LayoutUnit, MakeGarbageCollectedDefault, Member, RuntimeEnabledFeatures, String, TextDirection, To, WritingDirectionMode};
 use style_values::{EPosition, ETextAlign, RubyPosition};
-use icu::UBiDiLevel;
+use icu_text::UBiDiLevel;
 use crate::inline_break_token::InlineBreakToken;
 use crate::inline_items_data::OpenTagItems;
 use crate::logical_box_fragment::LogicalBoxFragment;

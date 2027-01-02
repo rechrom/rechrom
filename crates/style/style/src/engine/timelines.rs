@@ -2,7 +2,7 @@
 //! CSSAnimations named scroll/view timelines. Recalc tracks definitions
 //! and references separately, including sources with no animation of their own.
 use super::*;
-use animation::{AnimationRangeOffset, CSSAnimationTimeline, ScrollTimelineSource};
+use css_animation_update::{AnimationRangeOffset, CSSAnimationTimeline, ScrollTimelineSource};
 use layout_style::style::css_timing_data::{
     CSSAnimationData, CSSTimingData, StyleTimeline, TimelineOffset,
 };

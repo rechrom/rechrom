@@ -1,6 +1,6 @@
 // third_party/blink/renderer/platform/fonts/shaping/case_mapping_harfbuzz_buffer_filler.cc:24-98
 use crate::fonts::opentype::open_type_caps_support::CaseMapIntend;
-use icu::case_map::CaseMap;
+use icu_text::case_map::CaseMap;
 use std::cell::OnceCell;
 
 // Share a length-preserving mapping across runs of the same segment. The

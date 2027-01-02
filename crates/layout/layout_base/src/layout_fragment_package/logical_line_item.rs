@@ -7,7 +7,7 @@ use foundation::{
     DirectionFromLevel, DynamicTo, HeapVector, LayoutUnit, Member, StrCat, String,
     TextDirection, Visitor, WritingDirectionMode, WritingMode,
 };
-use icu::UBiDiLevel;
+use icu_text::UBiDiLevel;
 use crate::internal::inline_item::{InlineItem, InlineItemType};
 use crate::internal::inline_item_result::{InlineItemResult, OptionalPositionedFloat};
 use crate::internal::inline_item_text_index::InlineItemTextIndex;

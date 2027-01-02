@@ -27,10 +27,8 @@ foundation = { path = "../../base/foundation" }
 layout_style = { path = "../../layout/layout_style" }
 paint_input_types = { path = "../../layout/paint_input_types" }
 font_contracts = { path = "../../text/font_contracts" }
-# core/css -> core/animation: StyleResolver::ApplyAnimatedStyle calls
-# CSSAnimations::CalculateAnimationUpdate (core/animation/css/css_animations.cc),
-# whose CSSAnimationUpdate is the animation engine's input value.
-animation = { path = "../../animation/animation" }
+# CSSAnimations::CalculateAnimationUpdate publishes values for the frame.
+css_animation_update = { path = "../../animation/css/css_animation_update" }
 
 # The node tree below Layout (`dom_node`), named `dom` in source; Style no
 # longer sits above Layout through the LayoutTreeBuilder host.

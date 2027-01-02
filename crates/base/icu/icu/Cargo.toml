@@ -9,8 +9,8 @@ path = "src/lib.rs"
 # The ICU4C C API surface Blink and Chromium call, implemented on ICU4X and
 # pure-Rust Unicode crates. No system ICU, pkg-config or build script.
 [dependencies]
+icu_text = { path = "../icu_text" }
 icu_calendar = "2"
-icu_casemap = "2"
 icu_collator = "2"
 icu_collections = "2"
 icu_datetime = "2"
@@ -22,15 +22,12 @@ icu_provider = "2.3"
 fixed_decimal = { version = "0.7", features = ["ryu"] }
 icu_experimental = "~0.6"
 icu_time = "~2.3"
-unicode-segmentation = "1.13"
 icu_locale_core = "2"
 icu_normalizer = "2"
 icu_properties = "2"
 icu_segmenter = "2"
-encoding_rs = "0.8"
 idna = "1.1"
 regex = "1"
-unicode-bidi = "0.3.18"
 writeable = "0.6"
 # Bundled named-zone offsets for the standalone Intl providers.
 jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }

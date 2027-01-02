@@ -23,7 +23,7 @@ foundation = { path = "../../base/foundation" }
 browser_tracing = { path = "../../base/tracing" }
 executor = { path = "../../base/executor" }
 fileapi = { path = "../../script/webapi/fileapi" }
-icu = { path = "../../base/icu" }
+icu = { path = "../../base/icu/icu" }
 loader = { path = "../../loader/loader" }
 gfx = { path = "../../base/gfx" }
 platform = { path = "../platform" }

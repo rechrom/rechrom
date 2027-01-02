@@ -358,7 +358,7 @@ impl BlinkString {
         // SAFETY: preflighting permits a null destination with zero capacity;
         // source is valid for the explicit number of UTF-16 code units.
         let required = unsafe {
-            icu::ubidi_ffi::u_strFoldCase(
+            icu_text::ubidi_ffi::u_strFoldCase(
                 std::ptr::null_mut(),
                 0,
                 source.as_ptr(),
@@ -377,7 +377,7 @@ impl BlinkString {
         // SAFETY: output has the capacity returned by preflighting the same
         // source/options. ICU writes at most that many code units.
         let written = unsafe {
-            icu::ubidi_ffi::u_strFoldCase(
+            icu_text::ubidi_ffi::u_strFoldCase(
                 output.as_mut_ptr(),
                 required,
                 source.as_ptr(),
@@ -402,7 +402,7 @@ impl BlinkString {
         let mut status = 0;
         // SAFETY: explicit UTF-16 length, root locale and ICU preflight ABI.
         let required = unsafe {
-            icu::ubidi_ffi::u_strToLower(
+            icu_text::ubidi_ffi::u_strToLower(
                 std::ptr::null_mut(),
                 0,
                 source.as_ptr(),
@@ -419,7 +419,7 @@ impl BlinkString {
         status = 0;
         // SAFETY: destination capacity was obtained for these exact inputs.
         let written = unsafe {
-            icu::ubidi_ffi::u_strToLower(
+            icu_text::ubidi_ffi::u_strToLower(
                 output.as_mut_ptr(),
                 required,
                 source.as_ptr(),
@@ -443,7 +443,7 @@ impl BlinkString {
         }
         let length = i32::try_from(first.len()).expect("ICU string length overflow");
         // SAFETY: both borrowed UTF-16 spans have the explicit same length.
-        unsafe { icu::ubidi_ffi::u_memcasecmp(first.as_ptr(), second.as_ptr(), length, 0) == 0 }
+        unsafe { icu_text::ubidi_ffi::u_memcasecmp(first.as_ptr(), second.as_ptr(), length, 0) == 0 }
     }
 
     pub fn as_str(&self) -> &str {

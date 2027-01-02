@@ -14,7 +14,7 @@
 //! CSSAnimationData (or its style is cleared while it had animations); after
 //! the update the marked elements' definitions are computed from their
 //! committed style and the RuleSets' typed StyleRuleKeyframes, and kept as
-//! the pending `animation::CSSAnimationUpdate` the Page applies to the
+//! the pending `css_animation_update::CSSAnimationUpdate` the Page applies to the
 //! Document's AnimationEngine. Elements are never rediscovered by a
 //! document walk: the sparse set of elements whose style names animations
 //! (Blink's ElementAnimations owners) is the only other input, revisited
@@ -23,7 +23,7 @@
 //! CSSAnimations::Cancel).
 #![allow(non_snake_case)]
 use super::*;
-use animation::{
+use css_animation_update::{
     CSSAnimationDefinition, CSSAnimationKey, CSSAnimationTiming, CSSAnimationUpdate, CSSKeyframe,
     CSSTransitionPropertyUpdate, CSSTransitionTiming, ElementCSSAnimationUpdate,
     ElementCSSTransitionUpdate,
@@ -642,7 +642,7 @@ fn KeyframesForRule(
 /// animation at `index`, with the play state, as the AnimationEngine's
 /// timing value.
 fn AnimationTiming(data: &CSSAnimationData, index: usize) -> CSSAnimationTiming {
-    use animation::{CSSFillMode, CSSPlayState, CSSPlaybackDirection};
+    use css_animation_update::{CSSFillMode, CSSPlayState, CSSPlaybackDirection};
     use layout_style::style::{
         computed_style_constants::EAnimPlayState,
         css_timing_data::{FillMode, PlaybackDirection},
@@ -682,8 +682,8 @@ fn AnimationTiming(data: &CSSAnimationData, index: usize) -> CSSAnimationTiming 
 // cpp: timing_function.cc CubicBezierTimingFunction::Preset.
 fn AnimationTimingFunction(
     function: &layout_style::style::css_timing_data::TimingFunction,
-) -> animation::CSSTimingFunction {
-    use animation::CSSTimingFunction;
+) -> css_animation_update::CSSTimingFunction {
+    use css_animation_update::CSSTimingFunction;
     use layout_style::style::css_timing_data::{EaseType, StepPosition, TimingFunction};
     match function {
         TimingFunction::Linear(_) => CSSTimingFunction::Linear,
@@ -896,7 +896,7 @@ fn CalculateTransitionUpdate(
             return;
         }
         properties.push(CSSTransitionPropertyUpdate {
-            property: animation::PropertyHandle::CSSProperty(physical, name),
+            property: css_animation_update::PropertyHandle::CSSProperty(physical, name),
             before: before_value,
             after: after_value,
             timing: timing.cloned(),

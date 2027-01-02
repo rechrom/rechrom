@@ -8,8 +8,11 @@ edition = "2021"
 # font_engine (platform/fonts depends on platform/text).
 [dependencies]
 foundation = { path = "../../base/foundation" }
-icu = { path = "../../base/icu" }
+icu_text = { path = "../../base/icu/icu_text" }
 icu_properties = "2.3"
 
 [lib]
 path = "src/lib.rs"
+
+[dev-dependencies]
+icu = { path = "../../base/icu/icu" }

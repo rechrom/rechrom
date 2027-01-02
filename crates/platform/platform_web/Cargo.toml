@@ -6,7 +6,7 @@ publish = false
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "wasi"))'.dependencies]
 dom_values = { path = "../../base/dom_values" }
-icu = { path = "../../base/icu" }
+icu = { path = "../../base/icu/icu" }
 image_decoders = { path = "../../loader/image_decoders" }
 image_resource = { path = "../../base/image_resource" }
 platform = { path = "../platform" }

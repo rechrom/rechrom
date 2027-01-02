@@ -279,7 +279,7 @@ fn GetScriptBasedOnUnicodeBlock(character: u32) -> i32 {
 // font_fallback_win.cc:487-495 GetScript.
 fn GetScript(character: u32) -> i32 {
     let mut status = 0;
-    let script = unsafe { icu::ubidi_ffi::uscript_getScript(character as i32, &mut status) };
+    let script = unsafe { icu_text::ubidi_ffi::uscript_getScript(character as i32, &mut status) };
     if script <= USCRIPT_INHERITED || status > 0 {
         GetScriptBasedOnUnicodeBlock(character)
     } else {

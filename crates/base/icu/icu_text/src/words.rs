@@ -1,7 +1,49 @@
-use super::{WordBreakProvider, WordKind};
+//! UTF-16 word segmentation and the per-page editing locale.
+use std::{ffi::CString, sync::Arc};
 use icu_properties::{props::Script, CodePointMapData};
 use icu_segmenter::{options::WordType, WordSegmenter, WordSegmenterBorrowed};
 use unicode_segmentation::UnicodeSegmentation;
+
+/// The editing locale travels with its Page's word iterator factory.
+#[derive(Clone)]
+pub struct TextBreakLocale {
+    pub locale: CString,
+    pub word_break: Arc<dyn WordBreakProvider>,
+}
+
+impl Default for TextBreakLocale {
+    fn default() -> Self {
+        Self {
+            locale: CString::default(),
+            word_break: if cfg!(target_arch = "wasm32") {
+                Arc::new(UnicodeWordBreakProvider)
+            } else {
+                Arc::new(IcuWordBreakProvider)
+            },
+        }
+    }
+}
+
+impl std::fmt::Debug for TextBreakLocale {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TextBreakLocale")
+            .field("locale", &self.locale)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WordKind {
+    None,
+    Letter,
+    Number,
+}
+
+pub trait WordBreakProvider: Send + Sync {
+    /// Report each segment's end in UTF-16 code units and kind, in order.
+    /// Include whitespace and punctuation as segments of kind None.
+    fn segments(&self, locale: &str, text: &[u16], emit: &mut dyn FnMut(usize, WordKind));
+}
 
 pub struct IcuWordBreakProvider;
 pub struct UnicodeWordBreakProvider;

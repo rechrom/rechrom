@@ -51,4 +51,4 @@ layout_geometry = { path = "../../../layout/layout_geometry" }
 image_resource = { path = "../../../base/image_resource" }
 
 [dev-dependencies]
-icu = { path = "../../../base/icu" }
+icu = { path = "../../../base/icu/icu" }

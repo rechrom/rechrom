@@ -19,7 +19,7 @@ pub use crate::{InitializeUserAgentStyleSheets, ParseCSSIn, ParseCSSWithBaseIn};
 #[derive(Default)]
 pub struct StyleChangeSet {
     pub impact: crate::StyleUpdateResult,
-    pub animation: animation::CSSAnimationUpdate,
+    pub animation: css_animation_update::CSSAnimationUpdate,
     pub font_pending: bool,
     pub font_metrics_pending: bool,
 }

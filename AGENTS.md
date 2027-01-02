@@ -66,14 +66,14 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 
 | Folder | Packages |
 |---|---|
-| `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `discardable_memory`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
+| `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `discardable_memory`, `executor`, `skia`, `icu/{icu_text,icu}`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
 | `loader/` | `loader`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `dom_parser`, `html`, `html_scanner`, `tokenizer`, `html_input`, `html_tokens`, `xml_parser`, `resources`, `resource_load`, `document_fetch`, `fetcher`, `url_loader`, `data_url`, `file_url`, `cors`, `http_client`, `http_exchange`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_contracts`, `decoder`, `bitmap`, `document_images`, `image_codec`, `avif_decoder`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `surface_store`, `display_damage`, `aggregator`, `frame_resolution`, `display_scheduler`, `surface_data`, `viz_common` |
 | `renderer/` | `renderer`, `render_contracts`, `occlusion`, `direct_renderer`, `render_pass_planning`, `quad_order`, `software_renderer`, `software_contracts`, `picture_playback`, `pass_filters`, `video_sampling` |
 | `interaction/` | Interaction packages |
-| `animation/` | `animation`, `document_timeline`, `web_animations`, `animation_data`, `css/{css_animations,transitions,compositor_planning,playback}` |
+| `animation/` | `animation`, `document_timeline`, `web_animations`, `animation_data`, `css/{css_animation_update,css_animations,transitions,compositor_planning,playback}` |
 | `text/` | `font_contracts`, `font_engine`, `text_break`, `web_font_base`, `web_font` |
 | `script/` | `javascript`, `script_runner`, `quickjs`, `quickjs_tools`, `wasm_engine`, `webapi/*` |
 | `graphics/` | `raster/*` (`raster`, `raster_contracts`, `replay/*`, `drag/*`, `image_scaler`, `ui_surface`), `canvas/*`, `gpu/*` |
@@ -2539,9 +2539,11 @@ host. No GPU playback backend exists yet.
   via GetFontDescription(). BoundFont() borrows IStyleFont for metrics and
   adjusted descriptions. Keep the concrete Font and its checked recovery
   inside native Layout. The layout_style crate uses only font_contracts.
-  Keep production Style free of concrete drawing backends. CSS animation
-  planning uses compositor_animation's target properties and element IDs.
-  Keep property trees and SkRegion on the compositor side.
+  Style publishes CSSAnimationUpdate values from `css_animation_update`.
+  The frame hands them to AnimationEngine. Keep playback, timeline sampling,
+  compositor planning and drawing backends outside Style's dependency graph.
+  Foundation and text breaking use `icu_text` for Unicode operations.
+  Locale-aware search and the full Intl providers belong to `icu`.
   Style resolves `font-size: math` from the parent's description and
   `IFontMetricsEngine::MathScriptScales`. Layout binds that resolved size
   once, preserving inherited and author-specified sizes at every math depth.

@@ -1,0 +1,9 @@
+[package]
+name = "css_animation_update"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+cssom = { path = "../../../dom/cssom" }
+foundation = { path = "../../../base/foundation" }
+style_values = { path = "../../../base/style_values" }
