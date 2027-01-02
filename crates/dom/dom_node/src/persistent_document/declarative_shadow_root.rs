@@ -54,22 +54,22 @@ impl PersistentDocument {
         &self,
         document: crate::Node,
     ) -> DeclarativeShadowRootAllowState {
-        if document.arena_id != self.arena_id {
+        if document.ArenaId() != self.arena_id {
             return DeclarativeShadowRootAllowState::kNotSet;
         }
         self.declarative_shadow_root_allow_states
-            .get(&document.node_id)
+            .get(&document.Id())
             .copied()
             .unwrap_or_default()
     }
 
     // cpp: document.cc:7957-7960 Document::setAllowDeclarativeShadowRoots.
     pub fn setAllowDeclarativeShadowRoots(&mut self, document: crate::Node, val: bool) {
-        if document.arena_id != self.arena_id {
+        if document.ArenaId() != self.arena_id {
             return;
         }
         self.declarative_shadow_root_allow_states.insert(
-            document.node_id,
+            document.Id(),
             if val {
                 DeclarativeShadowRootAllowState::kAllow
             } else {

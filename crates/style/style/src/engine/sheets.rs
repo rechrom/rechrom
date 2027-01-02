@@ -3,7 +3,7 @@
 //! media evaluation (Blink StyleEngine::UpdateActiveStyle,
 //! StyleSheetCollection, ScopedStyleResolver::AppendActiveStyleSheets).
 #![allow(non_snake_case)]
-use dom::style_document::StyleNodeState;
+use style_contracts::style_document::StyleNodeState;
 use super::*;
 
 pub(super) type FunctionRegistryOwner = style_model::css_module_storage!(
@@ -69,7 +69,7 @@ pub(super) fn StyleScopeHasStructuralFeatures(scope: &crate::style_scope::StyleS
 /// retains the role on each UA sheet so this assembly can preserve those
 /// owners without widening StyleEngine's public update boundary.
 pub(super) struct ResolverRuleSets {
-    pub(super) counter_styles: std::cell::OnceCell<Option<Rc<dyn dom::style_state::ICounterStyleResolver>>>,
+    pub(super) counter_styles: std::cell::OnceCell<Option<Rc<dyn style_contracts::style_state::ICounterStyleResolver>>>,
     pub(super) html_user_agent:
         crate::resolver::style_resolver::ActiveStyleSheetRuleSet,
     pub(super) html_quirks_user_agent:
@@ -109,7 +109,7 @@ pub(super) struct RetainedResolverRuleSets {
     // Document::CollectionMembershipKey changes on every child-list,
     // shadow-root or ordinary attribute change, but not on a CSSOM inline
     // style write, so a per-frame `element.style` mutation keeps the bundle.
-    pub(super) structure: (dom::Node, u64),
+    pub(super) structure: (style_contracts::Node, u64),
     pub(super) rule_sets: Rc<ResolverRuleSets>,
     // The one DOM-dependent input of the bundle: each assembled sheet's
     // implicit @scope trigger (ScopedStyleResolver::ImplicitScopeTrigger), as
@@ -145,7 +145,7 @@ pub(super) fn ActiveSheetImplicitScopeTrigger(
 // Chromium ComputedStyle owner across this boundary and retains no separate
 // conversion algorithm.
 pub(super) fn DocumentParserMode(document: &StyleDocument) -> CSSParserMode {
-    if document.Query(document.Root()).DocumentInfo().mode == dom::persistent_document::CompatibilityMode::kQuirks {
+    if document.Query(document.Root()).DocumentInfo().mode == style_contracts::values::CompatibilityMode::kQuirks {
         CSSParserMode::kHTMLQuirksMode
     } else {
         CSSParserMode::kHTMLStandardMode
@@ -225,7 +225,7 @@ impl DocumentStyleEngine {
         sheets: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
     ) {
         self.InvalidateSynchronizedStyleSheets();
-        let mut trace = browser_tracing::span("style_rules", "StyleEngine.SynchronizeTypedSheets");
+        let mut trace = trace_event::span("style_rules", "StyleEngine.SynchronizeTypedSheets");
         let mut inline_hits = 0;
         let active_keys = sheets
             .iter()
@@ -592,7 +592,7 @@ impl DocumentStyleEngine {
     // cpp: HTMLStyleElement::ProcessStyleSheet; StyleEngine::UpdateActiveStyleSheets.
     // CSSOM owns the parsed sheets; owner-node replacement preserves source order.
     pub(super) fn SynchronizeStyleSheets(&mut self, document_owner: &mut StyleDocument) {
-        let mut trace = browser_tracing::span("style_rules", "StyleEngine.SynchronizeStyleSheets");
+        let mut trace = trace_event::span("style_rules", "StyleEngine.SynchronizeStyleSheets");
         self.inline_sheet_contents
             .retain(|_, contents| contents.strong_count() != 0);
         let document = &*document_owner;

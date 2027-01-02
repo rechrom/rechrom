@@ -5,7 +5,7 @@ edition = "2021"
 
 [dependencies]
 cssom = { path = "../../../dom/cssom" }
-dom = { package = "dom_node", path = "../../../dom/dom_node" }
+style_contracts = { path = "../../../dom/style_contracts" }
 foundation = { path = "../../../base/foundation" }
 style_model = { path = "../../style_model" }
 style_parser = { path = "../../style_parser" }

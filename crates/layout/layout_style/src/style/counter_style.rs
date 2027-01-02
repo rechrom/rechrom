@@ -245,20 +245,20 @@ impl CounterStyle {
         matches!(self.system, System::Cyclic)
     }
 
-    pub fn GenerateRepresentationWithPrefixAndSuffix(&self, value: i32) -> String {
+    pub fn GenerateRepresentationWithPrefixAndSuffix(&self, value: i32, count_graphemes: fn(&str) -> usize) -> String {
         let mut result = self.prefix.clone();
-        result.push_str(&self.GenerateRepresentation(value));
+        result.push_str(&self.GenerateRepresentation(value, count_graphemes));
         result.push_str(&self.suffix);
         result
     }
 
     // core/css/counter_style.cc:905-1017. Fallback replaces the representation
     // alone. The marker always keeps the original style's prefix and suffix.
-    pub fn GenerateRepresentation(&self, value: i32) -> String {
+    pub fn GenerateRepresentation(&self, value: i32, count_graphemes: fn(&str) -> usize) -> String {
         let mut style = self;
         let mut visited = None;
         loop {
-            if let Some(result) = style.TryGenerateRepresentation(value) {
+            if let Some(result) = style.TryGenerateRepresentation(value, count_graphemes) {
                 return result;
             }
             // Blink guards recursion with is_in_fallback_. Use identities
@@ -284,7 +284,7 @@ impl CounterStyle {
         }
     }
 
-    fn TryGenerateRepresentation(&self, value: i32) -> Option<String> {
+    fn TryGenerateRepresentation(&self, value: i32, count_graphemes: fn(&str) -> usize) -> Option<String> {
         if self
             .pad
             .as_ref()
@@ -306,10 +306,7 @@ impl CounterStyle {
         }
         let mut result = prefix.to_owned();
         if let Some((count, symbol)) = &self.pad {
-            let length = |s: &str| {
-                foundation::unicode::NumGraphemeClusters(&s.encode_utf16().collect::<Vec<_>>(), c"")
-            };
-            let used = length(prefix) + length(&initial) + length(suffix);
+            let used = count_graphemes(prefix) + count_graphemes(&initial) + count_graphemes(suffix);
             for _ in used..*count {
                 result.push_str(symbol);
             }

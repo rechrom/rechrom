@@ -110,7 +110,7 @@ impl<'a> PageStyleRequest<'a> {
         mut self,
         cascade: &dyn IStyleCascadeEngine,
     ) -> Result<ComputedStyleHandle, Vec<CascadeFallback>> {
-        let _trace = browser_tracing::span("style_resolve", "StyleResolver.StyleForPage");
+        let _trace = trace_event::span("style_resolve", "StyleResolver.StyleForPage");
         let mut builder = ComputedStyleBuilder::from_initial_and_parent(
             StyleRef(&self.inputs.base),
             self.ParentStyle(),

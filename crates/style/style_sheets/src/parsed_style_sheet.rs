@@ -5,7 +5,7 @@
 //! does not exist at this revision).
 //! Source ranges come from the parser's SourceObserver calls, never a brace walker.
 #![allow(non_snake_case, unused_variables)]
-use dom::style_document::StyleNodeState;
+use style_contracts::style_document::StyleNodeState;
 use style_parser::css_property_value_set::RulePropertySetRef;
 use style_parser::css_value::ValueRef;
 use foundation::StableSort;
@@ -1017,13 +1017,13 @@ pub fn ParseStyleSheetWithBase(
 
 /// VTTParser::CollectStyleSheet, cc247-259. Null base, UTF-8, eager
 /// properties and import prohibition belong to the retained parser context.
-pub fn ParseVTTStyleSheet(document: &dom::style_document::StyleDocument, text: &String) -> Rc<cssom::CSSStyleSheet> {
+pub fn ParseVTTStyleSheet(document: &style_contracts::style_document::StyleDocument, text: &String) -> Rc<cssom::CSSStyleSheet> {
     let facts = document.StyleSheets().ParserEnvironment().policy;
     let context = Rc::new(CSSParserContext::new(
         SourceURL::Null,
         true,
         Some(String::from("UTF-8")),
-        if document.Query(document.Root()).DocumentInfo().mode == dom::persistent_document::CompatibilityMode::kQuirks {
+        if document.Query(document.Root()).DocumentInfo().mode == style_contracts::values::CompatibilityMode::kQuirks {
             CSSParserMode::kHTMLQuirksMode
         } else {
             CSSParserMode::kHTMLStandardMode
@@ -2183,13 +2183,13 @@ impl CSSParserImpl<'_> {
         base_url: &SourceURL,
         mode: CSSParserMode,
     ) {
-        let mut span = browser_tracing::span("style_parser", "CSSParserImpl::ParseStyleSheet");
+        let mut span = trace_event::span("style_parser", "CSSParserImpl::ParseStyleSheet");
         span.set("mode", mode as u8 as f64);
         PARSER_TRACE_STACK.with(|stack| stack.borrow_mut().push(span));
     }
     pub fn TraceBeginStyleSheetParse() {
         PARSER_TRACE_STACK.with(|stack| {
-            stack.borrow_mut().push(browser_tracing::span(
+            stack.borrow_mut().push(trace_event::span(
                 "style_parser",
                 "CSSParserImpl::ParseStyleSheetParse",
             ))
@@ -3946,4 +3946,4 @@ mod tests {
     }
 }
 
-thread_local! {static PARSER_TRACE_STACK:RefCell<Vec<browser_tracing::Span>>=const {RefCell::new(Vec::new())};}
+thread_local! {static PARSER_TRACE_STACK:RefCell<Vec<trace_event::Span>>=const {RefCell::new(Vec::new())};}

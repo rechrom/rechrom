@@ -725,30 +725,6 @@ impl FrameLoader {
     }
 }
 
-/// DecodeURLEscapeSequences(url, DecodeURLMode::kUTF8OrIsomorphic) of a
-/// javascript: URL (LocalDOMWindow::CheckAndGetJavascriptUrl and
-/// AllowInlineJavascriptUrl, local_dom_window.cc): percent escapes decoded as
-/// UTF-8, or byte-per-character when the decoded bytes are not UTF-8.
-pub fn DecodeJavaScriptURL(url: &str) -> String {
-    let bytes = url.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        let hex = |b: u8| (b as char).to_digit(16);
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let (Some(high), Some(low)) = (hex(bytes[index + 1]), hex(bytes[index + 2])) {
-                decoded.push((high * 16 + low) as u8);
-                index += 3;
-                continue;
-            }
-        }
-        decoded.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8(decoded)
-        .unwrap_or_else(|error| error.into_bytes().iter().map(|&b| b as char).collect())
-}
-
 /// The body of an about: child navigation: an `about:srcdoc` commit parses
 /// the owner element's srcdoc attribute (FrameLoader::CommitNavigation →
 /// DocumentLoader's srcdoc data, html_frame_owner_element srcdoc), every
@@ -804,7 +780,7 @@ impl IFrameLoaderEngine for FrameLoader {
             // decoded URL.
             if !origin_csp
                 .AllowInlineNavigation(
-                    &DecodeJavaScriptURL(url.as_str()),
+                    &crate::DecodeJavaScriptURL(url.as_str()),
                     weborigin::content_security_policy::CSPWorld::Main,
                     Default::default(),
                 )

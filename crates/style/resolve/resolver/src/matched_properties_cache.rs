@@ -507,7 +507,7 @@ impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
                 std::env::var_os("BROWSER_PROFILE_STYLE_RULES").is_some_and(|value| value == "1")
             }))
             .then(|| {
-                browser_tracing::span("style_resolve", "StyleResolver.CleanMatchedPropertiesCache")
+                trace_event::span("style_resolve", "StyleResolver.CleanMatchedPropertiesCache")
             });
             self.CleanMatchedPropertiesCache();
         }

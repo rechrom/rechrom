@@ -41,8 +41,8 @@ use crate::{
     selector_document::{SelectorDocument, SelectorDocumentState},
 };
 use cssom::css_style_sheet::{CSSStyleSheet, CSSUserAgentStyleSheetRole};
-use dom::{
-    persistent_document::{
+use style_contracts::{
+    values::{
         CompatibilityMode, DOMNamespace, DOMNodeType, PseudoContent, PseudoElement,
         ResolvedNodeStyle, ResolvedStyleResources,
     },
@@ -90,11 +90,11 @@ pub use crate::document_style_error::DocumentStyleError;
 
 mod lifecycle;
 use crate::mutation::StyleUpdateStats;
-use dom::style_document::{
+use style_contracts::style_document::{
     ComputedStyleChange, DirtyType, StyleInvalidationScope, StyleRelation, StyleSheetUpdate,
 };
 #[cfg(test)]
-use dom::style_document::IStyleDocument;
+use style_contracts::style_document::IStyleDocument;
 #[cfg(test)]
 use dom::DOM;
 pub use lifecycle::{IStyleEngine, IStyleDocumentObserver};
@@ -181,9 +181,10 @@ const TRACK_CONTAINERS: bool = CSS_REGISTRY.Contains(CSSModule::ContainerQueries
 // Unsupported declarations are retained as typed diagnostics and skipped.
 // Structural errors keep all previously rooted document styles.
 pub struct DocumentStyleEngine {
+    tracing: Option<Rc<dyn trace_event::ITracingProvider>>,
     detached: bool,
     pub(crate) cssom_document: Rc<crate::cssom_execution_context::DocumentCSSOMSource>,
-    document: dom::Node,
+    document: style_contracts::Node,
     source: Option<std::rc::Weak<RefCell<StyleDocument>>>,
     inputs: Rc<dyn IStyleEnvironment>,
     selectors: Rc<RefCell<SelectorDocumentState>>,
@@ -400,16 +401,19 @@ impl DocumentStyleEngine {
         components: StyleComponents,
         font_metrics: Option<Rc<dyn IFontMetricsEngine>>,
         text_measurement: Option<Rc<dyn ITextMeasurementEngine>>,
+        tracing: Option<Rc<dyn trace_event::ITracingProvider>>,
     ) -> Self {
         let owner = document.upgrade().expect("construct style for a live document");
-        let mut engine = Self::build(&*owner.borrow(), inputs, components, font_metrics, text_measurement);
+        let mut engine = trace_event::with_provider(tracing.clone(), || {
+            Self::build(&*owner.borrow(), inputs, components, font_metrics, text_measurement, tracing)
+        });
         engine.source = Some(document);
         engine
     }
 
     /// Fixtures with stack-owned documents use the testing extension.
     pub(crate) fn for_document(owner: &StyleDocument, inputs: Rc<StyleEnvironment>, components: StyleComponents) -> Self {
-        Self::build(owner, inputs, components, None, None)
+        Self::build(owner, inputs, components, None, None, None)
     }
 
     pub(crate) fn build(
@@ -418,6 +422,7 @@ impl DocumentStyleEngine {
         components: StyleComponents,
         font_metrics: Option<Rc<dyn IFontMetricsEngine>>,
         text_measurement: Option<Rc<dyn ITextMeasurementEngine>>,
+        tracing: Option<Rc<dyn trace_event::ITracingProvider>>,
     ) -> Self {
         let StyleComponents {
             style_sheets,
@@ -432,6 +437,7 @@ impl DocumentStyleEngine {
         Self {
             document: owner.Query(owner.Root()).DocumentInfo().handle,
             source: None,
+            tracing,
             inputs,
             detached: false,
             resolver_state: ::resolver::style_resolver::DocumentResolverState::new(

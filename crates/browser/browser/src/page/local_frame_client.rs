@@ -12,6 +12,7 @@
 //! runs on its LocalFrame, the frame's script load client, FrameLoader::
 //! StartNavigation's frame side (target resolution, form submission tasks,
 //! owner navigations) and the frame tree's loader task turn.
+use ::dom::IDocumentToken as _;
 use super::local_frame::LocalFrame;
 use super::*;
 use dom::frame_owner_loading::FrameOwnerNavigation;

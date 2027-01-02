@@ -215,7 +215,7 @@ impl CSSAnimations {
         // Document without a RenderBlockingResourceManager never records
         // the begin (Rechrom keeps rendering_has_begun_ on that owner); it
         // renders from its first lifecycle.
-        let rendering_had_begun = !document.Query(document.Root()).Has(dom::style_document::StyleNodeState::RenderBlocked);
+        let rendering_had_begun = !document.Query(document.Root()).Has(style_contracts::style_document::StyleNodeState::RenderBlocked);
         let old_style = old.and_then(computed).filter(|_| rendering_had_begun);
         let Some(old_style) = old_style else {
             if has_transitions {
@@ -295,7 +295,7 @@ impl DocumentStyleEngine {
         if animations.animated.is_empty() && animations.marked.is_empty() {
             return;
         }
-        let mut trace = browser_tracing::span("style", "StyleEngine.CalculateAnimationUpdate");
+        let mut trace = trace_event::span("style", "StyleEngine.CalculateAnimationUpdate");
         // Element::DetachLayoutTree -> CSSAnimations::Cancel for animated
         // elements that are no longer connected (or whose arena slot now
         // holds another node).
@@ -801,7 +801,7 @@ fn AncestorAfterChangeInheritedValue(
             .flatten()
             .any(|declaration| declaration.property == name)
     };
-    let mut ancestor = document.Traverse(index, dom::style_document::StyleRelation::FlatParent).First();
+    let mut ancestor = document.Traverse(index, style_contracts::style_document::StyleRelation::FlatParent).First();
     while let Some(current) = ancestor {
         let view = document.Query(current);
         if view.node.Type() != DOMNodeType::kElement {
@@ -820,7 +820,7 @@ fn AncestorAfterChangeInheritedValue(
             let base = unsafe { &*style.GetBaseComputedStyleOrThis() };
             return ComputedValueText(property, base);
         }
-        ancestor = document.Traverse(current, dom::style_document::StyleRelation::FlatParent).First();
+        ancestor = document.Traverse(current, style_contracts::style_document::StyleRelation::FlatParent).First();
     }
     None
 }

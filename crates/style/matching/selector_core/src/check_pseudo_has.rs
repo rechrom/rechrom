@@ -9,7 +9,7 @@
 // live dom arena indices; the traversal reads the DOM through SelectorDocument.
 #![allow(non_snake_case)]
 
-use dom::style_document::StyleRelation;
+use style_contracts::style_document::StyleRelation;
 use crate::css_selector::{CSSSelectorComplex, MatchType, RelationType};
 use crate::selector_document::SelectorDocument;
 use std::cell::{Cell, RefCell};

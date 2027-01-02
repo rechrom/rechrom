@@ -3,7 +3,7 @@
 //! Serialized CSS is only the DOM attribute projection; the returned inline
 //! owner retains the same compiled immutable property set for resolution.
 #![allow(non_snake_case)]
-use dom::style_document::StyleRelation;
+use style_contracts::style_document::StyleRelation;
 use style_parser::css_value::ValueRef;
 use style_parser::css_property_value_set::PropertySetRef;
 use crate::{
@@ -70,7 +70,7 @@ const EDITING_PROPERTIES: &[P] = &[
 /// editing_style.cc:1298-1350. Only compiled declarations participate: a
 /// style string is never reparsed in Interaction's insertion path.
 pub fn ElementIsStyledSpanOrHtmlEquivalent(
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     node_id: u64,
 ) -> Result<bool, Error> {
     RequireEnabled()?;
@@ -78,7 +78,7 @@ pub fn ElementIsStyledSpanOrHtmlEquivalent(
         return Ok(false);
     };
     let node = document.Query(index).node;
-    if node.Type() != dom::DOMNodeType::kElement || node.Namespace() != dom::DOMNamespace::kHTML {
+    if node.Type() != style_contracts::DOMNodeType::kElement || node.Namespace() != style_contracts::DOMNamespace::kHTML {
         return Ok(false);
     }
     let tag = node.Name();
@@ -114,7 +114,7 @@ pub fn ElementIsStyledSpanOrHtmlEquivalent(
     }
     Ok(matched >= attributes.len())
 }
-fn StyledNode(document: &dom::style_document::StyleDocument, node_id: u64) -> Option<usize> {
+fn StyledNode(document: &style_contracts::style_document::StyleDocument, node_id: u64) -> Option<usize> {
     let mut node = document.FindNodeById(node_id)?;
     loop {
         if document
@@ -127,7 +127,7 @@ fn StyledNode(document: &dom::style_document::StyleDocument, node_id: u64) -> Op
         node = document.Traverse(node, StyleRelation::Parent).First()?;
     }
 }
-fn Style(document: &dom::style_document::StyleDocument, node: usize) -> Result<&ComputedStyle, Error> {
+fn Style(document: &style_contracts::style_document::StyleDocument, node: usize) -> Result<&ComputedStyle, Error> {
     document
         .Query(node).style
         .and_then(|style| style.ComputedStyle())
@@ -159,7 +159,7 @@ fn IsTransparent(value: &values::Value) -> bool {
     }
 }
 fn BackgroundInEffect(
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     mut node: usize,
 ) -> Result<Option<ValueRef>, Error> {
     loop {
@@ -179,7 +179,7 @@ fn BackgroundInEffect(
     }
 }
 fn Capture(
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     node: usize,
     in_effect: bool,
     all: bool,
@@ -268,7 +268,7 @@ fn Align(
 /// editing_style.cc:1870-1949,1976-2036. Compare native CSSValues and retain
 /// the remaining compiled declaration; never serialize and parse it again.
 pub fn QueryEditingStyleApplication(
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     declaration: CSSInlineStyle,
     originals: &[(P, V, foundation::QualifiedName)],
 ) -> Result<cssom::editing_style::EditingStyleApplication, Error> {
@@ -376,7 +376,7 @@ pub fn QueryEditingStyleApplication(
         }
     }
     let mode = if document.Query(document.Root()).DocumentInfo().mode
-        == dom::persistent_document::CompatibilityMode::kQuirks
+        == style_contracts::values::CompatibilityMode::kQuirks
     {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLQuirksMode
     } else {
@@ -387,10 +387,10 @@ pub fn QueryEditingStyleApplication(
         tags,
     })
 }
-pub fn QueryEditingStyle(document: &dom::style_document::StyleDocument, operation: Op) -> Result<CSSInlineStyle, Error> {
+pub fn QueryEditingStyle(document: &style_contracts::style_document::StyleDocument, operation: Op) -> Result<CSSInlineStyle, Error> {
     RequireEnabled()?;
     let mode = if document.Query(document.Root()).DocumentInfo().mode
-        == dom::persistent_document::CompatibilityMode::kQuirks
+        == style_contracts::values::CompatibilityMode::kQuirks
     {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLQuirksMode
     } else {

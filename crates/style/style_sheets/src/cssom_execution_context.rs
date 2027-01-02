@@ -3,7 +3,7 @@
 //! Chromium Document.cc:5069-5073,5335-5338; CSSParserContext.cc:85-136;
 //! InlineCSSStyleDeclaration.cc:57-60; PropertySetCSSStyleDeclaration.h:40-45.
 #![allow(non_snake_case)]
-use dom::style_document::StyleNodeState;
+use style_contracts::style_document::StyleNodeState;
 use crate::{
     parser::{css_parser_context::*, css_parser_impl::*, css_parser_mode::CSSParserMode},
     parsed_style_sheet::{Backend, SourceURL},
@@ -26,7 +26,7 @@ pub struct DocumentCSSOMSource {
         std::cell::RefCell<Option<weborigin::referrer_policy::ReferrerPolicyReadHandle>>,
 }
 pub struct DocumentCSSOMOwner {
-    identity: dom::Node,
+    identity: style_contracts::Node,
     execution: Rc<std::cell::RefCell<Weak<ExecutionContext>>>,
     active_execution: Option<Rc<ExecutionContext>>,
     execution_attached: Rc<std::cell::Cell<bool>>,
@@ -187,7 +187,7 @@ impl DocumentCSSOMSource {
     }
     pub fn ContextForCurrentElement(
         &self,
-        document: &dom::style_document::StyleDocument,
+        document: &style_contracts::style_document::StyleDocument,
         element: usize,
     ) -> Option<DocumentCSSOMContext> {
         if self.detached.get() || !document.StyleSheets().ParserEnvironment().policy.has_window {
@@ -200,7 +200,7 @@ impl DocumentCSSOMSource {
     /// are typed current inputs; Page makes no parser or ownership decisions.
     pub fn CSSOMContextForElement(
         &self,
-        document: &dom::style_document::StyleDocument,
+        document: &style_contracts::style_document::StyleDocument,
         element: usize,
         policy: CSSReferrerPolicy,
         world: Option<Rc<DOMWrapperWorld>>,
@@ -256,7 +256,7 @@ impl DocumentCSSOMSource {
             execution.SynchronizeSecureContextMode(secure);
         }
         let in_quirks_mode =
-            document.Query(document.Root()).DocumentInfo().mode == dom::persistent_document::CompatibilityMode::kQuirks;
+            document.Query(document.Root()).DocumentInfo().mode == style_contracts::values::CompatibilityMode::kQuirks;
         let urls = parser.urls;
         let revision = urls.revision;
         // Document::ElementSheet (document.cc:5335-5339) is created once and recreated
@@ -310,7 +310,7 @@ impl DocumentCSSOMSource {
             document: owner.document.clone(),
             element_sheet: owner.element_sheet.as_ref().unwrap().1.clone(),
             is_html_element: document.Query(element).node.Namespace()
-                == dom::persistent_document::DOMNamespace::kHTML,
+                == style_contracts::values::DOMNamespace::kHTML,
             in_quirks_mode,
         }
     }

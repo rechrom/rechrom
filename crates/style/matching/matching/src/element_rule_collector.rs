@@ -42,14 +42,14 @@
 // requests kCollectingCSSRules or passes a usage tracker.
 #![allow(non_snake_case, non_camel_case_types)]
 
-use dom::style_document::{StyleNodeState, StyleRelation};
+use style_contracts::style_document::{StyleNodeState, StyleRelation};
 use style_parser::css_property_value_set::RulePropertySetRef;
 use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use crate::container_query_evaluator::{
     ApplyContainerDependencies, ApplyContainerUnitDependencies, ContainerQueryEvaluator, ContainerSelector,
 };
-use dom::persistent_document::{CompatibilityMode, DOMAttribute, DOMNodeType};
-use dom::style_document::StyleDocument;
+use style_contracts::values::{CompatibilityMode, DOMAttribute, DOMNodeType};
+use style_contracts::style_document::StyleDocument;
 use foundation::{g_star_atom, AtomicString};
 use style_values::{CSSPropertyID, EInsideLink};
 use layout_style::style::computed_style_constants::{IsHighlightPseudoElement, PseudoId};

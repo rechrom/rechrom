@@ -52,10 +52,10 @@ pub fn AdjustStyleForZIndex(builder: &mut ComputedStyleBuilder, layout_parent: &
 pub fn AdjustEffectiveTouchAction(
     builder: &mut ComputedStyleBuilder,
     parent: &ComputedStyle,
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     element: Option<usize>,
 ) {
-    use dom::persistent_document::DOMNamespace;
+    use style_contracts::values::DOMNamespace;
     use foundation::TouchAction as Action;
     use style_values::EDisplay;
     let mut inherited = parent.EffectiveTouchAction();

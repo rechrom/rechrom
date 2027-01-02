@@ -9,6 +9,9 @@ path = "src/lib.rs"
 # The ICU4C C API surface Blink and Chromium call, implemented on ICU4X and
 # pure-Rust Unicode crates. No system ICU, pkg-config or build script.
 [dependencies]
+text_codec = { path = "../text_codec" }
+icu_bidi = { path = "../icu_bidi" }
+icu_break = { path = "../icu_break" }
 icu_text = { path = "../icu_text" }
 icu_calendar = "2"
 icu_collator = "2"

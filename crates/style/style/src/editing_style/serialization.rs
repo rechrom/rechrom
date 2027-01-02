@@ -2,7 +2,7 @@
 //! editing_style.cc:884–929,1476–1651,1764–1783,2121–2169 and
 //! editing_style_utilities.cc:88–139. Uses original matched-rule declarations
 //! and the live ComputedStyle; CSS strings are only the final markup projection.
-use dom::style_document::StyleRelation;
+use style_contracts::style_document::StyleRelation;
 use super::*;
 use crate::resolver::style_builder::custom_properties::EnvironmentVariableResolver;
 use crate::{
@@ -10,31 +10,31 @@ use crate::{
     serialization_style_query::{IsSerializationPercentage, SerializationRuleScope},
 };
 use cssom::editing_style::SerializationStyleOperation as SerializationOp;
-pub(super) use dom::persistent_document::CssValueFromFontSizeNumber;
+pub(super) use style_contracts::values::CssValueFromFontSizeNumber;
 
-fn Empty(document: &dom::style_document::StyleDocument) -> ComputedPropertySet {
+fn Empty(document: &style_contracts::style_document::StyleDocument) -> ComputedPropertySet {
     ComputedPropertySet::new(Mode(document))
 }
-fn Mode(document: &dom::style_document::StyleDocument) -> crate::parser::css_parser_mode::CSSParserMode {
-    if document.Query(document.Root()).DocumentInfo().mode == dom::persistent_document::CompatibilityMode::kQuirks {
+fn Mode(document: &style_contracts::style_document::StyleDocument) -> crate::parser::css_parser_mode::CSSParserMode {
+    if document.Query(document.Root()).DocumentInfo().mode == style_contracts::values::CompatibilityMode::kQuirks {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLQuirksMode
     } else {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode
     }
 }
-fn Node(document: &dom::style_document::StyleDocument, id: u64) -> Result<usize, Error> {
+fn Node(document: &style_contracts::style_document::StyleDocument, id: u64) -> Result<usize, Error> {
     document.FindNodeById(id).ok_or(Error::MissingStyle)
 }
-fn IsMailQuote(document: &dom::style_document::StyleDocument, node: usize) -> bool {
+fn IsMailQuote(document: &style_contracts::style_document::StyleDocument, node: usize) -> bool {
     let n = document.Query(node).node;
-    n.Namespace() == dom::DOMNamespace::kHTML
+    n.Namespace() == style_contracts::DOMNamespace::kHTML
         && n.Name() == "blockquote"
         && n.FindAttribute("type")
             .is_some_and(|a| a.value.eq_ignore_ascii_case("cite"))
 }
 pub(super) fn Matched(
     engine: &mut DocumentStyleEngine,
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     node: usize,
     scope: SerializationRuleScope,
     environment: Option<&dyn EnvironmentVariableResolver>,
@@ -48,7 +48,7 @@ pub(super) fn Matched(
 }
 pub(super) fn Inline(
     engine: &DocumentStyleEngine,
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     node: usize,
 ) -> Result<ComputedPropertySet, Error> {
     let mut result = Empty(document);
@@ -124,7 +124,7 @@ fn ForceInline(style: &mut ComputedPropertySet) {
 
 fn MergeRulesForSerialization(
     engine: &mut DocumentStyleEngine,
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     node: usize,
     inline: &ComputedPropertySet,
     environment: Option<&dyn EnvironmentVariableResolver>,
@@ -187,13 +187,13 @@ fn MergeRulesForSerialization(
     Ok(result)
 }
 fn RemoveConflicting(
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     node: usize,
     style: &mut ComputedPropertySet,
 ) -> Result<(), Error> {
     if let Some(parent) = document
         .Traverse(node, StyleRelation::Parent).First()
-        .filter(|p| document.Query(*p).node.Type() == dom::DOMNodeType::kElement)
+        .filter(|p| document.Query(*p).node.Type() == style_contracts::DOMNodeType::kElement)
     {
         let mut element = Capture(document, node, false, true)?;
         let parent = Capture(document, parent, false, true)?;
@@ -205,13 +205,13 @@ fn RemoveConflicting(
     Ok(())
 }
 fn AddImplicit(
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     node: usize,
     style: &mut ComputedPropertySet,
     inline: &ComputedPropertySet,
 ) -> Result<(), Error> {
     let n = document.Query(node).node;
-    if n.Namespace() != dom::DOMNamespace::kHTML {
+    if n.Namespace() != style_contracts::DOMNamespace::kHTML {
         return Ok(());
     }
     let equivalent = match n.Name() {
@@ -273,7 +273,7 @@ fn AddImplicit(
 }
 fn Wrapping(
     engine: &mut DocumentStyleEngine,
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     node: usize,
     annotate: bool,
     environment: Option<&dyn EnvironmentVariableResolver>,
@@ -299,10 +299,10 @@ fn Wrapping(
     let mut result = Empty(document);
     let mut current = Some(node);
     while let Some(n) = current {
-        if document.Query(n).node.Type() == dom::DOMNodeType::kDocument {
+        if document.Query(n).node.Type() == style_contracts::DOMNodeType::kDocument {
             break;
         }
-        if document.Query(n).node.Type() == dom::DOMNodeType::kElement && !IsMailQuote(document, n) {
+        if document.Query(n).node.Type() == style_contracts::DOMNodeType::kElement && !IsMailQuote(document, n) {
             let inline = Inline(engine, document, n)?;
             let rules = MergeRulesForSerialization(engine, document, n, &inline, environment)?;
             let rules = rules.CopyPropertiesInSet(EDITING_PROPERTIES);
@@ -316,7 +316,7 @@ fn Wrapping(
 
 pub fn QuerySerializationEditingStyle(
     engine: &mut DocumentStyleEngine,
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     operation: SerializationOp,
     environment: Option<&dyn EnvironmentVariableResolver>,
 ) -> Result<CSSInlineStyle, Error> {
@@ -357,7 +357,7 @@ pub fn QuerySerializationEditingStyle(
             };
             let inline = Inline(engine, document, node)?;
             result.MergeAndOverrideOnConflict(&inline);
-            if annotate && document.Query(node).node.Namespace() == dom::DOMNamespace::kHTML {
+            if annotate && document.Query(node).node.Namespace() == style_contracts::DOMNamespace::kHTML {
                 result = MergeRulesForSerialization(engine, document, node, &result, environment)?;
             }
             if sanitize {

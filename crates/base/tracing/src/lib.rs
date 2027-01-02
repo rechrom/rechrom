@@ -2,6 +2,9 @@
 #[cfg(feature = "allocation_diagnostics")]
 pub mod allocation;
 pub mod diagnostics;
+pub use trace_event::profile_input;
+use trace_event::EventData;
+pub use recording::TracingProvider;
 pub mod metrics;
 #[cfg(feature = "reports")]
 mod performance;
@@ -65,12 +68,6 @@ pub fn next_id() -> u64 {
 #[inline(always)]
 pub fn enabled() -> bool {
     ACTIVE.load(Ordering::Relaxed) != 0
-}
-/// The `BROWSER_PROFILE_INPUT` diagnostic switch, read from the process
-/// environment once instead of on every frame.
-pub fn profile_input() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var_os("BROWSER_PROFILE_INPUT").is_some())
 }
 /// A producer may retain this ID to keep asynchronous completions associated
 /// with the recording in which their request was observed.
@@ -209,6 +206,7 @@ pub fn start(mut options: StartOptions) -> Result<u64, String> {
     // Publish the process-wide producer interface before enabling probes.
     // Open spans keep their original thread writer across stop and restart.
     RECORDER.get_or_init(|| &recording::RecordingEngine);
+    trace_event::install_process_provider(&TracingProvider);
     ACTIVE.store(id, Ordering::Release);
     Ok(id)
 }
@@ -248,30 +246,26 @@ pub fn status() -> serde_json::Value {
     serde_json::json!({"active_recording":ACTIVE.load(Ordering::Acquire),"targets":s.targets.values().collect::<Vec<_>>(),"recordings":s.recordings.iter().map(|r|serde_json::json!({"id":r.id,"events":r.count.load(Ordering::Relaxed).min(r.options.max_events),"max_events":r.options.max_events,"target_id":r.options.target_id,"dropped_events":r.dropped.load(Ordering::Relaxed)})).collect::<Vec<_>>()})
 }
 
+// The begin already owns the origin of a span. Its end needs only the
+// original ID, collected fields and payload, even across context changes.
 #[derive(Clone, Copy, Default)]
-struct Field {
-    key: &'static str,
-    value: f64,
-}
-#[derive(Clone, Copy)]
-enum Kind {
-    Begin,
-    // Only a completed span carries a CPU duration, outside the eight fields.
-    End { thread_cpu_ns: Option<u64> },
-    Instant,
-    Interval(u64),
-    AsyncInterval(u64),
-}
-struct Event {
-    id: u64,
-    parent: u64,
+struct Origin {
     thread: u64,
-    at: u64,
     category: &'static str,
     name: &'static str,
     context: Context,
-    fields: [Field; 8],
-    len: usize,
+}
+#[derive(Clone, Copy)]
+enum Kind {
+    Begin(Origin),
+    End { thread_cpu_ns: Option<u64> },
+    Instant(Origin),
+    Interval(Origin, u64),
+    AsyncInterval(Origin, u64),
+}
+struct Event {
+    data: EventData,
+    at: u64,
     // The channel takes ownership. Only the recording backend knows the
     // concrete argument types and how to materialize them for a snapshot.
     payload: Option<Box<dyn recording::IEventPayload>>,
@@ -313,7 +307,8 @@ fn write(r: &Recording, send: impl FnOnce() -> bool) {
 // Kept: trace_event.h producers can exist without a TraceLog collector.
 // The first start installs the backend for all threads and later sessions.
 trait IRecordingEngine: Sync {
-    fn begin(&self, span: &mut Span, category: &'static str, name: &'static str);
+    fn begin(&self, category: &'static str, name: &'static str) -> Option<AdmittedSpan>;
+    fn frame_event(&self, name: &'static str, node: Option<u64>);
     fn emit(
         &self,
         category: &'static str,
@@ -333,11 +328,14 @@ enum EventArgs<'a> {
     Text(&'a str),
 }
 
-// Kept: a scoped trace event ends on the writer that admitted the begin
-// event, even when the process has already switched to another recording.
-trait ISpanWriter {
-    fn set_args(&self, event: &mut Event, args: EventArgs<'_>);
-    fn finish(&self, event: Event, cpu_start: Option<u64>);
+type Payload = Box<dyn recording::IEventPayload>;
+type AdmittedSpan = (Rc<dyn ISpanWriter>, EventData, Option<u64>);
+
+// Kept: the browser writer also accepts structured timeline payloads.
+// Numeric probes only need the base writer and retain the same Rc.
+trait ISpanWriter: trace_event::ISpanWriter {
+    fn capture(&self, args: EventArgs<'_>) -> Payload;
+    fn finish_with_payload(&self, data: EventData, payload: Option<Payload>, cpu_start: Option<u64>);
 }
 
 static RECORDER: OnceLock<&'static dyn IRecordingEngine> = OnceLock::new();
@@ -352,22 +350,18 @@ fn recorder() -> Option<&'static dyn IRecordingEngine> {
 
 pub struct Span {
     diagnostic: Option<diagnostics::PhaseGuard>,
-    record: Option<(Rc<dyn ISpanWriter>, Event)>,
-    thread_cpu_start: Option<u64>,
+    record: Option<AdmittedSpan>,
+    payload: Option<Payload>,
     _same_thread: std::marker::PhantomData<std::rc::Rc<()>>,
 }
 #[inline]
 pub fn span(category: &'static str, name: &'static str) -> Span {
-    let mut span = Span {
+    Span {
         diagnostic: diagnostics::PhaseGuard::enter(category, name),
-        record: None,
-        thread_cpu_start: None,
+        record: recorder().and_then(|r| r.begin(category, name)),
+        payload: None,
         _same_thread: std::marker::PhantomData,
-    };
-    if let Some(recorder) = recorder() {
-        recorder.begin(&mut span, category, name);
     }
-    span
 }
 impl Span {
     /// Whether this span is being recorded; callers computing an expensive
@@ -378,38 +372,30 @@ impl Span {
     }
     #[inline]
     pub fn set_args(&mut self, write: &dyn Fn() -> serde_json::Value) {
-        if let Some((writer, event)) = &mut self.record {
-            writer.set_args(event, EventArgs::Json(write));
+        if let Some((writer, ..)) = &self.record {
+            self.payload = Some(writer.capture(EventArgs::Json(write)));
         }
     }
     /// Replace the span's arguments with one string under Chrome's
     /// `args.data` object. The recording writer copies the value on this call.
     #[inline]
     pub fn set_data_string(&mut self, key: &'static str, value: &str) {
-        if let Some((writer, event)) = &mut self.record {
-            writer.set_args(event, EventArgs::DataString(key, value));
+        if let Some((writer, ..)) = &self.record {
+            self.payload = Some(writer.capture(EventArgs::DataString(key, value)));
         }
     }
     #[inline]
     pub fn set(&mut self, key: &'static str, value: f64) {
-        if let Some((_, e)) = &mut self.record {
-            if !value.is_finite() {
-                return;
-            }
-            if let Some(f) = e.fields[..e.len].iter_mut().find(|f| f.key == key) {
-                f.value = value;
-            } else if e.len < 8 {
-                e.fields[e.len] = Field { key, value };
-                e.len += 1;
-            }
+        if let Some((_, e, _)) = &mut self.record {
+            e.set(key, value);
         }
     }
 }
 impl Drop for Span {
     #[inline]
     fn drop(&mut self) {
-        if let Some((writer, event)) = self.record.take() {
-            writer.finish(event, self.thread_cpu_start);
+        if let Some((writer, event, cpu)) = self.record.take() {
+            writer.finish_with_payload(event, self.payload.take(), cpu);
         }
         drop(self.diagnostic.take());
     }
@@ -542,24 +528,21 @@ pub struct Snapshot {
     pub spans: Vec<RecordedSpan>,
     pub instants: Vec<RecordedSpan>,
 }
-fn recorded(e: &Event, start: u64, end: u64, incomplete: bool) -> RecordedSpan {
+fn recorded(e: &Event, origin: &Origin, start: u64, end: u64, incomplete: bool) -> RecordedSpan {
     let mut span = RecordedSpan {
-        id: e.id,
-        parent_id: e.parent,
-        thread_id: e.thread,
-        category: e.category.into(),
-        name: e.name.into(),
+        id: e.data.id,
+        parent_id: e.data.parent,
+        thread_id: origin.thread,
+        category: origin.category.into(),
+        name: origin.name.into(),
         start_ns: start,
         duration_ns: end.saturating_sub(start),
         incomplete,
-        context: e.context,
+        context: origin.context,
         text: None,
         async_phase: None,
         args: None,
-        fields: e.fields[..e.len]
-            .iter()
-            .map(|f| (f.key.into(), f.value))
-            .collect(),
+        fields: e.data.fields().map(|(key, value)| (key.into(), value)).collect(),
     };
     if let Kind::End { thread_cpu_ns: Some(cpu) } = e.kind {
         span.fields.insert("thread_cpu_ns".into(), cpu as f64);
@@ -597,21 +580,21 @@ pub fn snapshot(id: Option<u64>) -> Result<Snapshot, String> {
         let mut spans = Vec::new();
         let mut instants = Vec::new();
         for e in archive.iter().filter(|e| e.at <= end) {
-            match e.kind {
-                Kind::Begin => {
-                    starts.insert(e.id, e);
+            match &e.kind {
+                Kind::Begin(origin) => {
+                    starts.insert(e.data.id, (origin, e));
                 }
                 Kind::End { .. } => {
-                    ends.insert(e.id, e);
+                    ends.insert(e.data.id, e);
                 }
-                Kind::Instant => instants.push(recorded(e, e.at, e.at, false)),
-                Kind::Interval(t) => spans.push(recorded(e, e.at, t.min(end), false)),
-                Kind::AsyncInterval(t) => {
+                Kind::Instant(origin) => instants.push(recorded(e, origin, e.at, e.at, false)),
+                Kind::Interval(origin, t) => spans.push(recorded(e, origin, e.at, (*t).min(end), false)),
+                Kind::AsyncInterval(origin, t) => {
                     // A completed asynchronous measurement occupies one slot.
                     // Sort both endpoints into the trace before batching.
-                    let mut begin = recorded(e, e.at, e.at, false);
+                    let mut begin = recorded(e, origin, e.at, e.at, false);
                     begin.async_phase = Some('b');
-                    let mut finish = recorded(e, t, t, false);
+                    let mut finish = recorded(e, origin, *t, *t, false);
                     finish.async_phase = Some('e');
                     finish.args = Some(serde_json::json!({}));
                     instants.push(begin);
@@ -619,11 +602,11 @@ pub fn snapshot(id: Option<u64>) -> Result<Snapshot, String> {
                 }
             }
         }
-        for (id, begin) in starts {
+        for (id, (origin, begin)) in starts {
             if let Some(finish) = ends.remove(&id) {
-                spans.push(recorded(finish, begin.at, finish.at.min(end), false));
+                spans.push(recorded(finish, origin, begin.at, finish.at.min(end), false));
             } else {
-                spans.push(recorded(begin, begin.at, end, true));
+                spans.push(recorded(begin, origin, begin.at, end, true));
             }
         }
         (spans, instants)
@@ -725,10 +708,11 @@ mod tests {
         let full = Event {
             kind: Kind::End { thread_cpu_ns: Some(1234) },
             payload: None,
-            ..outer.record.as_ref().unwrap().1
+            data: outer.record.as_ref().unwrap().1,
+            at: 0,
         };
-        assert_eq!(full.len, 8);
-        let full = recorded(&full, full.at, full.at, false);
+        assert_eq!(full.data.fields().len(), 8);
+        let full = recorded(&full, &Origin::default(), full.at, full.at, false);
         assert_eq!(full.fields.len(), 9);
         assert_eq!(full.fields["tiles"], 10.);
         assert_eq!(full.fields["thread_cpu_ns"], 1234.);
@@ -738,14 +722,28 @@ mod tests {
             "https://example.test/style.css",
             &[("request_id", 7.)],
         );
-        let nested = span("test", "nested");
-        drop(nested);
+        trace_event::with_provider(Some(Rc::new(TracingProvider)), || {
+            let mut nested = trace_event::span("test", "nested");
+            nested.set("nodes", 3.);
+            trace_event::with_provider(None, || {
+                assert!(!trace_event::span("test", "disabled").is_recording());
+            });
+            assert!(trace_event::enabled());
+            let _frame = timeline::enter(42, 7);
+            trace_event::frame_event("InvalidateLayout", Some(u64::MAX));
+        });
         let live = snapshot(Some(id)).unwrap();
         let open = live.spans.iter().find(|s| s.name == "outer").unwrap();
         assert!(open.incomplete);
         let child = live.spans.iter().find(|s| s.name == "nested").unwrap();
         assert_eq!(child.parent_id, open.id);
         assert_eq!(child.context.frame_id, 42);
+        assert_eq!(child.fields["nodes"], 3.);
+        let invalidation = live.instants.iter().find(|e| e.name == "InvalidateLayout").unwrap();
+        assert_eq!(invalidation.parent_id, child.id);
+        let data = &invalidation.args.as_ref().unwrap()["data"];
+        assert_eq!(data["frame"], "42");
+        assert_eq!(data["nodeId"], u64::MAX);
         drop(outer);
         drop(outer_context);
         assert_eq!(context().target_id, 0);

@@ -47,7 +47,7 @@ pub fn CSSValueIDToPreferredContrast(id: CSSValueID) -> PreferredContrast {
 pub trait MediaValues {
     // cpp: media_values.h:87. Cached values have no owning document;
     // dynamic/container values override this with their actual owner.
-    fn GetDocument(&self) -> Option<&dom::style_document::StyleDocument>;
+    fn GetDocument(&self) -> Option<&style_contracts::style_document::StyleDocument>;
     fn DeviceWidth(&self) -> i32;
     fn DeviceHeight(&self) -> i32;
     fn DevicePixelRatio(&self) -> f32;

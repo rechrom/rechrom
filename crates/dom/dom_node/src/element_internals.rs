@@ -61,8 +61,8 @@ impl ElementInternalsValue {
         section: &str,
         index: &mut usize,
         reader: Option<Arc<dyn fileapi::NativeFileReader>>,
-    ) -> Result<Option<Self>, navigation_history::FormStateRestoreError> {
-        use navigation_history::FormStateRestoreError as E;
+    ) -> Result<Option<Self>, navigation_values::FormStateRestoreError> {
+        use navigation_values::FormStateRestoreError as E;
         if state.len() < index.saturating_add(3)
             || !state[*index].iter().copied().eq(section.encode_utf16())
         {
@@ -132,7 +132,7 @@ impl PersistentDocument {
         reader: Option<Arc<dyn fileapi::NativeFileReader>>,
     ) -> Result<
         (Option<ElementInternalsValue>, Option<ElementInternalsValue>),
-        navigation_history::FormStateRestoreError,
+        navigation_values::FormStateRestoreError,
     > {
         let mut index = 0;
         let value = ElementInternalsValue::RestoreFromControlState(

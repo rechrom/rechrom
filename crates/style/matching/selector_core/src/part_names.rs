@@ -4,7 +4,7 @@
 // Source commit: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
 #![allow(non_snake_case)]
 
-use dom::persistent_document::DOMPartNamesMap;
+use style_contracts::values::DOMPartNamesMap;
 use foundation::AtomicString;
 use std::cell::RefCell;
 
@@ -89,7 +89,7 @@ impl Clone for PartNames {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dom::persistent_document::{DOMAttribute, DOMNamespace};
+    use style_contracts::values::{DOMAttribute, DOMNamespace};
 
     #[test]
     fn part_names_apply_retained_export_maps_in_order() {

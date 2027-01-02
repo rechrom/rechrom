@@ -17,7 +17,7 @@ impl PersistentDocument {
             self.canvas_document_owner_state.remove(&document);
         }
         let root = self
-            .FindNodeById(document.node_id)
+            .FindNodeById(document.Id())
             .filter(|&root| self.arena[root].node_type == DOMNodeType::kDocument)
             .expect("canonical owner Document");
         if let Some(element) = self.arena[root]

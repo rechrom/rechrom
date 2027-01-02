@@ -1,6 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! EditingStyle/StyleChange operations consumed by translated ApplyStyleCommand.
-use dom::style_document::StyleRelation;
+use style_contracts::style_document::StyleRelation;
 use style_parser::css_value::ValueRef;
 use super::*;
 use std::rc::Rc;
@@ -8,17 +8,17 @@ use cssom::editing_style::{
     ApplyStyleChange, ApplyStyleConflict, ApplyStyleExtraction as Extract,
     ApplyStyleOperation as Op, ApplyStyleResult as Out,
 };
-fn Mode(d: &dom::style_document::StyleDocument) -> crate::parser::css_parser_mode::CSSParserMode {
-    if d.Query(d.Root()).DocumentInfo().mode == dom::persistent_document::CompatibilityMode::kQuirks {
+fn Mode(d: &style_contracts::style_document::StyleDocument) -> crate::parser::css_parser_mode::CSSParserMode {
+    if d.Query(d.Root()).DocumentInfo().mode == style_contracts::values::CompatibilityMode::kQuirks {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLQuirksMode
     } else {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode
     }
 }
-fn Empty(d: &dom::style_document::StyleDocument) -> ComputedPropertySet {
+fn Empty(d: &style_contracts::style_document::StyleDocument) -> ComputedPropertySet {
     ComputedPropertySet::new(Mode(d))
 }
-fn Node(d: &dom::style_document::StyleDocument, id: u64) -> Result<usize, Error> {
+fn Node(d: &style_contracts::style_document::StyleDocument, id: u64) -> Result<usize, Error> {
     d.FindNodeById(id).ok_or(Error::MissingStyle)
 }
 fn Name(name: &str) -> foundation::QualifiedName {
@@ -77,7 +77,7 @@ fn Equivalent(n: &str) -> Option<(P, V)> {
     })
 }
 fn ImplicitValue(
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     node: usize,
     attribute: &str,
     property: P,
@@ -127,7 +127,7 @@ fn ImplicitValue(
     }
 }
 fn Conflicts(
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     node: usize,
     declaration: &CSSInlineStyle,
     matching: bool,
@@ -213,7 +213,7 @@ fn Conflicts(
     })
 }
 fn Change(
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     node: usize,
     declaration: CSSInlineStyle,
     originals: &[(P, V, foundation::QualifiedName)],
@@ -386,7 +386,7 @@ fn Change(
     })
 }
 fn LegacyFontSize(
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     node: usize,
     value: &values::Value,
     always: bool,
@@ -407,7 +407,7 @@ fn LegacyFontSize(
             accessibility_scale_factor: settings.accessibility_scale_factor,
         }),
         quirks_mode: document.Query(document.Root()).DocumentInfo().mode
-            == dom::persistent_document::CompatibilityMode::kQuirks,
+            == style_contracts::values::CompatibilityMode::kQuirks,
         text_scale_meta_tag_present: settings.TextScaleMetaTagPresent(),
     };
     match value.Payload() {
@@ -445,7 +445,7 @@ fn LegacyFontSize(
         _ => None,
     }
 }
-pub fn QueryApplyEditingStyle(document: &dom::style_document::StyleDocument, operation: Op) -> Result<Out, Error> {
+pub fn QueryApplyEditingStyle(document: &style_contracts::style_document::StyleDocument, operation: Op) -> Result<Out, Error> {
     RequireEnabled()?;
     Ok(match operation {
         Op::Empty => Out::Declaration(Retain(Empty(document), Mode(document))),

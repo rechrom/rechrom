@@ -105,11 +105,11 @@ impl LayoutCounter {
         };
         let mut iter = values.into_iter();
         let first = iter.next().expect("counter lookup returns at least zero");
-        let mut text = style.GenerateRepresentation(first);
+        let mut text = style.GenerateRepresentation(first, icu_break::count_graphemes);
         if !separator.IsNull() {
             let separator = separator.Utf8();
             for value in iter {
-                text = format!("{}{separator}{text}", style.GenerateRepresentation(value));
+                text = format!("{}{separator}{text}", style.GenerateRepresentation(value, icu_break::count_graphemes));
             }
         }
         String::from(text)

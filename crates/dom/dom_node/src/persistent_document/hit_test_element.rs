@@ -47,7 +47,7 @@ impl PersistentDocument {
         let mut direction = layout_direction.unwrap_or_else(|| self.CachedDirectionality(node));
         if self.HasDirectionAuto(node) {
             if let Some(value) =
-                BidiParagraph::BaseDirectionForString(&StringView::from(title.as_str()), None)
+                text_properties::BaseDirectionForString(&StringView::from(title.as_str()), None)
             {
                 direction = value;
             }

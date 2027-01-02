@@ -1,511 +1,198 @@
-// Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-//! Element state is independent of the invalidation flags. A change schedules
-//! work, while the selector checks the live value at match time.
-//! Blink selector_checker.cc, CheckPseudoClass and Element::PseudoStateChanged.
-use crate::{persistent_document::*, Document};
+//! Project live node data only when requested by a selector.
+use super::*;
+use crate::persistent_document::*;
 use std::sync::Arc;
-use style_parser::svg_length_parser::{SVGMarkerLengthInputs, SVGRegionLengthInputs};
+use style_parser::{
+    css_value::ValueRef,
+    property_parser::PropertyParseError,
+    svg_length_parser::{SVGMarkerLengthInputs, SVGRegionLengthInputs},
+};
 
-/// Style's borrowed projection. It deliberately exposes no arena, navigation,
-/// layout slots, rare data, or general node mutation.
-#[derive(Clone, Copy)]
-pub struct StyleNode<'a>(NodeSource<'a>);
-
-#[derive(Clone, Copy)]
-enum NodeSource<'a> {
-    Live(&'a DOMNode),
-    Stored(&'a StyleNodeData),
-}
-
-mod data;
-pub use data::StyleNodeData;
-
-impl<'a> StyleNode<'a> {
-    #[inline]
-    pub fn Id(self) -> u64 {
-        match self.0 {
-            NodeSource::Live(n) => n.Id(),
-            NodeSource::Stored(n) => n.id,
-        }
+impl IStyleNode for DOMNode {
+    fn Id(&self) -> u64 {
+        DOMNode::Id(self)
     }
-    #[inline]
-    pub fn Type(self) -> DOMNodeType {
-        match self.0 {
-            NodeSource::Live(n) => n.Type(),
-            NodeSource::Stored(n) => n.node_type,
-        }
+    fn Type(&self) -> DOMNodeType {
+        DOMNode::Type(self)
     }
-    #[inline]
-    pub fn Namespace(self) -> DOMNamespace {
-        match self.0 {
-            NodeSource::Live(n) => n.Namespace(),
-            NodeSource::Stored(n) => n.namespace,
-        }
+    fn Namespace(&self) -> DOMNamespace {
+        DOMNode::Namespace(self)
     }
-    #[inline]
-    pub fn TagQName(self) -> &'a foundation::QualifiedName {
-        match self.0 {
-            NodeSource::Live(n) => n.TagQName(),
-            NodeSource::Stored(n) => &n.tag,
-        }
+    fn TagQName(&self) -> &foundation::QualifiedName {
+        DOMNode::TagQName(self)
     }
-    #[inline]
-    pub fn Name(self) -> &'a str {
-        match self.0 {
-            NodeSource::Live(n) => n.Name(),
-            NodeSource::Stored(n) => &n.name,
-        }
+    fn Name(&self) -> &str {
+        DOMNode::Name(self)
     }
-    #[inline]
-    pub fn Data(self) -> &'a str {
-        match self.0 {
-            NodeSource::Live(n) => n.Data(),
-            NodeSource::Stored(n) => &n.data,
-        }
+    fn Data(&self) -> &str {
+        DOMNode::Data(self)
     }
-    #[inline]
-    pub fn Attributes(self) -> &'a [DOMAttribute] {
-        match self.0 {
-            NodeSource::Live(n) => n.Attributes(),
-            NodeSource::Stored(n) => &n.attributes,
-        }
+    fn Attributes(&self) -> &[DOMAttribute] {
+        DOMNode::Attributes(self)
     }
-    #[inline]
-    pub fn AttributesWithoutUpdate(self) -> &'a [DOMAttribute] {
-        match self.0 {
-            NodeSource::Live(n) => n.AttributesWithoutUpdate(),
-            NodeSource::Stored(n) => &n.attributes,
-        }
+    fn AttributesWithoutUpdate(&self) -> &[DOMAttribute] {
+        DOMNode::AttributesWithoutUpdate(self)
     }
-    #[inline]
-    pub fn IsFinishedParsingChildren(self) -> bool {
-        match self.0 {
-            NodeSource::Live(n) => n.IsFinishedParsingChildren(),
-            NodeSource::Stored(_) => true,
-        }
+    fn IsFinishedParsingChildren(&self) -> bool {
+        DOMNode::IsFinishedParsingChildren(self)
     }
-    #[inline]
-    pub fn IsStyleElement(self) -> bool {
-        match self.0 {
-            NodeSource::Live(n) => n.IsStyleElement(),
-            NodeSource::Stored(_) => {
-                self.IsElement("style", DOMNamespace::kHTML)
-                    || self.IsElement("style", DOMNamespace::kSVG)
-            }
-        }
+    fn IsStyleElement(&self) -> bool {
+        DOMNode::IsStyleElement(self)
     }
-    #[inline]
-    pub fn InputType(self) -> Option<DOMInputType> {
-        match self.0 {
-            NodeSource::Live(n) => n.InputType(),
-            NodeSource::Stored(n) => n.input_type,
-        }
+    fn InputType(&self) -> Option<DOMInputType> {
+        DOMNode::InputType(self)
     }
-    #[inline]
-    pub fn VTTLanguage(self) -> foundation::AtomicString {
-        match self.0 {
-            NodeSource::Live(n) => n.VTTLanguage(),
-            NodeSource::Stored(_) => Default::default(),
-        }
+    fn VTTLanguage(&self) -> foundation::AtomicString {
+        DOMNode::VTTLanguage(self)
     }
-    #[inline]
-    pub fn InlineStyle(self) -> cssom::CSSInlineStyle {
-        match self.0 {
-            NodeSource::Live(n) => n.InlineStyle(),
-            NodeSource::Stored(n) => n.inline_style(),
-        }
+    fn InlineStyle(&self) -> cssom::CSSInlineStyle {
+        DOMNode::InlineStyle(self)
     }
-    #[inline]
-    pub fn StyleAttributeIsDirty(self) -> bool {
-        match self.0 {
-            NodeSource::Live(n) => n.StyleAttributeIsDirty(),
-            NodeSource::Stored(_) => false,
-        }
+    fn StyleAttributeIsDirty(&self) -> bool {
+        DOMNode::StyleAttributeIsDirty(self)
     }
-    #[inline]
-    pub fn SVGMarkerLengthInputs(self) -> Arc<SVGMarkerLengthInputs> {
-        match self.0 {
-            NodeSource::Live(n) => n.SVGMarkerLengthInputs(),
-            NodeSource::Stored(n) => n.marker_lengths(),
-        }
+    fn SVGMarkerLengthInputs(&self) -> Arc<SVGMarkerLengthInputs> {
+        DOMNode::SVGMarkerLengthInputs(self)
     }
-    #[inline]
-    pub fn SVGRegionLengthInputs(self) -> Option<Arc<SVGRegionLengthInputs>> {
-        match self.0 {
-            NodeSource::Live(n) => n.SVGRegionLengthInputs(),
-            NodeSource::Stored(n) => n.region_lengths(),
-        }
+    fn SVGRegionLengthInputs(&self) -> Option<Arc<SVGRegionLengthInputs>> {
+        DOMNode::SVGRegionLengthInputs(self)
     }
-    #[inline]
-    pub fn FindAttribute(self, name: &str) -> Option<&'a DOMAttribute> {
-        match self.0 {
-            NodeSource::Live(n) => n.FindAttribute(name),
-            NodeSource::Stored(n) => n.attributes.iter().find(|attr| attr.local_name == name),
-        }
+    fn FindAttribute(&self, name: &str) -> Option<&DOMAttribute> {
+        DOMNode::FindAttribute(self, name)
     }
-    #[inline]
-    pub fn FindAttributeWithoutUpdate(self, name: &str) -> Option<&'a DOMAttribute> {
-        match self.0 {
-            NodeSource::Live(n) => n.FindAttributeWithoutUpdate(name),
-            NodeSource::Stored(n) => n.attributes.iter().find(|attr| attr.local_name == name),
-        }
+    fn FindAttributeWithoutUpdate(&self, name: &str) -> Option<&DOMAttribute> {
+        DOMNode::FindAttributeWithoutUpdate(self, name)
     }
-    #[inline]
-    pub fn AttributeValueUTF16(self, name: &str) -> Option<SharedUTF16> {
-        match self.0 {
-            NodeSource::Live(n) => n.AttributeValueUTF16(name),
-            NodeSource::Stored(n) => n.value(name).cloned(),
-        }
+    fn AttributeValueUTF16(&self, name: &str) -> Option<SharedUTF16> {
+        DOMNode::AttributeValueUTF16(self, name)
     }
-    #[inline]
-    pub fn AttributeValueUTF16Slice(self, name: &str) -> Option<&'a [u16]> {
-        match self.0 {
-            NodeSource::Live(n) => n.AttributeValueUTF16Slice(name),
-            NodeSource::Stored(n) => n.value(name).map(AsRef::as_ref),
-        }
+    fn AttributeValueUTF16Slice(&self, name: &str) -> Option<&[u16]> {
+        DOMNode::AttributeValueUTF16Slice(self, name)
     }
-    #[inline]
-    pub fn IsHTMLElement(self, name: &str) -> bool {
-        match self.0 {
-            NodeSource::Live(n) => n.IsHTMLElement(name),
-            NodeSource::Stored(_) => self.IsElement(name, DOMNamespace::kHTML),
-        }
+    fn IsHTMLElement(&self, name: &str) -> bool {
+        DOMNode::IsHTMLElement(self, name)
     }
-    #[inline]
-    pub fn IsElement(self, name: &str, ns: DOMNamespace) -> bool {
-        match self.0 {
-            NodeSource::Live(n) => n.IsElement(name, ns),
-            NodeSource::Stored(n) => {
-                n.node_type == DOMNodeType::kElement && n.namespace == ns && n.name == name
-            }
-        }
+    fn IsElement(&self, name: &str, ns: DOMNamespace) -> bool {
+        DOMNode::IsElement(self, name, ns)
+    }
+    fn SelectorFilterRevisions(&self) -> (u64, u64) {
+        DOMNode::SelectorFilterRevisions(self)
+    }
+    fn ResourceInvalidatedStyle(&self) -> Option<&ResolvedNodeStyle> {
+        DOMNode::ResourceInvalidatedStyle(self)
     }
 }
 
-/// Live facts used by selectors and style adjustment. The same state can
-/// change without any corresponding change to the element's attributes.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u8)]
-pub enum StyleNodeState {
-    CustomStyleCallbacks,
-    Target,
-    PictureInPicture,
-    HasInterest,
-    ColorPopupOpen,
-    Checked,
-    Autofilled,
-    AutofillPreview,
-    InRange,
-    OutOfRange,
-    HasDataList,
-    DisabledFormControl,
-    Optional,
-    Required,
-    DefaultControl,
-    Disabled,
-    Enabled,
-    SupportsValidity,
-    Valid,
-    ContainsInput,
-    Filtered,
-    MultiSelectFocused,
-    Selected,
-    SelectPopupVisible,
-    MenuList,
-    Indeterminate,
-    InnerEditorVisible,
-    PlaceholderVisible,
-    Buffering,
-    Stalled,
-    Media,
-    CueBackground,
-    Vtt,
-    Muted,
-    Paused,
-    Seeking,
-    HasTrack,
-    PastCue,
-    SelectedMarker,
-    ContainsFullscreen,
-    Modal,
-    Fullscreen,
-    FocusWithin,
-    DialogInTopLayer,
-    Active,
-    Focus,
-    Hover,
-    TopLayer,
-    Dragged,
-    Popover,
-    PopoverInTopLayer,
-    PopoverOpen,
-    Editable,
-    HasInternals,
-    DirectionAuto,
-    Slot,
-    Connected,
-    InTreeScope,
-    InHTMLDocument,
-    UserValid,
-    ImageFallback,
-    LifecycleDirty,
-    RenderBlocked,
-    UserInvalid,
-}
-
-const _: () = assert!((StyleNodeState::UserInvalid as u8) < u64::BITS as u8);
-
-/// Compact storage for embedders that already maintain element state.
-/// Native documents keep state in the owning DOM subsystems.
-#[derive(Clone, Copy)]
-pub struct StyleNodeFlags(u64);
-
-impl Default for StyleNodeFlags {
-    fn default() -> Self {
-        // A standalone tree is a single connected HTML scope unless the
-        // embedder supplies different facts for an individual node.
-        use StyleNodeState::*;
-        Self((1 << Connected as u8) | (1 << InTreeScope as u8) | (1 << InHTMLDocument as u8))
+impl IStyleNodeState for Document {
+    fn ReadDocumentInfo(&self, index: usize) -> StyleDocumentInfo<'_> {
+        assert_eq!(index, self.Root(), "expected the document node");
+        StyleDocumentInfo::new(
+            self.RootHandle(),
+            self.NodeCount(),
+            self.HasMediaElementsForStyle(),
+            self.HasFullscreenElements(),
+            self.GetCompatibilityMode(),
+            self.StyleSettings(),
+            &self.style_caches,
+            &self.tree_versions,
+        )
     }
-}
-
-impl StyleNodeFlags {
-    pub fn Set(&mut self, state: StyleNodeState, present: bool) {
-        let mask = 1 << state as u8;
-        if present {
-            self.0 |= mask;
-        } else {
-            self.0 &= !mask;
-        }
+    fn ReadOptionStyle(&self, i: usize) -> Option<std::cell::Ref<'_, Persistent<ComputedStyle>>> {
+        Some(self.Node(i).SelectOptionStyleOwner()?.borrow())
     }
-    pub fn Has(self, state: StyleNodeState) -> bool {
-        self.0 & (1 << state as u8) != 0
+    fn ReadPictureSource(&self, index: usize) -> Option<StyleNode<'_>> {
+        let source = self.ResponsiveImageSelectionFor(index)?.source_element?;
+        Some(self.Node(source.Index(self)?))
     }
-}
-
-#[derive(Clone, Copy)]
-enum StateSource<'a> {
-    Live(&'a Document, usize),
-    Document(&'a super::StyleDocumentContext, usize, StyleNodeFlags),
-    Stored(StyleNodeFlags, &'a [u16], &'a ResolvedStyleResources),
-}
-
-/// All borrows end before SetComputedStyle. Read only the states requested
-/// by the current selector, including expensive validity and range tests.
-#[derive(Clone, Copy)]
-pub struct StyleNodeView<'a> {
-    pub node: StyleNode<'a>,
-    pub style: Option<&'a ResolvedNodeStyle>,
-    state: StateSource<'a>,
-}
-
-impl<'a> StyleNodeView<'a> {
-    #[inline]
-    pub(super) fn from_document(document: &'a Document, index: usize) -> Self {
-        Self {
-            node: StyleNode(NodeSource::Live(document.Node(index))),
-            style: document.ResolvedStyleFor(index),
-            state: StateSource::Live(document, index),
-        }
+    fn ReadSelectPart(&self, i: usize) -> Option<DOMSelectUAPartKind> {
+        self.SelectUAPart(i).map(|(_, kind)| kind)
     }
-
-    pub(super) fn document_node(
-        context: &'a super::StyleDocumentContext,
-        node: &'a StyleNodeData,
-        style: Option<&'a ResolvedNodeStyle>,
-        count: usize,
-        flags: StyleNodeFlags,
-    ) -> Self {
-        Self {
-            node: StyleNode(NodeSource::Stored(node)),
-            style,
-            state: StateSource::Document(context, count, flags),
-        }
+    fn ReadState(&self, i: usize, state: StyleNodeState) -> bool {
+        live_state(self, i, state)
     }
-
-    /// Metadata belongs to the document node. No tree access escapes this view.
-    #[inline]
-    pub fn DocumentInfo(self) -> super::StyleDocumentInfo<'a> {
-        match self.state {
-            StateSource::Live(doc, index) => {
-                assert_eq!(index, doc.Root(), "expected the document node");
-                super::StyleDocumentInfo {
-                    handle: doc.RootHandle(),
-                    node_count: doc.NodeCount(),
-                    mode: doc.GetCompatibilityMode(),
-                    has_media_elements: doc.HasMediaElementsForStyle(),
-                    has_fullscreen_elements: doc.HasFullscreenElements(),
-                    settings: doc.StyleSettings(),
-                    versions: &doc.tree_versions,
-                    caches: &doc.style_caches,
-                }
-            }
-            StateSource::Document(context, count, _) => context.info(self.node.Id(), count),
-            StateSource::Stored(..) => panic!("expected the document node"),
-        }
+    fn ReadPendingSheet(&self, id: u64) -> bool {
+        self.Query().NeedsStyleSheetParsing(id)
     }
-
-    pub fn new(
-        node: &'a StyleNodeData,
-        style: Option<&'a ResolvedNodeStyle>,
-        flags: StyleNodeFlags,
-        text: &'a [u16],
-        resources: &'a ResolvedStyleResources,
-    ) -> Self {
-        Self {
-            node: StyleNode(NodeSource::Stored(node)),
-            style,
-            state: StateSource::Stored(flags, text, resources),
-        }
+    fn ReadDisplayLock(&self, index: usize) -> bool {
+        self.Node(index).HasDisplayLockContext()
     }
-
-    pub fn Resources(self) -> &'a ResolvedStyleResources {
-        match self.state {
-            StateSource::Live(doc, index) => doc.ResolvedStyleResourcesFor(index),
-            StateSource::Stored(_, _, resources) => resources,
-            StateSource::Document(context, ..) => &context.no_resources,
-        }
+    fn ReadArenaId(&self) -> u64 {
+        self.ArenaId()
     }
-
-    pub fn Image(self, source: &str) -> super::StyleImageResource<'a> {
-        match self.state {
-            StateSource::Live(doc, _) => doc.StyleImageFor(source),
-            StateSource::Stored(..) | StateSource::Document(..) => {
-                super::StyleImageResource::Missing
-            }
-        }
+    fn ReadResolvedStyleResourcesFor(&self, i: usize) -> &ResolvedStyleResources {
+        self.ResolvedStyleResourcesFor(i)
     }
-
-    pub fn FocusForStyle(self) -> super::StyleFocus {
-        match self.state {
-            StateSource::Live(doc, _) => doc.FocusForStyle(),
-            StateSource::Stored(..) | StateSource::Document(..) => Default::default(),
-        }
+    fn ReadStyleImageFor(&self, source: &str) -> StyleImageResource<'_> {
+        self.StyleImageFor(source)
     }
-
-    // Style callbacks use stable handles. A live view already knows its
-    // arena, so projecting a handle needs no second virtual call.
-    #[inline]
-    pub(super) fn handle(&self, host: &super::StyleDocument) -> crate::Node {
-        crate::Node {
-            arena_id: match self.state {
-                StateSource::Live(document, _) => document.ArenaId(),
-                StateSource::Stored(..) | StateSource::Document(..) => {
-                    host.Query(host.Root()).DocumentInfo().handle.ArenaId()
-                }
-            },
-            node_id: self.node.Id(),
-        }
+    fn ReadFocusForStyle(&self) -> StyleFocus {
+        self.FocusForStyle()
     }
-
-    #[inline]
-    pub fn SelectPartKind(&self) -> Option<DOMSelectUAPartKind> {
-        match self.state {
-            StateSource::Live(doc, i) => doc.SelectUAPart(i).map(|(_, kind)| kind),
-            _ => None,
-        }
+    fn ReadCachedDirectionality(&self, i: usize) -> foundation::TextDirection {
+        self.CachedDirectionality(i)
     }
-
-    /// The popup owns the option style. Borrow only for the duration of
-    /// MenuListInnerElement::CustomStyleForLayoutObject.
-    pub fn SelectOptionStyle(
+    fn ReadDirectionalityPresentationalHint(&self, i: usize) -> Option<foundation::TextDirection> {
+        self.DirectionalityPresentationalHint(i)
+    }
+    fn ReadCustomElementState(&self, i: usize) -> crate::custom_elements::CustomElementState {
+        self.CustomElementState(i)
+    }
+    fn ReadElementInternalsHasState(&self, i: usize, name: &str) -> bool {
+        self.ElementInternalsHasState(i, name)
+    }
+    fn ReadPartNamesMap(&self, i: usize) -> Option<&DOMPartNamesMap> {
+        self.PartNamesMap(i)
+    }
+    fn ReadPseudoElementFacts(&self, i: usize) -> Option<DOMPseudoElementFacts> {
+        self.PseudoElementFacts(i)
+    }
+    fn ReadShadowPseudoId(&self, i: usize) -> Option<&str> {
+        self.ShadowPseudoId(i)
+    }
+    fn ReadShadowRootMode(&self, i: usize) -> Option<DOMShadowRootMode> {
+        self.ShadowRootMode(i)
+    }
+    fn ReadAnimationStyles(&self, id: u64) -> &StyleSamples {
+        self.AnimationStyles(id)
+    }
+    fn ReadTransitionStyles(&self, id: u64) -> &StyleSamples {
+        self.TransitionStyles(id)
+    }
+    fn ReadAnimationPropertyFlags(&self, id: u64) -> (bool, bool) {
+        self.AnimationPropertyFlags(id)
+    }
+    fn ReadStyleTreeScope(
         &self,
-    ) -> Option<
-        std::cell::Ref<
-            'a,
-            foundation::Persistent<layout_style::style::computed_style::ComputedStyle>,
-        >,
-    > {
-        let StateSource::Live(doc, i) = self.state else {
-            return None;
-        };
-        Some(doc.Node(i).SelectOptionStyleOwner()?.borrow())
+        i: usize,
+    ) -> Option<std::rc::Rc<foundation::Persistent<style_values::TreeScope>>> {
+        self.StyleTreeScope(i)
     }
-
-    pub fn CachedDirectionality(&self) -> foundation::TextDirection {
-        match self.state {
-            StateSource::Live(document, index) => document.CachedDirectionality(index),
-            StateSource::Stored(..) | StateSource::Document(..) => foundation::TextDirection::kLtr,
-        }
+    fn ReadCharacterDataUTF16Slice(&self, i: usize) -> &[u16] {
+        self.CharacterDataUTF16Slice(i)
     }
-
-    /// HTMLImageElement::source_ for presentation hints. Borrow only the
-    /// selected source's style projection for the duration of this query.
-    pub fn PictureSource(self) -> Option<StyleNode<'a>> {
-        if !self.node.IsHTMLElement("img") {
-            return None;
-        }
-        let StateSource::Live(document, index) = self.state else {
-            return None;
-        };
-        let source = document.ResponsiveImageSelectionFor(index)?.source_element?;
-        Some(StyleNode(NodeSource::Live(document.Node(source.Index(document)?))))
+    fn ReadBackgroundAttributeImage(
+        &self,
+        i: usize,
+    ) -> Result<Option<ValueRef>, PropertyParseError> {
+        self.BackgroundAttributeImage(i)
     }
-
-    #[inline]
-    pub fn DirectionalityPresentationalHint(&self) -> Option<foundation::TextDirection> {
-        match self.state {
-            StateSource::Live(document, index) => document.DirectionalityPresentationalHint(index),
-            StateSource::Stored(..) | StateSource::Document(..) => None,
-        }
+    fn ReadImageFallbackPart(&self, i: usize) -> Option<ImageFallbackPart> {
+        self.ImageFallbackPart(i)
     }
-
-    #[inline]
-    pub fn CustomElementState(&self) -> crate::custom_elements::CustomElementState {
-        match self.state {
-            StateSource::Live(document, index) => document.CustomElementState(index),
-            StateSource::Stored(..) | StateSource::Document(..) => {
-                crate::custom_elements::CustomElementState::Uncustomized
-            }
-        }
+    fn ReadImageAltTextForStyle(&self, i: usize) -> foundation::String {
+        self.ImageAltTextForStyle(i)
     }
-
-    #[inline]
-    pub fn ElementInternalsHasState(&self, name: &str) -> bool {
-        match self.state {
-            StateSource::Live(document, index) => document.ElementInternalsHasState(index, name),
-            StateSource::Stored(..) | StateSource::Document(..) => false,
-        }
+    fn ReadDateTimeStyleData(&self, i: usize) -> Option<&DateTimeStyleData> {
+        self.DateTimeStyleData(i)
     }
-
-    #[inline]
-    pub fn PartNamesMap(&self) -> Option<&'a DOMPartNamesMap> {
-        match self.state {
-            StateSource::Live(document, index) => document.PartNamesMap(index),
-            StateSource::Stored(..) | StateSource::Document(..) => None,
-        }
+    fn ReadSelectIsMultiple(&self, i: usize) -> bool {
+        self.SelectIsMultiple(i)
     }
-
-    #[inline]
-    pub fn PseudoElementFacts(&self) -> Option<DOMPseudoElementFacts> {
-        match self.state {
-            StateSource::Live(document, index) => document.PseudoElementFacts(index),
-            StateSource::Stored(..) | StateSource::Document(..) => None,
-        }
+    fn ReadIsDataListForStyle(&self, i: usize) -> bool {
+        self.IsDataListForStyle(i)
     }
-
-    #[inline]
-    pub fn ShadowPseudoId(&self) -> Option<&'a str> {
-        match self.state {
-            StateSource::Live(document, index) => document.ShadowPseudoId(index),
-            StateSource::Stored(..) | StateSource::Document(..) => None,
-        }
-    }
-
-    #[inline]
-    pub fn ShadowRootMode(&self) -> Option<DOMShadowRootMode> {
-        match self.state {
-            StateSource::Live(document, index) => document.ShadowRootMode(index),
-            StateSource::Stored(..) | StateSource::Document(..) => None,
-        }
-    }
-
-    #[inline]
-    pub fn Has(&self, state: StyleNodeState) -> bool {
-        match self.state {
-            StateSource::Live(document, index) => live_state(document, index, state),
-            StateSource::Stored(flags, ..) | StateSource::Document(_, _, flags) => flags.Has(state),
-        }
+    fn ReadTreeScopeContainsMultipleElementsWithId(&self, i: usize, id: &str) -> bool {
+        self.TreeScopeContainsMultipleElementsWithId(i, id)
     }
 }
 
@@ -596,47 +283,16 @@ fn live_state(doc: &Document, i: usize, state: StyleNodeState) -> bool {
     }
 }
 
-// These inputs belong to the queried element. The underlying declaration
-// maps stay with the animation owner, including across recalc retries.
-type StyleSamples = std::collections::BTreeMap<u64, Vec<cssom::CSSDeclaration>>;
-static EMPTY_SAMPLES: StyleSamples = StyleSamples::new();
+fn sparse_cursor<'a>(mut nodes: impl Iterator<Item = usize> + 'a) -> StyleNodeCursor<'a> {
+    let first = nodes.next()?;
+    Some(Box::new(std::iter::once(first).chain(nodes)))
+}
 
-impl<'a> StyleNodeView<'a> {
-    pub fn AnimationStyles(self) -> &'a StyleSamples {
-        match self.state {
-            StateSource::Live(doc, _) => doc.AnimationStyles(self.node.Id()),
-            StateSource::Stored(..) | StateSource::Document(..) => &EMPTY_SAMPLES,
-        }
+impl IStyleNodeRegistry for Document {
+    fn Focused(&self) -> StyleNodeCursor<'_> {
+        sparse_cursor(self.FocusedUserActionElements())
     }
-
-    pub fn TransitionStyles(self) -> &'a StyleSamples {
-        match self.state {
-            StateSource::Live(doc, _) => doc.TransitionStyles(self.node.Id()),
-            StateSource::Stored(..) | StateSource::Document(..) => &EMPTY_SAMPLES,
-        }
-    }
-
-    pub fn AnimationPropertyFlags(self) -> (bool, bool) {
-        match self.state {
-            StateSource::Live(doc, _) => doc.AnimationPropertyFlags(self.node.Id()),
-            StateSource::Stored(..) | StateSource::Document(..) => (false, false),
-        }
-    }
-
-    pub fn NeedsStyleSheetParsing(self) -> bool {
-        matches!(self.state, StateSource::Live(doc, _) if doc.Query().NeedsStyleSheetParsing(self.node.Id()))
-    }
-
-    /// The CSS tree scope identity is retained at its root. A document root
-    /// and a single-scope embedder both use the null binding.
-    pub fn StyleTreeScope(
-        self,
-    ) -> Option<std::rc::Rc<foundation::Persistent<style_values::TreeScope>>> {
-        match self.state {
-            StateSource::Live(doc, i) => doc.StyleTreeScope(i),
-            StateSource::Stored(..) | StateSource::Document(..) => None,
-        }
+    fn Instances(&self) -> StyleNodeCursor<'_> {
+        sparse_cursor(self.SVGInstanceElements())
     }
 }
-mod control;
-mod invalidation;

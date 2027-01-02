@@ -126,10 +126,7 @@ impl DocumentLifecycle {
             self.EnsureStateAtMost(LifecycleState::VisualUpdatePending);
             self.style_version
                 .set(self.style_version.get().wrapping_add(1));
-            use browser_tracing::timeline as tl;
-            tl::instant(tl::DETAIL, "ScheduleStyleRecalculation", &|| {
-                tl::json!({"data":{"frame":tl::frame().id.to_string()}})
-            });
+            trace_event::frame_event("ScheduleStyleRecalculation", None);
         }
     }
     /// The frame view LocalFrame::SetView attaches (the Page, for this Document).
@@ -164,10 +161,7 @@ impl DocumentLifecycle {
     }
     // LocalFrameView::ScheduleRelayout / ScheduleRelayoutOfSubtree.
     pub fn TraceInvalidateLayout(node_id: u64) {
-        use browser_tracing::timeline as tl;
-        tl::instant(tl::DETAIL, "InvalidateLayout", &|| {
-            tl::json!({"data":{"frame":tl::frame().id.to_string(),"nodeId":node_id}})
-        });
+        trace_event::frame_event("InvalidateLayout", Some(node_id));
     }
     pub fn ScheduleLayout(&self) {
         if self.CanRewind() {

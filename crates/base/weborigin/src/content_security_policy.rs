@@ -211,6 +211,17 @@ pub struct CSPRequestPreparation {
     pub block_all_mixed_content: bool,
     pub protected_origin: CSPProtectedOrigin,
 }
+/// LocalDOMWindow supplies the complete decoded URL. The document chooses
+/// which hashes it needs from the compiled policies. A digest is never an
+/// authorization decision and has no missing-provider fallback.
+// Kept: LocalDOMWindow::AllowInlineJavascriptUrl input, impl in frame.
+pub trait CSPInlineNavigation {
+    fn DecodedURL(&self) -> &str;
+    fn Sha256(&self) -> &[u8; 32];
+    fn Sha384(&self) -> &[u8; 48];
+    fn Sha512(&self) -> &[u8; 64];
+}
+
 pub trait CSPRequestPolicy: Send + Sync {
     /// PopulateResourceRequest's source upgrade stage precedes AllowRequest.
     fn PrepareRequestURL(&self, url: &str) -> CSPRequestPreparation;
@@ -226,7 +237,7 @@ pub trait CSPRequestPolicy: Send + Sync {
     /// has no nonce or script element and uses the original calling world.
     fn AllowInlineNavigation(
         &self,
-        decoded_url: &str,
+        navigation: &dyn CSPInlineNavigation,
         world: CSPWorld,
         source_location: CSPSourceLocation,
     ) -> CSPRequestVerdict;

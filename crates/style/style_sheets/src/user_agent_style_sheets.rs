@@ -189,7 +189,7 @@ impl UserAgentStyleSheets {
     // for a real media element, independently of the controls attribute.
     pub fn ForDocument(
         &self,
-        document: &dom::style_document::StyleDocument,
+        document: &style_contracts::style_document::StyleDocument,
         mobile_controls: bool,
     ) -> &[Rc<CSSStyleSheet>] {
         let defaults = self.0.sheets.first().map_or(&[][..], |slot| {

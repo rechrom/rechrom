@@ -21,6 +21,41 @@ let data = trace::snapshot(Some(id)).unwrap();
 assert_eq!(data.instants[0].parent_id, data.spans[0].id);
 ```
 
+## Engine probes
+
+For numeric spans and instant events use [trace_event](../trace_event/src/lib.rs).
+It depends only on the standard library. Pass the browser's
+`Some(Rc::new(browser_tracing::TracingProvider))` to `StyleEngine::new` to
+record the existing Style probes. The provider delegates to the recorder
+installed by `start`. The standalone engine can pass `None`, even if another
+document on the same thread is being traced. Calls outside an engine scope
+such as DOM scheduling and GC use the process provider installed at start.
+
+A custom provider can count calls without opening a span. For example,
+the following instance observes resolver calls without a browser recorder.
+
+```rust
+use std::cell::Cell;
+use trace_event::{ITracingProvider, Recording};
+
+#[derive(Default)]
+struct ResolverCalls(Cell<u64>);
+
+impl ITracingProvider for ResolverCalls {
+    fn begin(&self, _: &'static str, name: &'static str) -> Option<Recording> {
+        if name == "StyleResolver.ResolveStyle" {
+            self.0.set(self.0.get() + 1);
+        }
+        None
+    }
+}
+```
+
+To collect timing and fields, return a `Recording` with a shared writer.
+`ISpanWriter::finish` receives the numeric event when its scope closes.
+The browser records the thread, frame context and category on entry.
+It borrows that original metadata when pairing the start and end for export.
+
 ## Lifetime
 
 - The first `start` installs the internal `IRecordingEngine` before publishing

@@ -60,7 +60,7 @@ pub enum RenderBlockingFrameEffect {
 /// Shared DocumentLoader load timing, never a second navigation record.
 pub struct DocumentLoadTiming {
     pub navigation_start: std::cell::Cell<Option<Instant>>,
-    pub unload_event: std::cell::Cell<Option<navigation_history::UnloadEventTiming>>,
+    pub unload_event: std::cell::Cell<Option<navigation_values::UnloadEventTiming>>,
     pub commit_navigation_end: std::cell::Cell<Option<Instant>>,
     /// DocumentLoadTimingValues::redirect_count / has_cross_origin_redirect
     /// (document_load_timing.h), written by AddRedirect.

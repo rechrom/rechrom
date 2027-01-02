@@ -5,6 +5,7 @@
 //! (UpdateLifecyclePhases runs every local frame view of the local root) and
 //! core/dom/document.cc (UpdateStyleAndLayout for a node updates its frame).
 mod support;
+use ::dom::IDocumentToken as _;
 use support::test_thread;
 
 use browser::page::Page;

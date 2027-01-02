@@ -15,7 +15,7 @@ use crate::{
     },
     css_values::PropertyValue,
 };
-use dom::{persistent_document::DOMNamespace, style_document::StyleDocument};
+use style_contracts::{values::DOMNamespace, style_document::StyleDocument};
 use style_computed::element::IsOutermostSVG;
 
 pub(crate) fn CollectPresentationAttributes(

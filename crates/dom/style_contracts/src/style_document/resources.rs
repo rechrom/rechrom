@@ -1,10 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Inputs for CSSOM context creation and ElementStyleResources. Borrowing
 //! a resource does not retain it. Only a fetched style image keeps its owner.
-use crate::{
-    document_base_url::DocumentURLValue,
-    ImageResourceMetadata,
-};
+use crate::{document_base_url::DocumentURLValue, ImageResourceMetadata};
 use memory_allocator::MemoryAllocator;
 use std::rc::Rc;
 
@@ -76,7 +73,21 @@ pub struct CSSParserEnvironment<'a> {
     pub counter: &'a Rc<style_values::css_use_counter::CSSUseCounter>,
 }
 
-impl CSSParserEnvironment<'_> {
+impl<'a> CSSParserEnvironment<'a> {
+    pub fn new(
+        policy: StylePolicy,
+        urls: StyleURLs<'a>,
+        lifetime: &'a std::sync::Arc<std::sync::atomic::AtomicBool>,
+        counter: &'a Rc<style_values::css_use_counter::CSSUseCounter>,
+    ) -> Self {
+        Self {
+            policy,
+            urls,
+            lifetime,
+            counter,
+        }
+    }
+
     /// Only the document can end its lifetime. A retained parser can observe it.
     pub fn CreateExecutionContext(
         &self,

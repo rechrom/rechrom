@@ -1,7 +1,7 @@
 //! Blink TextResourceDecoder. A BOM overrides the HTTP charset, which
 //! overrides an HTML meta declaration.
 use dom::document_metadata::DocumentTextEncoding;
-use foundation::text_codec::{Decoder, TextEncoding};
+use text_codec::{Decoder, TextEncoding};
 use std::{io, ops::ControlFlow};
 
 type MetaScan = Box<dyn FnMut(&[u8]) -> ControlFlow<Option<TextEncoding>>>;

@@ -6,6 +6,7 @@
 //! `core/html/forms` (InputType::CreateView, HTMLInputElement); this module
 //! keeps only the form-side ports those classes and the Page call.
 
+use ::dom::IDocumentToken as _;
 use interaction_output::core::editing::editing_behavior::InteractionTextSettings;
 use interaction_form_submission::{
     FormSubmissionInput, FormSubmissionTrigger, IFormSubmissionFrame, ImplicitControl,

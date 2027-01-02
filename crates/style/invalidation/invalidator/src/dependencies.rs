@@ -1,6 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Pseudo-state roots and selector dependencies retained by the document.
-use dom::style_document::StyleNodeState;
+use style_contracts::style_document::StyleNodeState;
 use super::*;
 use style_model::css_selector::{CSSSelector, PseudoTypeMap, RelationType};
 use style_parser::css_selector_parser::{CSSSelectorParser, SelectorParserContext};
@@ -61,7 +61,7 @@ impl SelectorDependencies {
         let context = SelectorParserContext {
             html: true,
             quirks: document.Query(document.Root()).DocumentInfo().mode
-                == dom::persistent_document::CompatibilityMode::kQuirks,
+                == style_contracts::values::CompatibilityMode::kQuirks,
         };
         let mut result = Self::default();
         for (sheet, _) in sheets {
@@ -139,14 +139,14 @@ pub struct InteractionInvalidation {
 impl InteractionInvalidation {
     pub fn RecordFocusChange(
         &mut self,
-        previous: Option<dom::Element>,
-        current: Option<dom::Element>,
+        previous: Option<style_contracts::Element>,
+        current: Option<style_contracts::Element>,
     ) {
         self.nodes.extend(
             [previous, current]
                 .into_iter()
                 .flatten()
-                .map(dom::Element::Id),
+                .map(style_contracts::Element::Id),
         );
     }
 
@@ -268,8 +268,8 @@ impl InteractionInvalidation {
                 .get_or_insert_with(pseudo, HashSet::new)
                 .insert(index);
         }
-        if browser_tracing::enabled() {
-            browser_tracing::instant(
+        if trace_event::enabled() {
+            trace_event::instant(
                 "style_invalidation",
                 "StyleUserActionInvalidation",
                 &[

@@ -25,7 +25,8 @@ impl<'d> StyleResolver<'d, '_> {
     ) -> Result<MatchResult, Vec<StyleResolutionFailure>> {
         let document = inputs.document;
         let element = inputs.element_index;
-        if element >= document.NodeCount() || document.Node(element).Type() != DOMNodeType::kElement
+        if element >= document.Query(document.Root()).DocumentInfo().node_count
+            || document.Query(element).node.Type() != DOMNodeType::kElement
         {
             return Err(vec![StyleResolutionFailure::Unsupported(
                 "non-element-match-target",
@@ -117,13 +118,14 @@ impl<'d> StyleResolver<'d, '_> {
         } = inputs;
         let document = inputs.document;
         let element = inputs.element_index;
-        if element >= document.NodeCount() || document.Node(element).Type() != DOMNodeType::kElement
+        if element >= document.Query(document.Root()).DocumentInfo().node_count
+            || document.Query(element).node.Type() != DOMNodeType::kElement
         {
             return Err(vec![StyleResolutionFailure::Unsupported(
                 "non-element-style-target",
             )]);
         }
-        if document.Node(element).Namespace() != DOMNamespace::kHTML {
+        if document.Query(element).node.Namespace() != DOMNamespace::kHTML {
             return Err(vec![StyleResolutionFailure::Unsupported(
                 "base:non-html-element",
             )]);
@@ -1258,9 +1260,9 @@ fn list_marker_uses_the_active_counter_style_and_retains_its_affixes_on_fallback
     let style = unsafe { &*output.style.Get() };
     let kind = unsafe { style.ListStyleType().Get().as_ref() }.unwrap();
     let counter = unsafe { kind.CounterStyleReference().as_ref() }.unwrap();
-    assert_eq!(counter.GenerateRepresentationWithPrefixAndSuffix(2), "[_IIO] ");
-    assert_eq!(counter.GenerateRepresentation(-1), "(II)");
-    assert_eq!(counter.GenerateRepresentationWithPrefixAndSuffix(4), "[4] ");
+    assert_eq!(counter.GenerateRepresentationWithPrefixAndSuffix(2, icu_break::count_graphemes), "[_IIO] ");
+    assert_eq!(counter.GenerateRepresentation(-1, icu_break::count_graphemes), "(II)");
+    assert_eq!(counter.GenerateRepresentationWithPrefixAndSuffix(4, icu_break::count_graphemes), "[4] ");
 }
 
 #[test]
@@ -1288,7 +1290,7 @@ fn list_marker_counter_references_survive_collection_and_stop_at_cycles() {
     let kind = unsafe { style.ListStyleType().Get().as_ref() }.unwrap();
     let counter = unsafe { kind.CounterStyleReference().as_ref() }.unwrap();
     for (ordinal, marker) in [(1, "[1] "), (2, "[II] "), (3, "[III] "), (4, "[4] ")] {
-        assert_eq!(counter.GenerateRepresentationWithPrefixAndSuffix(ordinal), marker);
+        assert_eq!(counter.GenerateRepresentationWithPrefixAndSuffix(ordinal, icu_break::count_graphemes), marker);
     }
 }
 

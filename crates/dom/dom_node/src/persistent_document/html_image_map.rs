@@ -386,11 +386,11 @@ impl PersistentDocument {
         };
         let document = self.NodeDocumentHandle(map);
         assert_eq!(
-            document.arena_id, self.arena_id,
+            document.ArenaId(), self.arena_id,
             "image map belongs to this document arena"
         );
         let root = self
-            .FindNodeById(document.node_id)
+            .FindNodeById(document.Id())
             .expect("image map Document");
         let id = self.arena[map]
             .FindAttribute("id")

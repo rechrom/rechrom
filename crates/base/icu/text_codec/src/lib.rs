@@ -2,6 +2,8 @@
 //! each decoder owns its stream. No locale or document state is shared.
 use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, UTF_8, WINDOWS_1252};
 
+pub const LEGACY_FORM_ENCODING: bool = web_capabilities::WEB_MODULES.legacy_form_encoding.is_some();
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct TextEncoding(&'static Encoding);
 
@@ -11,6 +13,14 @@ impl TextEncoding {
 
     pub fn for_label(label: &[u8]) -> Option<Self> {
         Encoding::for_label_no_replacement(label).map(Self)
+    }
+
+    /// TextEncoding.cc:93-96. Submission and entry-list construction
+    /// must agree on the same set of available output codecs.
+    pub fn for_form(label: &str) -> Option<Self> {
+        let encoding = Self::for_label(label.as_bytes())?.output();
+        (encoding == Self::UTF8 || encoding == Self::WINDOWS1252 || LEGACY_FORM_ENCODING)
+            .then_some(encoding)
     }
 
     pub fn resource(label: &str) -> Self {

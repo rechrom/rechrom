@@ -116,11 +116,9 @@ pub fn ParseDocumentPolicy(
         .encode_utf16()
         .map(|c| if c <= 0x7f { c as u8 } else { b'?' })
         .collect::<Vec<_>>();
-    let dictionary = match sfv::Parser::new(&ascii)
-        .with_version(sfv::Version::Rfc8941)
-        .with_lenient_mode(true)
-        .parse::<sfv::Dictionary>()
-    {
+    use crate::policy_dictionary::MemberValue;
+    use sfv::BareItemFromInput as FieldValue;
+    let dictionary = match crate::policy_dictionary::parse(&ascii) {
         Ok(value) => value,
         Err(_) => {
             message(messages,PolicyMessageLevel::Error,prefix,"Parse of document policy failed because of errors reported by structured header parser.".into());
@@ -130,10 +128,10 @@ pub fn ParseDocumentPolicy(
     let mut parsed = ParsedDocumentPolicy::default();
     let mut default_endpoint = String::new();
     for (name, entry) in dictionary {
-        let item = match entry {
-            sfv::ListEntry::Item(item) => item,
-            sfv::ListEntry::InnerList(list) => {
-                message(messages,PolicyMessageLevel::Warning,prefix,format!("Parameter for feature {} should be single item, but get list of items(length={}).",name.as_str(),list.items.len()));
+        let item = match &entry.value {
+            MemberValue::Item(item) => item,
+            MemberValue::List(list) => {
+                message(messages,PolicyMessageLevel::Warning,prefix,format!("Parameter for feature {} should be single item, but get list of items(length={}).",name.as_str(),list.len()));
                 continue;
             }
         };
@@ -153,11 +151,11 @@ pub fn ParseDocumentPolicy(
             );
             continue;
         };
-        let value = match (feature.DefaultValue(), &item.bare_item) {
-            (PolicyValue::Bool(_), sfv::BareItem::Boolean(value)) => {
+        let value = match (feature.DefaultValue(), item) {
+            (PolicyValue::Bool(_), FieldValue::Boolean(value)) => {
                 Some(PolicyValue::Bool(*value))
             }
-            (PolicyValue::Enum(_), sfv::BareItem::Token(token)) => match token.as_str() {
+            (PolicyValue::Enum(_), FieldValue::Token(token)) => match token.as_str() {
                 "eager" => Some(PolicyValue::Enum(1)),
                 "lazy" => Some(PolicyValue::Enum(2)),
                 _ => None,
@@ -178,9 +176,9 @@ pub fn ParseDocumentPolicy(
         };
         let mut endpoint = None;
         let mut invalid = false;
-        for (param, value) in item.params {
+        for (param, value) in entry.params() {
             if param.as_str() == "report-to" {
-                if let sfv::BareItem::Token(value) = value {
+                if let FieldValue::Token(value) = value {
                     endpoint = Some(value.as_str().to_owned());
                 } else {
                     message(

@@ -43,7 +43,7 @@ impl DocumentStyleEngine {
     pub fn EnsureElementStyle(
         &mut self,
         document: &mut StyleDocument,
-        element: dom::Element,
+        element: style_contracts::Element,
     ) -> Result<(), DocumentStyleError> {
         let Some(node) = element.StyleIndex(document) else {
             return Ok(());
@@ -296,7 +296,7 @@ impl DocumentStyleEngine {
             ),
         ] {
             if old != new {
-                for id in [old, new].into_iter().flatten().map(dom::Element::Id) {
+                for id in [old, new].into_iter().flatten().map(style_contracts::Element::Id) {
                     self.RecordUserActionChange(owner, id, pseudo);
                     if pseudo == PseudoType::kPseudoFocus {
                         for related in [
@@ -430,7 +430,7 @@ fn CommitCSSOMEdits(document: &mut StyleDocument) {
         return;
     }
     if document.StyleSheets().HasPendingEdits() {
-        let mut trace = browser_tracing::span("style_rules", "StyleEngine.CommitCSSOMEdits");
+        let mut trace = trace_event::span("style_rules", "StyleEngine.CommitCSSOMEdits");
         let mut committed = 0;
         document.SetStyleSheet(StyleSheetUpdate::LiveEdits(&mut |sheet| {
             committed += 1;
@@ -475,7 +475,7 @@ impl DocumentStyleEngine {
         environment_variables: Option<&dyn EnvironmentVariableResolver>,
         ensure_target: Option<usize>,
     ) -> Result<StyleUpdateImpact, DocumentStyleError> {
-        let mut update_trace = browser_tracing::span("style", "StyleEngine.Update");
+        let mut update_trace = trace_event::span("style", "StyleEngine.Update");
         let (active, invalidation_trace, global_invalidation) =
             self.UpdateActiveStyle(document_owner, media, ua, environment_variables)?;
         let document = &*document_owner;

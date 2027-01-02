@@ -292,7 +292,7 @@ fn connect(
 
 ## 3. browser_tracing 提供的接口
 
-引擎依赖 [browser_tracing](../crates/base/tracing/src/lib.rs)，不依赖 CDP 或工具页面。协议由 [CDP 会话](../devtools/backend/src/channel.rs) 处理。启动时取得进程级录制权，通过已有的文档命令通道让 [Page](../crates/browser/browser/src/page/inspector.rs) 读取 frame 树，再返回成功。连接断开或初始化失败会释放录制权。宿主可以不装网络服务。
+Style、DOM 节点和 GC 通过 [trace_event](../crates/base/trace_event/src/lib.rs) 写入埋点。浏览器在 `StyleEngine::new` 的最后一个参数注入 [TracingProvider](../crates/base/tracing/src/recording.rs)，由 [browser_tracing](../crates/base/tracing/src/lib.rs) 负责录制和导出。传入 `None` 时，该引擎的同步调用关闭采集。嵌套调用结束后恢复上层选择。引擎无需依赖 CDP 或工具页面。协议由 [CDP 会话](../devtools/backend/src/channel.rs) 处理。启动时取得进程级录制权，通过已有的文档命令通道让 [Page](../crates/browser/browser/src/page/inspector.rs) 读取 frame 树，再返回成功。连接断开或初始化失败会释放录制权。宿主可以不装网络服务。
 
 ### 写入与导出
 

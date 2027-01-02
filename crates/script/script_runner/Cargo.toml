@@ -14,6 +14,7 @@ inspector = ["javascript/inspector"]
 # ScriptEngine, the Window registry, InitializeWindow), with the Window's
 # interaction services over `interaction`.
 [dependencies]
+text_codec = { path = "../../base/icu/text_codec" }
 display_values = { path = "../../base/display_values" }
 foundation = { path = "../../base/foundation" }
 browser_tracing = { path = "../../base/tracing" }

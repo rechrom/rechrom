@@ -22,7 +22,7 @@ style_invalidation = { path = "../style_invalidation" }
 recalc = { path = "../recalc" }
 matching = { path = "../matching/matching" }
 resolver = { path = "../resolve/resolver" }
-browser_tracing = { path = "../../base/tracing" }
+trace_event = { path = "../../base/trace_event" }
 foundation = { path = "../../base/foundation" }
 layout_style = { path = "../../layout/layout_style" }
 paint_input_types = { path = "../../layout/paint_input_types" }
@@ -30,14 +30,13 @@ font_contracts = { path = "../../text/font_contracts" }
 # CSSAnimations::CalculateAnimationUpdate publishes values for the frame.
 css_animation_update = { path = "../../animation/css/css_animation_update" }
 
-# The node tree below Layout (`dom_node`), named `dom` in source; Style no
-# longer sits above Layout through the LayoutTreeBuilder host.
-dom = { package = "dom_node", path = "../../dom/dom_node" }
+style_contracts = { path = "../../dom/style_contracts" }
 cssom = { path = "../../dom/cssom" }
 layout_style_paint = { path = "../../layout/layout_style_paint" }
 url = "2"
 
 [dev-dependencies]
+dom = { package = "dom_node", path = "../../dom/dom_node" }
 font_engine = { path = "../../text/font_engine" }
 html_parser = { path = "../../loader/loading/document/parser/html_parser" }
 image_resource = { path = "../../base/image_resource" }

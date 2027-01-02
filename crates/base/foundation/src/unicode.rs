@@ -163,67 +163,6 @@ pub fn IsAlphanumeric(c: i32) -> bool {
     matches!(unsafe { icu_text::ubidi_ffi::u_charType(c) }, 1..=5 | 9)
 }
 
-// CharacterBreakIterator::Pool and NumGraphemeClusters, source
-// platform/text/character_break_iterator.cc:40-72,156-178. Iterator state is
-// thread-local; the borrowed UTF16 span is detached before returning to pool.
-struct CharacterBreakIteratorPool(Vec<*mut icu_text::ubrk_ffi::UBreakIterator>);
-impl Drop for CharacterBreakIteratorPool {
-    fn drop(&mut self) {
-        for iterator in self.0.drain(..) {
-            unsafe { icu_text::ubrk_ffi::ubrk_close(iterator) };
-        }
-    }
-}
-thread_local! {
-    static CHARACTER_BREAK_ITERATORS: std::cell::RefCell<CharacterBreakIteratorPool> =
-        const { std::cell::RefCell::new(CharacterBreakIteratorPool(Vec::new())) };
-}
-pub fn NumGraphemeClusters(text: &[u16], locale: &std::ffi::CStr) -> usize {
-    if text.is_empty() {
-        return 0;
-    }
-    let mut error = 0;
-    let iterator = CHARACTER_BREAK_ITERATORS
-        .with(|pool| pool.borrow_mut().0.pop())
-        .unwrap_or_else(|| unsafe {
-            icu_text::ubrk_ffi::open_text_iterator(0, locale.as_ptr(), std::ptr::null(), 0, &mut error)
-        });
-    if iterator.is_null() {
-        return text.len();
-    }
-    if error > 0 {
-        unsafe {
-            icu_text::ubrk_ffi::ubrk_close(iterator);
-        }
-        return text.len();
-    }
-    unsafe {
-        icu_text::ubrk_ffi::ubrk_setText(
-            iterator,
-            text.as_ptr(),
-            i32::try_from(text.len()).expect("ICU UTF16 length fits i32"),
-            &mut error,
-        );
-    }
-    let count = if error > 0 {
-        text.len()
-    } else {
-        let mut count = 0;
-        unsafe {
-            icu_text::ubrk_ffi::ubrk_first(iterator);
-            while icu_text::ubrk_ffi::ubrk_next(iterator) != icu_text::ubrk_ffi::UBRK_DONE {
-                count += 1;
-            }
-        }
-        count
-    };
-    error = 0;
-    unsafe {
-        icu_text::ubrk_ffi::ubrk_setText(iterator, std::ptr::null(), 0, &mut error);
-    }
-    CHARACTER_BREAK_ITERATORS.with(|pool| pool.borrow_mut().0.push(iterator));
-    count
-}
 /// ICU UCharDirection values, preserving WTF::unicode::Direction.
 pub fn Direction(character: u16) -> i32 {
     unsafe { icu_text::ubidi_ffi::u_charDirection(character as i32) }

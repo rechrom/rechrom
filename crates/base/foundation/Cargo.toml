@@ -12,7 +12,7 @@ base_containers = { path = "../containers" }
 memory_allocator = { path = "../memory_allocator" }
 web_capabilities = { path = "../web_capabilities" }
 gfx = { path = "../gfx" }
-browser_tracing = { path = "../tracing" }
+trace_event = { path = "../trace_event" }
 # Keep translated primitives independent of the higher-level interfaces here.
 icu_text = { path = "../icu/icu_text" }
 smallvec = { version = "1.16.2", features = ["const_generics"] }

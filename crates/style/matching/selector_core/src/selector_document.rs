@@ -19,7 +19,7 @@
 //   address.
 #![allow(non_snake_case)]
 
-use dom::style_document::StyleNodeState;
+use style_contracts::style_document::StyleNodeState;
 use crate::css_selector::{
     CSSSelectorComplex, MatchType, PseudoType, QualifiedName, RelationType,
 };
@@ -38,13 +38,13 @@ use crate::selector_filter::{
 };
 use crate::selector_query::{SelectorQuery, SelectorQueryCache, SelectorQuerySyntaxError};
 use crate::style_scope_frame::{StyleScope, StyleScopeFrame};
-use dom::persistent_document::{
+use style_contracts::values::{
     CompatibilityMode, DOMAttribute, DOMInputType, DOMNamespace, DOMNodeType,
     DOMShadowRootMode,
 };
-use dom::user_interaction_state::UserInteractionState;
-use dom::style_document::StyleRelation;
-use dom::style_document::StyleDocument;
+use style_contracts::UserInteractionState;
+use style_contracts::style_document::StyleRelation;
+use style_contracts::style_document::StyleDocument;
 use foundation::{AtomicString, TrustedIdentityBuildHasher, TrustedIdentityHashMap};
 use memory_allocator::MemoryAllocator;
 use std::cell::{Cell, RefCell};
@@ -128,7 +128,7 @@ struct ElementDataCache {
     empty_classes: Rc<[AtomicString]>,
     local_name_atoms: NodeCache<AtomicString>,
     id_atoms: NodeCache<(u64, AtomicString)>,
-    ancestor_revision: Option<(dom::Node, u64)>,
+    ancestor_revision: Option<(style_contracts::Node, u64)>,
 }
 
 impl Default for ElementDataCache {
@@ -436,7 +436,7 @@ impl<'d> SelectorDocument<'d> {
         {
             return *bits;
         }
-        let _trace = browser_tracing::span("style_match", "SelectorFilter.BuildSubtree");
+        let _trace = trace_event::span("style_match", "SelectorFilter.BuildSubtree");
         let mut bits = self.ElementSubjectFilter(index);
         for &child in self.document.Traverse(index, StyleRelation::Children).AsSlice() {
             bits |= self.SubtreeBloomFilter(&child);
@@ -1039,7 +1039,7 @@ impl<'d> SelectorDocument<'d> {
     /// populated only while MenuElements (runtime_enabled_features.json5:
     /// 4129-4130, "experimental") is enabled; with it off no menu owner has
     /// items.
-    pub fn MenuOwnerItems(&self, e: &usize) -> dom::style_document::StyleNodes<'_> {
+    pub fn MenuOwnerItems(&self, e: &usize) -> style_contracts::style_document::StyleNodes<'_> {
         self.document.Traverse(*e, StyleRelation::MenuItems)
     }
     /// cpp: ShadowRoot::IsUserAgent for the element's own shadow root.
@@ -1512,7 +1512,7 @@ impl<'d> SelectorDocument<'d> {
     /// cpp: Element::IsDefined (element.h:1203-1209): an element whose
     /// custom element state is "uncustomized" or "custom" is defined.
     pub fn IsDefined(&self, e: &usize) -> bool {
-        use dom::custom_elements::CustomElementState;
+        use style_contracts::values::CustomElementState;
         matches!(
             self.document.Query(*e).CustomElementState(),
             CustomElementState::Uncustomized | CustomElementState::Custom
@@ -1689,11 +1689,11 @@ impl<'d> SelectorDocument<'d> {
 /// The engine-owned selector state of one Document (see the module comment).
 pub struct SelectorDocumentState {
     flags: Rc<InvalidationFlags>,
-    filter_owner: Option<(dom::Node, u64, CompatibilityMode)>,
+    filter_owner: Option<(style_contracts::Node, u64, CompatibilityMode)>,
     element_data: Rc<RefCell<ElementDataCache>>,
     // cpp: Document::GetSelectorQueryCache.
     cache: SelectorQueryCache,
-    owner: Option<(dom::Node, CompatibilityMode)>,
+    owner: Option<(style_contracts::Node, CompatibilityMode)>,
     pub interaction: UserInteractionState,
     pub spatial_navigation_policy: SpatialNavigationPolicy,
     pub forced_pseudo_states: HashMap<u64, Vec<PseudoType>>,
@@ -2024,7 +2024,7 @@ impl SelectorDocumentState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dom::persistent_document::DOMNamespace;
+    use style_contracts::values::DOMNamespace;
 
     fn element(d: &mut dom::Document, parent: usize, tag: &str) -> usize {
         let i = d.CreateElementDefault(DOMNamespace::kHTML, tag.into());

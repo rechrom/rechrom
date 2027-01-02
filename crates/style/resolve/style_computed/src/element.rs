@@ -1,13 +1,13 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Element predicates used by more than one computed-style phase.
-use dom::style_document::StyleRelation;
-use dom::persistent_document::{DOMInputType, DOMNamespace};
+use style_contracts::style_document::StyleRelation;
+use style_contracts::values::{DOMInputType, DOMNamespace};
 use layout_style::style::appearance::AppearanceValue;
 
 // cpp: element.cc:14142-14163 and the HTML element/type overrides of
 // SupportsBaseAppearanceInternal at the pinned Chromium revision.
 pub fn SupportsBaseAppearance(
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     element: usize,
     appearance: AppearanceValue,
 ) -> bool {
@@ -24,7 +24,7 @@ pub fn SupportsBaseAppearance(
     }
 
     let features = document.Query(document.Root()).DocumentInfo().settings.select_source_features;
-    let select = if view.SelectPartKind() == Some(dom::persistent_document::DOMSelectUAPartKind::Picker) {
+    let select = if view.SelectPartKind() == Some(style_contracts::values::DOMSelectUAPartKind::Picker) {
         document.Traverse(element, StyleRelation::SelectPartOwner).First().map(|id| document.Query(id))
     } else if node.IsHTMLElement("select") {
         Some(view)
@@ -33,7 +33,7 @@ pub fn SupportsBaseAppearance(
     };
     if let Some(select) = select {
         return features.SupportsSelectAppearance(appearance,
-            select.Has(dom::style_document::StyleNodeState::MenuList) && select.SelectIsMultiple());
+            select.Has(style_contracts::style_document::StyleNodeState::MenuList) && select.SelectIsMultiple());
     }
     if node.IsHTMLElement("datalist") {
         return view.IsDataList() && features.customizable_combobox && appearance == AppearanceValue::kBase;
@@ -65,7 +65,7 @@ pub fn SupportsBaseAppearance(
 // cpp: SVGElement::IsOutermostSVGSVGElement. This uses the DOM parent, not
 // flat-tree attachment: an SVG below foreignObject is a new outermost root,
 // while the synthetic SVG of a <use> instance remains an inner viewport.
-pub fn IsOutermostSVG(document: &dom::style_document::StyleDocument, index: usize) -> bool {
+pub fn IsOutermostSVG(document: &style_contracts::style_document::StyleDocument, index: usize) -> bool {
     let Some(parent) = document.Traverse(index, StyleRelation::Parent).First() else {
         return true;
     };

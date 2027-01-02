@@ -45,11 +45,15 @@ const ROOTS: &[(&str, Root)] = &[
     // (components/viz and cc depend on //ui/gfx).
     ("gfx", Root::Base),
     ("browser_tracing", Root::Base),
+    ("trace_event", Root::Base),
     ("memory_allocator", Root::Base),
     ("discardable_memory", Root::Base),
     ("executor", Root::Base),
     ("skia", Root::Base),
+    ("icu_bidi", Root::Base),
+    ("text_codec", Root::Base),
     ("icu_text", Root::Base),
+    ("icu_break", Root::Base),
     ("icu", Root::Base),
     ("xml", Root::Base),
     // The checksummed append-only record log under the profile's on-disk
@@ -71,6 +75,7 @@ const ROOTS: &[(&str, Root)] = &[
     // character properties, hyphenation, LayoutLocale. platform/fonts
     // depends on it, so it is a platform root (a Platform root may not
     // name a Value root).
+    ("text_properties", Root::Platform),
     ("text_break", Root::Platform),
     ("image_codec", Root::Platform),
     ("image_decoders", Root::Platform),
@@ -103,6 +108,7 @@ const ROOTS: &[(&str, Root)] = &[
     // both call it, so it sits below both and names only value roots.
     ("paint_chunk_conversion", Root::Value),
     ("css_parser", Root::Value),
+    ("navigation_values", Root::Value),
     ("navigation_history", Root::Value),
     ("fileapi", Root::Value),
     ("intersection_observer", Root::Value),
@@ -152,10 +158,9 @@ const ENGINES: &[Engine] = &[
     Engine {
         name: "DOM",
         pipeline: true,
-        // `dom_node` is the node tree below Layout and Style (Style and
-        // LayoutObject::GetNode name it); `dom` re-exports it and hosts
-        // LayoutTreeBuilder above Layout.
-        facades: &["dom", "dom_node", "cssom"],
+        // Style and the native tree meet at style_contracts.
+        // LayoutObject::GetNode still uses the native tree.
+        facades: &["dom", "dom_node", "cssom", "style_contracts"],
         internals: &[],
         // HTMLCanvasElement owns its rendering context (core/html/canvas).
         uses: &["canvas_element"],
@@ -197,7 +202,7 @@ const ENGINES: &[Engine] = &[
         // StyleResolver::ApplyAnimatedStyle -> CSSAnimations::CalculateAnimationUpdate
         // (core/animation/css/css_animations.cc): Style computes each element's
         // animation update at recalc.
-        uses: &["dom_node", "cssom", "css_animation_update"],
+        uses: &["style_contracts", "cssom", "css_animation_update"],
     },
     Engine {
         name: "Layout",
@@ -753,6 +758,7 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ("dom", "layout", "third_party/blink/renderer/core/dom/layout_tree_builder.cc"),
     // FontFace parses its descriptors with the CSS parser:
     // core/css/font_face.cc FontFace::Create -> AtRuleDescriptorParser.
+    ("style_contracts", "style_parser", "third_party/blink/renderer/core/css/css_parser_context.h"),
     ("dom_node", "style_parser", "third_party/blink/renderer/core/css/font_face.cc"),
     // A LayoutObject reaches the DOM Node it stands for
     // (LayoutObject::GetNode, core/layout/layout_object.h) and reads the
@@ -2225,6 +2231,7 @@ const STYLE_INTERNAL_ALLOWED: &[(&str, &str, &str)] = &[
     // FontFace parses its descriptors with the CSS parser (also a ladder
     // `ALLOWED` edge): core/css/font_face.cc FontFace::Create ->
     // AtRuleDescriptorParser.
+    ("style_contracts", "style_parser", "third_party/blink/renderer/core/css/css_parser_context.h"),
     ("dom_node", "style_parser", "third_party/blink/renderer/core/css/font_face.cc"),
     // @font-face source loading compiles the descriptors it fetches:
     // core/css/css_font_face_src_value.cc, core/css/font_face.cc
@@ -2369,7 +2376,7 @@ fn style_three_doors() {
             if matches!(
                 child.as_str(),
                 "skia" | "font_engine" | "canvas_2d" | "compositor_tree"
-                    | "icu" | "animation" | "animation_data" | "compositor_animation"
+                    | "dom_node" | "navigation_history" | "icu" | "icu_bidi" | "icu_break" | "text_codec" | "text_break" | "animation" | "animation_data" | "compositor_animation" | "browser_tracing"
             ) {
                 violations.push(format!("style reaches {child} through {owner}"));
             } else {
@@ -4000,13 +4007,14 @@ fn link_symbols(file: &Path) -> (Vec<(usize, String)>, Vec<usize>) {
 ///     `extern "Rust"` block declares a symbol either of them exports;
 /// (c) font_engine's per-platform modules (`font_cache_win`, ...) are named
 ///     only inside `crates/text/font_engine`;
-/// (d) `font_engine` and `text_break` are Platform roots; `text_break`
-///     (platform/text, below platform/fonts) names only Base roots and
-///     `font_contracts` adds only `text_break`. The implementation may also name `font_contracts`.
+/// (d) The platform/text roots share `text_properties`. Font contracts
+///     can name properties without depending on segmentation. The font
+///     implementation may name both the contracts and `text_break`.
 #[test]
 fn font_engine_three_doors() {
     let font_dir = normalize(&root().join("crates/text/font_engine"));
     let contracts_dir = normalize(&root().join("crates/text/font_contracts"));
+    let properties_dir = normalize(&root().join("crates/text/text_properties"));
     let text_break_dir = normalize(&root().join("crates/text/text_break"));
     let tiers = tiers();
     let mut violations = Vec::new();
@@ -4035,8 +4043,9 @@ fn font_engine_three_doors() {
     // (d) Contracts stay below the font implementation.
     for (name, dir, allowed) in [
         (FONT_FACADE, &font_dir, &["text_break", "font_contracts"][..]),
-        ("font_contracts", &contracts_dir, &["text_break"][..]),
-        ("text_break", &text_break_dir, &[][..]),
+        ("font_contracts", &contracts_dir, &["text_properties"][..]),
+        ("text_break", &text_break_dir, &["text_properties"][..]),
+        ("text_properties", &properties_dir, &[][..]),
     ] {
         if tiers.get(name) != Some(&Tier::Root(Root::Platform)) {
             violations.push(format!("{name}: must be a Platform root in ROOTS"));
@@ -4055,7 +4064,7 @@ fn font_engine_three_doors() {
     // (b) Inside: no link-time exports or imports.
     let mut exported = BTreeSet::new();
     let mut platform_modules = BTreeSet::new();
-    for dir in [&font_dir, &contracts_dir, &text_break_dir] {
+    for dir in [&font_dir, &contracts_dir, &text_break_dir, &properties_dir] {
         let mut files = Vec::new();
         all_rust_files(dir, &mut files);
         for file in files {
@@ -4091,7 +4100,7 @@ fn font_engine_three_doors() {
     let mut found = Vec::new();
     for manifest in manifests {
         let dir = normalize(manifest.parent().unwrap());
-        if dir.starts_with(&font_dir) || dir.starts_with(&text_break_dir) {
+        if dir.starts_with(&font_dir) || dir.starts_with(&text_break_dir) || dir.starts_with(&properties_dir) {
             continue;
         }
         let names_font = manifest_path_deps(&manifest).1.iter().any(|dep| dep == &font_dir);

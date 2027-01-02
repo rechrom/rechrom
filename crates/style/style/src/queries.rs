@@ -97,13 +97,13 @@ pub fn InspectorDeclarations(
 }
 
 #[cfg(feature = "inspector")]
-pub fn InspectorInlineDeclarations(tree: &dom::style_document::StyleDocument, index: usize) -> Vec<cssom::CSSDeclaration> {
+pub fn InspectorInlineDeclarations(tree: &style_contracts::style_document::StyleDocument, index: usize) -> Vec<cssom::CSSDeclaration> {
     use crate::parser::css_parser_mode::CSSParserMode;
     use crate::style_sheet_projection::{ProjectDeclarations, ResolveInlineStyle};
-    use dom::style_document::IStyleDocument;
+    use style_contracts::style_document::IStyleDocument;
     let element = tree.Query(index).node;
-    let mode = if element.Namespace() == dom::DOMNamespace::kHTML
-        && tree.Query(tree.Root()).DocumentInfo().mode != dom::persistent_document::CompatibilityMode::kQuirks
+    let mode = if element.Namespace() == style_contracts::DOMNamespace::kHTML
+        && tree.Query(tree.Root()).DocumentInfo().mode != style_contracts::values::CompatibilityMode::kQuirks
     {
         CSSParserMode::kHTMLStandardMode
     } else {

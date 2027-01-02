@@ -9,7 +9,6 @@ mod byte_buffer;
 pub use byte_buffer::ByteBuffer;
 mod global;
 pub use global::{GlobalHeap, GlobalUsage};
-use serde::Serialize;
 use std::{
     alloc::{AllocError, Allocator, Global, Layout},
     ptr::NonNull,
@@ -21,8 +20,7 @@ use std::{
 
 /// Only report an explicit host signal. A large heap alone says nothing
 /// about system pressure or the allocator's reusable free blocks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MemoryPressure {
     Normal,
     Warning,
@@ -66,13 +64,11 @@ impl Counters {
 
 /// Requested bytes. Subtree totals are assembled from the same snapshot
 /// as the returned children, without pausing allocation on other threads.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub struct MemoryStats {
     pub id: usize,
     pub name: String,
     /// The owner's latest display title, independent of its stable name and ID.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     pub live_bytes: usize,
     /// Direct peaks are tracked on allocation. A subtree retains the largest
@@ -88,8 +84,7 @@ type Backend = Arc<dyn Allocator + Send + Sync>;
 
 /// Requested heap bytes from a host-selected counter for one scope.
 /// The peak and current value must cover the same enclosing heap.
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, Debug)]
 pub struct HeapUsage {
     pub live_bytes: usize,
     pub peak_bytes: usize,
@@ -98,8 +93,7 @@ pub struct HeapUsage {
 /// Inclusive host counters for this root. Only other_bytes is additional
 /// to the explicitly attributed tree. None indicates a skewed sample or
 /// a branch whose custom backend can bypass the observed heap.
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, Debug)]
 pub struct CapturedHeap {
     pub live_bytes: usize,
     pub peak_bytes: usize,

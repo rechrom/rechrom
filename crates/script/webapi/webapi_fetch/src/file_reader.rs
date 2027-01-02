@@ -412,7 +412,7 @@ pub fn ToBinaryString(bytes: &[u8]) -> Vec<u16> {
 /// the supplied encoding when it is valid, UTF-8 otherwise; a BOM always
 /// overrides it.
 pub fn ToTextString(bytes: &[u8], encoding: &str) -> String {
-    foundation::text_codec::TextEncoding::decode_file(bytes, encoding)
+    text_codec::TextEncoding::decode_file(bytes, encoding)
 }
 
 /// ToDataURL (file_reader_data.cc): "data:" + the MIME type

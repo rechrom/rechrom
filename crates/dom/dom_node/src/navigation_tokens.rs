@@ -8,19 +8,6 @@ use std::{
     rc::{Rc, Weak},
 };
 
-pub fn CreateNavigationToken() -> [u64; 2] {
-    loop {
-        let mut bytes = [0u8; 16];
-        getrandom::fill(&mut bytes).expect("OS entropy for a native navigation token");
-        let token = [
-            u64::from_le_bytes(bytes[..8].try_into().unwrap()),
-            u64::from_le_bytes(bytes[8..].try_into().unwrap()),
-        ];
-        if token != [0, 0] {
-            return token;
-        }
-    }
-}
 pub trait DocumentTokenObserver {
     fn WillCommitNewDocument(&self);
 }
@@ -30,11 +17,14 @@ pub struct DocumentTokenOwner {
     observers: RefCell<Vec<Weak<dyn DocumentTokenObserver>>>,
 }
 impl DocumentTokenOwner {
-    pub fn Token(&self) -> [u64; 2] {
+    /// Only the first read of each committed document needs entropy.
+    /// The embedding supplies its unguessable token source on that read.
+    pub fn GetOrCreate(&self, create: fn() -> [u64; 2]) -> [u64; 2] {
         if let Some(token) = self.token.get() {
             return token;
         }
-        let token = CreateNavigationToken();
+        let token = create();
+        assert_ne!(token, [0, 0]);
         self.token.set(Some(token));
         token
     }

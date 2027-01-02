@@ -8,7 +8,8 @@ Each document owns its DOM, pending mutations, retained rules and styles.
 ## Construction
 
 [StyleEngine::new](style/src/engine.rs) takes a weak document reference, an injected
-`IStyleEnvironment`, a `StyleComponents` value and two optional font services. Pass `StyleComponents::default()` for the
+`IStyleEnvironment`, a `StyleComponents` value, two optional font services and an optional
+`Rc<dyn ITracingProvider>`. Pass `StyleComponents::default()` for the
 normal assembly. Pass named fields for selected implementations. For
 example, use `StyleComponents { resolver, matching, ..Default::default() }`
 to supply a resolver and the matcher shared across the document. If every
@@ -38,9 +39,24 @@ shared computed values require the native font engine in production.
 
 | Operation | Style uses | The embedding supplies |
 |---|---|---|
+| Tracing | [trace_event](../base/trace_event/src/lib.rs) numeric fields and borrowed text | [TracingProvider](../base/tracing/src/recording.rs) records events for the browser timeline. |
 | CSS animations and transitions | [CSSAnimationUpdate](../animation/css/css_animation_update/src/lib.rs) values computed during recalc | The frame delivers these values to the animation engine for sampling and compositor planning. |
-| Unicode text | [icu_text](../base/icu/icu_text/src/lib.rs) for case mapping, bidi and segmentation | The browser selects Intl services and the editing locale. |
-| Canvas elements | The DOM's `canvas_element` context owner | Context factories select a recorder and a drawing backend. |
+| Unicode text | [icu_text](../base/icu/icu_text/src/lib.rs) for case mapping and bidi classes, [text_properties](../text/text_properties/src/lib.rs) for shared locale, hyphenation and base direction | Layout supplies [grapheme counting](../base/icu/icu_break/src/lib.rs) during counter formatting. The browser selects Intl services and the editing locale. |
+| Document access | [style_contracts](../dom/style_contracts/src/lib.rs) for borrowed node data, traversal, sheet access and publication | The [browser adapter](../dom/dom_node/src/style_document.rs) reads the live tree. Standalone hosts may supply their own tree. |
+
+Pass `None` as the last argument to turn off probes for an engine, even
+during a browser recording. A provider applies to the synchronous call,
+including nested matching, cascade and invalidation. On-demand queries and
+deferred print resolution enter their own scopes. A nested document restores
+the previous selection on return. Each admitted span retains its original
+writer until it closes. Outside these scopes DOM and GC probes use the
+process recorder when installed. The standalone probe package uses only
+the Rust standard library.
+
+The Style packages and the browser DOM both depend on the contract.
+Only tests that construct a browser document need the concrete DOM as a
+development dependency. The contract owns no document arena. Each host
+owns its dirty queues, active sheets, caches and retained styles.
 
 The animation engine re-exports the same update type. The frame can move
 `changes.animation` directly into `AnimationMutation::ApplyCSSAnimationUpdate`.
@@ -52,7 +68,7 @@ standalone library with `cargo check -p style --lib`.
 
 ## Standalone style calculation
 
-The built-in DOM implements [IStyleDocument](../dom/dom_node/src/style_document.rs).
+The built-in DOM implements [IStyleDocument](../dom/style_contracts/src/style_document.rs).
 A program with an existing DOM can use the default engine directly.
 Keep the same engine for subsequent edits to reuse its rule and selector caches.
 
@@ -70,7 +86,7 @@ let owner = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
 )));
 let source = Rc::downgrade(&owner);
 let inputs = Rc::new(StyleEnvironment::default());
-let mut engine = StyleEngine::new(source, inputs, Default::default(), None, None);
+let mut engine = StyleEngine::new(source, inputs, Default::default(), None, None, None);
 let changes = engine.RecalcStyle().unwrap();
 assert!(!changes.font_pending);
 
@@ -147,7 +163,7 @@ Requesting `AsSlice()` on these sparse edges materializes a list of indices.
 The same call on ordinary children borrows the existing slice.
 
 ```rust
-use dom::persistent_document::DOMNodeType;
+use style_contracts::DOMNodeType;
 
 let focused = document.Traverse(document.Root(), StyleRelation::FocusedElements);
 for index in focused.Iter() {
@@ -166,7 +182,7 @@ computes its style after releasing the element borrow and publishes it with
 ### Single-scope HTML trees
 
 Implement `IStyleDocument` on the tree. The optional
-[StyleDocumentContext](../dom/dom_node/src/style_document/context.rs)
+[StyleDocumentContext](../dom/style_contracts/src/style_document/context.rs)
 owns storage for one tree. Delegate `GetDirtyTraverser()` to
 `self.context.GetDirtyTraverser(self)` and forward `SetCounterStyles` to
 `self.context.SetCounterStyles(counters)`. For `DirtyType::StyleChanges(consumed)`
@@ -189,7 +205,7 @@ selector matching, publication and sheet cache reuse.
 
 ### Node state
 
-[`StyleNodeView`](../dom/dom_node/src/style_document/node.rs) borrows the
+[`StyleNodeView`](../dom/style_contracts/src/style_document/node.rs) borrows the
 tag, namespace, attributes, text, inline declarations and the existing style.
 Reads may populate lazy caches. Dirty flags have a separate access path. It gives Style no access to layout slots or arbitrary
 DOM mutations. Tree relationships, including the owner of an option and
@@ -229,7 +245,7 @@ use style::{StyleEngine, embedder::{StyleEnvironment, IStyleEnvironment}, querie
 
 let source = Rc::downgrade(document.arena());
 let inputs = Rc::new(StyleEnvironment::default());
-let mut style = StyleEngine::new(source, inputs.clone(), components, None, None);
+let mut style = StyleEngine::new(source, inputs.clone(), components, None, None, None);
 inputs.SetFrameMedia(&facts);
 let changes = style.RecalcStyle()?;
 assert!(changes.font_pending || inputs.GetDirty().IsEmpty());

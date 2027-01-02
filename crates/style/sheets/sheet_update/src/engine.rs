@@ -16,7 +16,7 @@ pub trait IStyleSheetEngine {
         context: RuleSetSynchronizationContext<'a>,
     ) -> RuleSetUpdateResult<'a>;
 
-    fn DidDetach(&self, _document: dom::Node) {}
+    fn DidDetach(&self, _document: style_contracts::Node) {}
 }
 
 pub struct StyleSheetEngine {
@@ -63,7 +63,7 @@ impl IStyleSheetEngine for StyleSheetEngine {
         self.rule_sets.SynchronizeRuleSets(context)
     }
 
-    fn DidDetach(&self, document: dom::Node) {
+    fn DidDetach(&self, document: style_contracts::Node) {
         self.rule_sets.DidDetach(document);
         self.collection.DidDetach(document);
     }

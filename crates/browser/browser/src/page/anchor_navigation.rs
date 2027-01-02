@@ -21,6 +21,7 @@
 //! (Navigate), core/page/frame_tree.cc (FindOrCreateFrameForNavigation),
 //! core/loader/ping_loader.cc, core/loader/frame_loader.cc
 //! (ScheduleFormSubmission preconditions).
+use ::dom::IDocumentToken as _;
 use super::local_frame::LocalFrame;
 use super::*;
 use navigation_history::FrameLoadType;

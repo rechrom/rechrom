@@ -1,6 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 use cssom::css_style_sheet::{CSSStyleSheet, CSSUserAgentStyleSheetRole};
-use dom::style_document::StyleDocument;
+use style_contracts::style_document::StyleDocument;
 use foundation::TrustedIdentityHashMap;
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
@@ -83,7 +83,7 @@ pub trait IRuleSetSynchronizationEngine {
         context: RuleSetSynchronizationContext<'a>,
     ) -> RuleSetUpdateResult<'a>;
 
-    fn DidDetach(&self, _document: dom::Node) {}
+    fn DidDetach(&self, _document: style_contracts::Node) {}
 }
 
 #[derive(Default)]

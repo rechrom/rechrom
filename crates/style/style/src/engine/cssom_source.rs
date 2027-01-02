@@ -17,7 +17,7 @@ impl DocumentStyleEngine {
     }
     pub(crate) fn CSSOMContextForElement(
         &self,
-        document: &dom::style_document::StyleDocument,
+        document: &style_contracts::style_document::StyleDocument,
         element: usize,
         policy: CSSReferrerPolicy,
         world: Option<Rc<DOMWrapperWorld>>,
@@ -33,7 +33,7 @@ impl DocumentStyleEngine {
     /// In particular IsForMarkupSanitization prohibits @import in the parser.
     pub(crate) fn ParseStyleElementSheet(
         &self,
-        document: &dom::style_document::StyleDocument,
+        document: &style_contracts::style_document::StyleDocument,
         element: usize,
         text: &[u16],
     ) -> Option<cssom::CSSStyleSheet> {

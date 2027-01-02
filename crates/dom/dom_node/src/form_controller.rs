@@ -7,11 +7,11 @@ use std::{
     rc::{Rc, Weak},
 };
 pub trait DocumentFormController {
-    fn ControlStates(&self) -> Rc<dyn navigation_history::DocumentState>;
+    fn ControlStates(&self) -> Rc<dyn navigation_values::DocumentState>;
     fn SetStateForNewControls(&self, state: &[Rc<[u16]>]);
-    fn RestoreImmediately(&self) -> Result<(), navigation_history::FormStateRestoreError>;
+    fn RestoreImmediately(&self) -> Result<(), navigation_values::FormStateRestoreError>;
     fn SetNativeFileReader(&self, reader: std::sync::Arc<dyn fileapi::NativeFileReader>);
-    fn RestoreError(&self) -> Option<navigation_history::FormStateRestoreError>;
+    fn RestoreError(&self) -> Option<navigation_values::FormStateRestoreError>;
     fn StatefulControlConnected(&self, node: u64);
     fn CustomElementUpgraded(&self, node: u64);
     fn FinishedParsing(
@@ -33,7 +33,7 @@ impl crate::PersistentDocument {
             .as_ref()
             .and_then(Weak::upgrade)
     }
-    pub fn FormElementsState(&self) -> Rc<dyn navigation_history::DocumentState> {
+    pub fn FormElementsState(&self) -> Rc<dyn navigation_values::DocumentState> {
         self.FormController()
             .expect("Document FormController installed before history commit")
             .ControlStates()
@@ -48,7 +48,7 @@ impl crate::PersistentDocument {
 /// borrow before invoking the source controller.
 pub fn RestoreFormControlStateImmediately(
     document: &Rc<RefCell<crate::DOM>>,
-) -> Result<(), navigation_history::FormStateRestoreError> {
+) -> Result<(), navigation_values::FormStateRestoreError> {
     let controller = document.borrow().GetDocument().FormController();
     if let Some(controller) = controller {
         controller.RestoreImmediately()?;

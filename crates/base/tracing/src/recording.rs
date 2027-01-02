@@ -1,9 +1,9 @@
 //! Recording side of the trace probes. A thread attaches once per session.
 //! Spans share that binding and never allocate an individual writer.
 use super::{
-    diagnostics, push, service, thread_cpu_time, timestamp, Context, Event, EventArgs, Field,
-    IRecordingEngine, ISpanWriter, Kind, RecordedSpan, Recording, Span, ThreadBuffer, ACTIVE, IDS, THREADS,
-    UNTRACED_TARGET,
+    diagnostics, push, service, thread_cpu_time, timestamp, AdmittedSpan, Context, Event,
+    EventArgs, EventData, IRecordingEngine, ISpanWriter, Kind, Origin, RecordedSpan, Recording,
+    ThreadBuffer, ACTIVE, IDS, THREADS, UNTRACED_TARGET,
 };
 use std::{
     cell::RefCell,
@@ -12,7 +12,57 @@ use std::{
     time::Instant,
 };
 
-pub(super) struct RecordingEngine;
+/// The browser's shared recorder. Each admitted span retains its own thread
+/// writer, independent of subsequent provider changes or recording restarts.
+pub struct TracingProvider;
+
+impl trace_event::ITracingProvider for TracingProvider {
+    fn enabled(&self) -> bool {
+        super::enabled()
+    }
+
+    fn begin(&self, category: &'static str, name: &'static str) -> Option<trace_event::Recording> {
+        let (writer, event, cpu_start) = super::recorder()?.begin(category, name)?;
+        Some(trace_event::Recording {
+            writer,
+            event,
+            cpu_start,
+        })
+    }
+
+    fn instant(
+        &self,
+        category: &'static str,
+        name: &'static str,
+        fields: &[(&'static str, f64)],
+        text: Option<&str>,
+    ) {
+        super::emit(
+            category,
+            name,
+            None,
+            None,
+            fields,
+            text.map(EventArgs::Text),
+        )
+    }
+
+    fn style_resolved(&self) {
+        super::timeline::style_resolved();
+    }
+
+    fn frame_event(&self, name: &'static str, node: Option<u64>) {
+        if let Some(recorder) = super::recorder() {
+            recorder.frame_event(name, node);
+        }
+    }
+}
+
+impl trace_event::ISpanWriter for ThreadWriter {
+    fn finish(&self, data: EventData, cpu_start: Option<u64>) {
+        self.finish_with_payload(data, None, cpu_start);
+    }
+}
 
 pub(super) struct ThreadWriter {
     pub(super) recording: Arc<Recording>,
@@ -122,31 +172,42 @@ pub(super) fn attach(category: &str) -> Option<(Rc<ThreadWriter>, Context, u64, 
     })
 }
 
+pub(super) struct RecordingEngine;
+
 impl IRecordingEngine for RecordingEngine {
-    fn begin(&self, span: &mut Span, category: &'static str, name: &'static str) {
+    fn frame_event(&self, name: &'static str, node: Option<u64>) {
+        use super::timeline as tl;
+        tl::instant(tl::DETAIL, name, &|| {
+            let frame = tl::frame().id.to_string();
+            match node {
+                Some(id) => tl::json!({"data":{"frame":frame,"nodeId":id}}),
+                None => tl::json!({"data":{"frame":frame}}),
+            }
+        });
+    }
+
+    fn begin(&self, category: &'static str, name: &'static str) -> Option<AdmittedSpan> {
         let _allocation = diagnostics::AllocationScope::trace();
-        if let Some((writer, c, parent, thread)) = attach(category) {
-            let id = IDS.fetch_add(1, Ordering::Relaxed);
-            let e = Event {
-                id,
-                parent,
-                thread,
+        let (writer, context, parent, thread) = attach(category)?;
+        let id = IDS.fetch_add(1, Ordering::Relaxed);
+        let event = EventData::new(id, parent);
+        push(
+            &writer.recording,
+            &writer.buffer,
+            Event {
+                data: event,
                 at: timestamp(&writer.recording, Instant::now()),
-                category,
-                name,
-                context: c,
-                fields: [Field::default(); 8],
-                len: 0,
                 payload: None,
-                kind: Kind::Begin,
-            };
-            // Publish the begin immediately. Arguments belong to the end and
-            // enter the channel exactly once, even across live snapshots.
-            push(&writer.recording, &writer.buffer, Event { payload: None, ..e });
-            LOCAL.with(|l| l.borrow_mut().parent = id);
-            span.record = Some((writer, e));
-            span.thread_cpu_start = thread_cpu_time();
-        }
+                kind: Kind::Begin(Origin {
+                    thread,
+                    category,
+                    name,
+                    context,
+                }),
+            },
+        );
+        LOCAL.with(|l| l.borrow_mut().parent = id);
+        Some((writer, event, thread_cpu_time()))
     }
 
     fn emit(
@@ -160,32 +221,28 @@ impl IRecordingEngine for RecordingEngine {
     ) {
         let _allocation = diagnostics::AllocationScope::trace();
         if let Some((writer, c, parent, thread)) = attach(category) {
-            let mut e = Event {
-                id: IDS.fetch_add(1, Ordering::Relaxed),
-                parent,
+            let origin = Origin {
                 thread,
-                at: timestamp(&writer.recording, at.unwrap_or_else(Instant::now)),
                 category,
                 name,
                 context: c,
-                fields: [Field::default(); 8],
-                len: 0,
+            };
+            let mut e = Event {
+                data: EventData::new(IDS.fetch_add(1, Ordering::Relaxed), parent),
+                at: timestamp(&writer.recording, at.unwrap_or_else(Instant::now)),
                 kind: end
                     .map(|t| {
                         if args.is_some() {
-                            Kind::AsyncInterval(timestamp(&writer.recording, t))
+                            Kind::AsyncInterval(origin, timestamp(&writer.recording, t))
                         } else {
-                            Kind::Interval(timestamp(&writer.recording, t))
+                            Kind::Interval(origin, timestamp(&writer.recording, t))
                         }
                     })
-                    .unwrap_or(Kind::Instant),
+                    .unwrap_or(Kind::Instant(origin)),
                 payload: args.map(EventArgs::capture),
             };
             for &(key, value) in fields.iter().take(8) {
-                if value.is_finite() {
-                    e.fields[e.len] = Field { key, value };
-                    e.len += 1;
-                }
+                e.data.append(key, value);
             }
             push(&writer.recording, &writer.buffer, e);
         }
@@ -229,21 +286,28 @@ impl EventArgs<'_> {
     fn capture(self) -> Box<dyn IEventPayload> {
         match self {
             Self::Json(write) => Box::new(write()),
-            Self::DataString(key, value) => Box::new(DataString { key, value: value.to_owned() }),
+            Self::DataString(key, value) => Box::new(DataString {
+                key,
+                value: value.to_owned(),
+            }),
             Self::Text(text) => Box::new(text.to_owned()),
         }
     }
 }
 
 impl ISpanWriter for ThreadWriter {
-    fn set_args(&self, event: &mut Event, args: EventArgs<'_>) {
-        event.payload = Some(args.capture());
+    fn capture(&self, args: EventArgs<'_>) -> super::Payload {
+        args.capture()
     }
 
-    fn finish(&self, mut event: Event, cpu_start: Option<u64>) {
-        let thread_cpu_ns = cpu_start.and_then(|start| {
-            thread_cpu_time().map(|end| end.saturating_sub(start))
-        });
+    fn finish_with_payload(
+        &self,
+        data: EventData,
+        payload: Option<Box<dyn IEventPayload>>,
+        cpu_start: Option<u64>,
+    ) {
+        let thread_cpu_ns =
+            cpu_start.and_then(|start| thread_cpu_time().map(|end| end.saturating_sub(start)));
         let _allocation = diagnostics::AllocationScope::trace();
         LOCAL.with(|slot| {
             let mut local = slot.borrow_mut();
@@ -252,11 +316,18 @@ impl ISpanWriter for ThreadWriter {
                 .as_ref()
                 .is_some_and(|writer| std::ptr::eq(writer.as_ref(), self))
             {
-                local.parent = event.parent;
+                local.parent = data.parent;
             }
         });
-        event.at = timestamp(&self.recording, Instant::now());
-        event.kind = Kind::End { thread_cpu_ns };
-        push(&self.recording, &self.buffer, event);
+        push(
+            &self.recording,
+            &self.buffer,
+            Event {
+                data,
+                at: timestamp(&self.recording, Instant::now()),
+                kind: Kind::End { thread_cpu_ns },
+                payload,
+            },
+        );
     }
 }

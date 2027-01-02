@@ -202,7 +202,7 @@ pub fn CompareActiveStyleSheets(
     new_style_sheets: &[ActiveStyleSheet<SheetQueryMetadata>],
     changed_rule_sets: &mut ChangedRuleSets,
 ) -> ActiveSheetsChange {
-    let mut trace = browser_tracing::span("style_rules", "ActiveStyleSheets.Compare");
+    let mut trace = trace_event::span("style_rules", "ActiveStyleSheets.Compare");
     let old_count = old_style_sheets.len();
     let new_count = new_style_sheets.len();
     trace.set("old_sheets", old_count as f64);

@@ -6,7 +6,9 @@
 use style_parser::css_property_value_set::RulePropertySetRef;
 use style_parser::css_value::ValueRef;
 use super::*;
-use style_values::{CSSPropertyID, CSSValueID};
+use style_values::CSSPropertyID;
+#[cfg(test)]
+use style_values::CSSValueID;
 use style_parser::{
     css_parser_context::{CSSParserContext, SecureContextMode},
     css_values,
@@ -42,38 +44,7 @@ struct SerializationAttributeValues {
     unicode_bidi: Option<ValueRef>,
 }
 
-/// HTMLFontElement::ParseFontSize and CssValueFromFontSizeNumber
-/// (core/html/html_font_element.cc:44-114,131-157 at 6c1d401f).
-/// Only the ASCII prefix matters for both UTF-8 and WTF-16 attributes.
-pub fn CssValueFromFontSizeNumber<T: Copy + Into<u16>>(units: &[T]) -> Option<CSSValueID> {
-    let mut chars = units.iter().copied().map(Into::into).peekable();
-    while chars.next_if(|c| matches!(*c, 9 | 10 | 12 | 13 | 32)).is_some() {}
-    let mode = match chars.next_if(|c| matches!(*c, 43 | 45)) {
-        Some(43) => 1,
-        Some(45) => -1,
-        _ => 0,
-    };
-    let mut digits = chars.take_while(|c| (48..=57).contains(c));
-    let first = i32::from(digits.next()? - 48);
-    let mut value = digits
-        .try_fold(first, |n, c| n.checked_mul(10)?.checked_add(i32::from(c - 48)))
-        .unwrap_or(0);
-    value = match mode {
-        1 => value.checked_add(3).unwrap_or(value),
-        -1 => 3i32.checked_sub(value).unwrap_or(value),
-        _ => value,
-    };
-    Some(match value.clamp(1, 7) {
-        1 => CSSValueID::kXSmall,
-        2 => CSSValueID::kSmall,
-        3 => CSSValueID::kMedium,
-        4 => CSSValueID::kLarge,
-        5 => CSSValueID::kXLarge,
-        6 => CSSValueID::kXxLarge,
-        _ => CSSValueID::kXxxLarge,
-    })
-}
-
+pub use style_contracts::values::CssValueFromFontSizeNumber;
 impl PersistentDocument {
     fn EnsureSerializationAttributeValues(
         &self,

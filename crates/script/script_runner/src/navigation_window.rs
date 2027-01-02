@@ -8,6 +8,7 @@
 //! navigation entry through LocalDOMWindow::GetFrame (`DOMWindowFrame`).
 #![allow(non_snake_case)]
 
+use ::dom::IDocumentToken as _;
 use crate::local_dom_window::DOMWindowFrame;
 use crate::window_interaction::WindowInteraction;
 use document_contracts::IDocumentEngine;

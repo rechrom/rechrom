@@ -4,6 +4,6 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-dom = { package = "dom_node", path = "../../../dom/dom_node" }
+style_contracts = { path = "../../../dom/style_contracts" }
 style_model = { path = "../../style_model" }
 selector_core = { path = "../selector_core" }

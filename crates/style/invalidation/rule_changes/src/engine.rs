@@ -1,7 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-use dom::style_document::StyleRelation;
+use style_contracts::style_document::StyleRelation;
 use cssom::css_style_sheet::CSSStyleSheet;
-use dom::style_document::StyleDocument;
+use style_contracts::style_document::StyleDocument;
 use foundation::TrustedIdentityHashMap;
 use layout_style::style::computed_style_constants::PseudoIdFlags;
 use std::{
@@ -52,7 +52,7 @@ pub trait IRuleSetInvalidationEngine {
     fn InvalidateForRuleSetChanges(&self, context: &mut RuleSetInvalidationContext<'_>);
 
     /// Only the named document is detaching. Other frames may remain live.
-    fn DidDetach(&self, _document: dom::Node) {}
+    fn DidDetach(&self, _document: style_contracts::Node) {}
 }
 
 #[derive(Default)]
@@ -106,7 +106,7 @@ impl<'a> RuleSetInvalidationContext<'a> {
 
     /// Scopes whose active sheet lists changed, in unspecified order.
     /// A media-only change can leave these lists unchanged.
-    pub fn ChangedTreeScopes(&self) -> impl Iterator<Item = dom::Node> + '_ {
+    pub fn ChangedTreeScopes(&self) -> impl Iterator<Item = style_contracts::Node> + '_ {
         self.active
             .changed_tree_scopes
             .iter()
@@ -134,7 +134,7 @@ impl<'a> RuleSetInvalidationContext<'a> {
     }
 
     /// Only add subjects. Earlier DOM invalidations must survive this pass.
-    pub fn SetNeedsStyleRecalc(&mut self, element: dom::Element) {
+    pub fn SetNeedsStyleRecalc(&mut self, element: style_contracts::Element) {
         if let Some(index) = element
             .StyleIndex(self.document)
             .filter(|&i| ConnectedElement(self.document, i))
@@ -345,7 +345,7 @@ impl RuleSetInvalidationEngine {
         let document = context.document;
         let active = context.active;
         let mut changed_sheets_trace =
-            browser_tracing::span("style_invalidation", "StyleEngine.InvalidateChangedSheets");
+            trace_event::span("style_invalidation", "StyleEngine.InvalidateChangedSheets");
         let precise_changes = active.old_rule_sets.as_ref().and_then(|old_rules| {
             ChangedRuleSetSheetIdentities(
                 context.sheets.previous_sheets,
@@ -472,7 +472,7 @@ impl RuleSetInvalidationEngine {
             }
         } else {
             let mut fallback_trace =
-                browser_tracing::span("style_invalidation", "StyleEngine.InvalidateFallbackRules");
+                trace_event::span("style_invalidation", "StyleEngine.InvalidateFallbackRules");
             fallback_trace.set("elements", elements.len() as f64);
             // Production RuleSet invalidation is the only retained
             // selector-feature proof. If it cannot represent this
@@ -493,7 +493,7 @@ impl RuleSetInvalidationEngine {
             missing_old_match_count as f64,
         );
         changed_sheets_trace.set("dirty_after_changed_sheets", context.dirty.len() as f64);
-        browser_tracing::instant(
+        trace_event::instant(
             "style_invalidation",
             "StyleChangedSheetInvalidationOutcome",
             &[

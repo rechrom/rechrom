@@ -59,7 +59,7 @@ pub struct StyleCascadeInputs<'a> {
     /// The retained DOM owner used by element-specific cascade callbacks.
     /// `subject_node` is an arena index in this document; keeping the pair
     /// inside Style avoids projecting HTML element behavior into CSS text.
-    pub document: Option<&'a dom::style_document::StyleDocument>,
+    pub document: Option<&'a style_contracts::style_document::StyleDocument>,
     pub media: MediaValuesCachedData,
     pub base: ComputedStyleHandle,
     pub parent: Option<ComputedStyleHandle>,
@@ -179,7 +179,7 @@ pub fn ApplyInlineProperties(
     // StyleBuilder::ApplyProperty on the cloned style; no variable is
     // resolved or written, so the cloned style's CustomProperties is not
     // copied into this state: it starts from an empty seed.
-    let mut setup_trace = browser_tracing::span("style_resolve", "StyleCascade.InlineApplySetup");
+    let mut setup_trace = trace_event::span("style_resolve", "StyleCascade.InlineApplySetup");
     setup_trace.set("properties", properties.len() as f64);
     // The element context owns the input's parent handle (moved, not
     // re-rooted); only the root needs a second handle for the state.
@@ -208,7 +208,7 @@ pub fn ApplyInlineProperties(
         ComputedStyleBuilder::from_style(unsafe { &*ComputedStyle::GetInitialStyleSingleton() }),
     ));
     drop(setup_trace);
-    let mut apply_trace = browser_tracing::span("style_resolve", "StyleCascade.InlineApplyLoop");
+    let mut apply_trace = trace_event::span("style_resolve", "StyleCascade.InlineApplyLoop");
     apply_trace.set("properties", properties.len() as f64);
     let applied = engine.ApplyInline(&InlineStyleContext {
         target: CascadeTarget(&state),

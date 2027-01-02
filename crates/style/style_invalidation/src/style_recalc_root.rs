@@ -1,7 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Blink 6c1d401fcca5e1b0030563a90c2f2bba168e0c15, node.cc:1568-1616,
 //! style_traversal_root.cc:12-57, style_recalc_root.cc:15-35.
-use dom::style_document::{DirtyType, IStyleDocument, StyleRelation};
+use style_contracts::style_document::{DirtyType, IStyleDocument, StyleRelation};
 use std::collections::HashSet;
 
 /// One root per pass. Keep the existing invalidation targets only for
@@ -20,7 +20,7 @@ fn parent(document: &dyn IStyleDocument, node: usize) -> Option<usize> {
         return Some(slot);
     }
     let parent = document.Traverse(node, StyleRelation::Parent).First()?;
-    if document.Query(parent).node.Type() == dom::persistent_document::DOMNodeType::kElement {
+    if document.Query(parent).node.Type() == style_contracts::values::DOMNodeType::kElement {
         return Some(parent);
     }
     document.Traverse(parent, StyleRelation::ShadowHost).First()

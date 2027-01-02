@@ -24,7 +24,7 @@
 // cpp: third_party/blink/renderer/core/css/resolver/style_resolver.cc
 // Chromium commit 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
 //
-// StyleResolver over the live DOM (dom::style_document::StyleDocument and its node indices), the
+// StyleResolver over the live DOM (style_contracts::style_document::StyleDocument and its node indices), the
 // document's active RuleSets, the ElementRuleCollector and the
 // selected cascade engine. Blink's StyleResolver is owned by StyleEngine for the
 // document lifetime; StyleEngine keeps its document-lifetime members (the
@@ -53,7 +53,7 @@ pub use viewport::{PropagateStyleToViewport, ViewportStyleForDocument, ViewportS
 #[cfg(test)]
 mod tests;
 
-use dom::style_document::{StyleNodeState, StyleRelation};
+use style_contracts::style_document::{StyleNodeState, StyleRelation};
 use style_parser::css_property_value_set::RulePropertySetRef;
 use style_parser::css_value::ValueRef;
 pub use match_rules::{
@@ -66,9 +66,9 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use dom::persistent_document::{CompatibilityMode, DOMNamespace, DOMNodeType, DOMShadowRootMode};
-use dom::{style_document::StyleDocument, UserInteractionState};
-use text_break::layout_locale::LayoutLocale;
+use style_contracts::values::{CompatibilityMode, DOMNamespace, DOMNodeType, DOMShadowRootMode};
+use style_contracts::{style_document::StyleDocument, UserInteractionState};
+use text_properties::layout_locale::LayoutLocale;
 use foundation::{AtomicString, HashFloat, HashInt, Persistent, TextDirection};
 use style_values::{CSSBitset, CSSPropertyID, CSSValueID, EDisplay, EInsideLink, EInteractivity, EOrder, EOverflow, EUserModify};
 #[cfg(test)]
@@ -1189,7 +1189,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
         };
         let (transform, opacity) = self.document.Query(animation_subject).AnimationPropertyFlags();
         if transform || opacity {
-            browser_tracing::instant(
+            trace_event::instant(
                 "style",
                 "Style.RetainedAnimationOwner",
                 &[
@@ -1229,7 +1229,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
     // updating the flags on the resulting builder.
     fn ApplyInlineStyleIncrementally(&self, state: &mut StyleResolverState) {
         if !state.incremental_properties.is_empty() {
-            let _trace = browser_tracing::span(
+            let _trace = trace_event::span(
                 "style_resolve",
                 "StyleResolver.ApplyInlineStyleIncrementally",
             );
@@ -1242,7 +1242,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
             // declarations never read it (CanApplyInlineStyleIncrementally
             // rejects var()/env() values).
             let inputs_trace =
-                browser_tracing::span("style_resolve", "StyleResolver.InlineCascadeInputs");
+                trace_event::span("style_resolve", "StyleResolver.InlineCascadeInputs");
             let inputs = StyleCascadeInputs {
                 document: Some(self.document),
                 media: self.media.clone(),
@@ -1278,7 +1278,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
                 crate::style_cascade::ApplyInlineProperties(self.cascade, inputs, &mut state.builder, &properties);
             match result {
                 Ok(length_flags) => {
-                    let _publish_trace = browser_tracing::span(
+                    let _publish_trace = trace_event::span(
                         "style_resolve",
                         "StyleResolver.InlinePublishRetainedOutputs",
                     );
@@ -1527,8 +1527,8 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
         state: &mut StyleResolverState,
         cascade: &mut ElementCascade,
     ) {
-        browser_tracing::timeline::style_resolved();
-        let _trace = browser_tracing::span("style_resolve", "StyleResolver.ResolveStyle");
+        trace_event::style_resolved();
+        let _trace = trace_event::span("style_resolve", "StyleResolver.ResolveStyle");
         self.ApplyBaseStyle(element, context, request, state, cascade);
         if !self.failures.borrow().is_empty() {
             return;
@@ -1547,7 +1547,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
         cascade: &mut ElementCascade,
     ) {
         let _trace =
-            browser_tracing::span("style_resolve", "StyleResolver.FinishResolveStyleBuilder");
+            trace_event::span("style_resolve", "StyleResolver.FinishResolveStyleBuilder");
         if self.collaborators.is_ensuring_style {
             state.builder.SetIsEnsuredInDisplayNone();
         }
@@ -2074,7 +2074,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
             return;
         }
         let apply_incrementally = context.can_use_incremental_style && {
-            let _trace = browser_tracing::span(
+            let _trace = trace_event::span(
                 "style_resolve",
                 "StyleResolver.CanApplyInlineStyleIncrementally",
             );
@@ -2082,7 +2082,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
         };
         if apply_incrementally {
             let clone_trace =
-                browser_tracing::span("style_resolve", "StyleResolver.IncrementalCloneStyle");
+                trace_event::span("style_resolve", "StyleResolver.IncrementalCloneStyle");
             let old_style = self
                 .ElementComputedStyle(element)
                 .expect("incremental eligibility requires a computed style");
@@ -2090,7 +2090,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
             state.builder.SetSkipsContents(false);
             drop(clone_trace);
             let mut collect_trace =
-                browser_tracing::span("style_resolve", "StyleResolver.IncrementalInlineProperties");
+                trace_event::span("style_resolve", "StyleResolver.IncrementalInlineProperties");
             let mut author_flags = 0u64;
             let mut inline_properties = 0usize;
             if let Some(inline_style) = self.InlineStyle(element) {
@@ -2110,7 +2110,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
             self.ApplyInlineStyleIncrementally(state);
             self.SetComputedStyleFlagsFromAuthorFlags(state, author_flags);
             let _adjust_trace =
-                browser_tracing::span("style_resolve", "StyleResolver.IncrementalAdjustStyle");
+                trace_event::span("style_resolve", "StyleResolver.IncrementalAdjustStyle");
             self.ApplyLengthConversionFlags(state);
             self.AdjustComputedStyle(
                 state,
@@ -2157,10 +2157,10 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
             .builder
             .SetHasCurrentBackdropFilterAnimation(backdrop_filter);
         state.builder.SetHasCurrentClipPathAnimation(clip_path);
-        if browser_tracing::enabled()
+        if trace_event::enabled()
             && (effect_transform || effect_opacity || maps.iter().any(|map| map.is_some()))
         {
-            browser_tracing::instant(
+            trace_event::instant(
                 "style",
                 "Style.AnimationFlags",
                 &[
@@ -2249,7 +2249,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
         cascade: &mut ElementCascade,
         filter: CascadeFilter,
     ) {
-        let mut trace = browser_tracing::span("style_resolve", "StyleResolver.ApplyCascade");
+        let mut trace = trace_event::span("style_resolve", "StyleResolver.ApplyCascade");
         trace.set(
             "has_animations",
             cascade

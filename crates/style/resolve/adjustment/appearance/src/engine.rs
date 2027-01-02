@@ -1,7 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-use dom::style_document::{StyleNodeState, StyleRelation};
-use dom::persistent_document::{DOMInputType, DOMNamespace};
-use dom::style_document::StyleDocument;
+use style_contracts::style_document::{StyleNodeState, StyleRelation};
+use style_contracts::values::{DOMInputType, DOMNamespace};
+use style_contracts::style_document::StyleDocument;
 use layout_style::style::appearance::AppearanceValue;
 use layout_style::style::computed_style::ComputedStyleBuilder;
 use layout_style::style::computed_style_initial_values::ComputedStyleInitialValues;
@@ -34,7 +34,7 @@ impl<'a> ControlAppearanceContext<'a> {
         }
     }
 
-    pub fn GetElement(&self) -> dom::Element {
+    pub fn GetElement(&self) -> style_contracts::Element {
         self.document
             .ElementHandle(self.element)
             .expect("control appearance element")
@@ -44,7 +44,7 @@ impl<'a> ControlAppearanceContext<'a> {
 // Kept: LayoutTheme::AdjustStyle is the embedding's control appearance boundary.
 pub trait IControlAppearanceEngine {
     fn AdjustStyle(&self, context: &mut ControlAppearanceContext<'_>) -> Result<(), &'static str>;
-    fn DidDetach(&self, _document: dom::Node) {}
+    fn DidDetach(&self, _document: style_contracts::Node) {}
 }
 
 #[derive(Default)]

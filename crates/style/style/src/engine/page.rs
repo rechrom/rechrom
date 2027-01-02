@@ -59,6 +59,7 @@ impl DocumentStyleEngine {
             .retained_rule_collections
             .get_or_insert_with(|| Rc::new(ScopedRuleCollectionCache::default()));
         Some(Box::new(PrintPageStyles {
+            tracing: &self.tracing,
             document,
             root,
             parent,
@@ -85,6 +86,7 @@ impl DocumentStyleEngine {
 // This is an input to the selected resolver, scoped to one call. It has
 // no reference to the StyleEngine or its lifecycle and never mutates DOM.
 struct PrintPageStyles<'a> {
+    tracing: &'a Option<Rc<dyn trace_event::ITracingProvider>>,
     document: &'a StyleDocument,
     root: usize,
     parent: Persistent<ComputedStyle>,
@@ -107,7 +109,7 @@ impl IPageStyleResolver for PrintPageStyles<'_> {
     // Blink core/css/resolver/style_resolver.cc:2182-2270. The page
     // inherits from the root. The host has zero default page margins.
     fn StyleForPage(&self, index: usize, name: &AtomicString) -> Persistent<ComputedStyle> {
-        self.Resolve(index, name, &self.parent, None)
+        trace_event::with_provider(self.tracing.clone(), || self.Resolve(index, name, &self.parent, None))
     }
 
     // core/css/style_engine.cc:4765-4789. @page uses the document scope.
@@ -129,7 +131,7 @@ impl IPageStyleResolver for PrintPageStyles<'_> {
     ) -> PageMarginsStyle {
         let mut margins = PageMarginsStyle::default();
         for &slot in &self.slots {
-            let style = self.Resolve(index, name, page, Some(slot));
+            let style = trace_event::with_provider(self.tracing.clone(), || self.Resolve(index, name, page, Some(slot)));
             // Blink style_resolver.cc:2333, element_style_resources.cc:429-441.
             // Resolve only selected content. Repeated pages and the total-page
             // pass share one request for each resolved URL.

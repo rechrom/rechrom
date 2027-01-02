@@ -237,7 +237,7 @@ fn ImplicitScopeTriggerForRuleSet(
         return None;
     }
     if document.StyleSheets().IsAdopted(sheet.Identity(), scope_root) {
-        document.Traverse(scope_root, dom::style_document::StyleRelation::ShadowHost).First()
+        document.Traverse(scope_root, style_contracts::style_document::StyleRelation::ShadowHost).First()
     } else {
         document
             .FindNodeById(sheet.owner_node_id)
@@ -265,7 +265,7 @@ impl DocumentStyleEngine {
             None
         };
         let for_serialization = serialization_scope.is_some();
-        let mut trace = browser_tracing::span("style_match", "StyleEngine.CollectRules");
+        let mut trace = trace_event::span("style_match", "StyleEngine.CollectRules");
         trace.set("node_id", document.Query(index).node.Id() as f64);
         trace.set("pseudo", pseudo.map_or(0, |kind| kind.Id().value()) as f64);
         trace.set("sheets", sheets.len() as f64);

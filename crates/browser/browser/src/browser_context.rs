@@ -5,6 +5,7 @@
 //! worker pools. Each Page creates its own loader, script runtime and worker
 //! wake bindings. Session storage stays with the WebContents.
 
+pub mod memory_report;
 mod network;
 pub use network::{ResourceObserver,ResourceRequest,ResourceHead};
 
@@ -14,12 +15,10 @@ use std::{cell::RefCell, io, rc::Rc, sync::Arc, time::Instant};
 
 /// The injected tree and optional enclosing heap. Platform observations
 /// remain separate from requested bytes.
-#[derive(Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub struct MemoryReport {
     pub heap: Option<crate::MemoryStats>,
     /// The host total includes heap. Only other_bytes is outside the tree.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub captured_heap: Option<memory_allocator::CapturedHeap>,
     pub platform: platform::memory::MemoryInfo,
 }

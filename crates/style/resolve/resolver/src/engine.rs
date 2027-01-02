@@ -39,7 +39,7 @@ pub trait IStyleResolverEngine {
     fn ComputeValue(&self, request: StyleValueRequest<'_, '_>) -> Result<(), CascadeFallback>;
 
     /// Release only this document. Other frames can share this instance.
-    fn DidDetach(&self, _document: dom::Node) {}
+    fn DidDetach(&self, _document: style_contracts::Node) {}
 }
 
 pub struct StyleResolverEngine {
@@ -112,7 +112,7 @@ impl IStyleResolverEngine for StyleResolverEngine {
         request.Apply(self.cascade.as_ref())
     }
 
-    fn DidDetach(&self, document: dom::Node) {
+    fn DidDetach(&self, document: style_contracts::Node) {
         self.adjuster.DidDetach(document);
         self.cascade.DidDetach(document);
     }

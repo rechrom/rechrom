@@ -8,7 +8,7 @@ style_values = { path = "../../base/style_values" }
 gfx = { path = "../../base/gfx" }
 foundation = { path = "../../base/foundation" }
 font_contracts = { path = "../../text/font_contracts" }
-text_break = { path = "../../text/text_break" }
+text_properties = { path = "../../text/text_properties" }
 image_resource = { path = "../../base/image_resource" }
 layout_geometry = { path = "../layout_geometry" }
 

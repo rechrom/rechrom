@@ -17,13 +17,13 @@
 // cpp: third_party/blink/renderer/core/css/invalidation/style_invalidator.cc
 // Recursive checkpoints restore the source's vector size and flags. Rc retains
 // sets while the queue is traversed; tracing and platform scaffolding are omitted.
-// The traversal walks the live dom::style_document::StyleDocument (node = arena index); the Node
+// The traversal walks the live style_contracts::style_document::StyleDocument (node = arena index); the Node
 // style bits it reads and writes are stored on the borrowed nodes.
 
-use dom::style_document::DirtyType;
-use dom::style_document::{StyleNodeState, StyleRelation};
-use dom::persistent_document::StyleChangeType;
-use dom::style_document::StyleDocument;
+use style_contracts::style_document::DirtyType;
+use style_contracts::style_document::{StyleNodeState, StyleRelation};
+use style_contracts::values::StyleChangeType;
+use style_contracts::style_document::StyleDocument;
 use style_invalidation::invalidation_flags::InvalidationFlags;
 use style_invalidation::invalidation_set::InvalidationSetRef;
 use style_invalidation::pending_invalidations::PendingInvalidationMap;
@@ -127,7 +127,7 @@ impl<'a> StyleInvalidator<'a> {
     // cpp: style_invalidator.cc:24-50. The Document node is `document.Root()`;
     // `root_element` is Document::documentElement().
     pub fn Invalidate(&mut self, document: &StyleDocument, root_element: Option<usize>) {
-        let mut trace = browser_tracing::span("style_invalidation", "StyleInvalidator.Invalidate");
+        let mut trace = trace_event::span("style_invalidation", "StyleInvalidator.Invalidate");
         trace.set("pending_nodes", self.pending_invalidation_map_.len() as f64);
         trace.set("has_root", root_element.is_some() as u8 as f64);
         let document_node = document.Root();

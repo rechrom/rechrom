@@ -47,13 +47,13 @@
 // cpp: third_party/blink/renderer/core/css/invalidation/invalidation_set.cc:50-64
 // Complete operational mapping, including descendant/sibling/nth storage,
 // matching, combination and singleton sets. Rust Rc replaces scoped_refptr;
-// InvalidatesElement reads the live dom::style_document::StyleDocument element in place.
+// InvalidatesElement reads the live style_contracts::style_document::StyleDocument element in place.
 // TRACE/inspector hooks and allocation/casting scaffolding
 // are omitted; no production invalidation logic remains pending.
 
 use super::element;
 use super::invalidation_flags::InvalidationFlags;
-use dom::style_document::StyleDocument;
+use style_contracts::style_document::StyleDocument;
 use foundation::{g_null_atom, AtomicString, HashSet};
 use memory_allocator::MemoryAllocator;
 use std::cell::{RefCell, RefMut};
@@ -659,7 +659,7 @@ impl InvalidationSet {
     }
 
     // cpp: invalidation_set.cc:319-354. The element is read in place from the
-    // live dom::style_document::StyleDocument (arena index), as Blink reads Element.
+    // live style_contracts::style_document::StyleDocument (arena index), as Blink reads Element.
     pub fn FindAnyClass(&self, document: &StyleDocument, element: usize) -> Option<&AtomicString> {
         let quirks = element::InQuirksMode(document);
         element::ClassNames(document, element)

@@ -10,7 +10,7 @@ use icu_segmenter::options::SentenceBreakInvariantOptions;
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter, SentenceSegmenter};
 
 use crate::words::{TextBreakLocale, WordKind};
-use crate::ustring::{self, U_ILLEGAL_ARGUMENT_ERROR};
+use icu_text::ustring::{self, U_ILLEGAL_ARGUMENT_ERROR};
 
 pub const UBRK_CHARACTER: i32 = 0;
 pub const UBRK_WORD: i32 = 1;

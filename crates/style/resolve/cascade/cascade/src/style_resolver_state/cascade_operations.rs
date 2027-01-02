@@ -119,14 +119,14 @@ fn ParseHTMLNonNegativeInteger(value: &str) -> Option<u32> {
     Some(parsed)
 }
 
-fn HasNullNamespaceHTMLAttribute(node: dom::style_document::StyleNode<'_>, name: &str) -> bool {
+fn HasNullNamespaceHTMLAttribute(node: style_contracts::style_document::StyleNode<'_>, name: &str) -> bool {
     node.AttributesWithoutUpdate()
         .iter()
         .any(|attribute| attribute.namespace_uri.is_empty() && attribute.local_name == name)
 }
 
 // cpp: html_select_element.cc:219-234 UpdateUsesMenuList.
-fn SelectUsesMenuList(node: dom::style_document::StyleNode<'_>) -> bool {
+fn SelectUsesMenuList(node: style_contracts::style_document::StyleNode<'_>) -> bool {
     let multiple = HasNullNamespaceHTMLAttribute(node, "multiple");
     let size = node
         .AttributesWithoutUpdate()
@@ -148,7 +148,7 @@ fn SelectUsesMenuList(node: dom::style_document::StyleNode<'_>) -> bool {
 fn ResolveSystemFontLonghand(
     property: CSSPropertyID,
     system_font: CSSValueID,
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     settings: &font_contracts::system::SystemFontSettings,
 ) -> Result<ValueRef, ()> {
     {
@@ -206,7 +206,7 @@ fn PointsToPixels(points: f32) -> f32 {
 fn DefaultGUIFont() -> std::string::String {
     "Arial".to_owned()
 }
-fn DefaultFontSize(document: &dom::style_document::StyleDocument) -> f32 {
+fn DefaultFontSize(document: &style_contracts::style_document::StyleDocument) -> f32 {
     let configured_size = document.Query(document.Root()).DocumentInfo().settings.default_font_size;
     if configured_size == 0.0 {
         16.0
@@ -242,7 +242,7 @@ fn SystemFontFamily(
 
 fn SystemFontSize(
     system_font: CSSValueID,
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     settings: &font_contracts::system::SystemFontSettings,
 ) -> f32 {
     if let Some((_, height)) = SystemFontMetrics(system_font, settings) {

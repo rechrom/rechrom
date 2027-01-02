@@ -40,10 +40,7 @@ impl PersistentDocument {
         {
             crate::error::invalid_argument("invalid cross-document adoption");
         }
-        let owner = crate::Node {
-            arena_id: self.arena_id,
-            node_id: self.arena[document].id,
-        };
+        let owner = crate::Node::new(self.arena_id, self.arena[document].id);
         // The node and its descendants, payload and attributes (with the
         // AttributeChanged hooks the new Document's ParseAttribute runs for
         // its event handler attributes and image loaders: Node::

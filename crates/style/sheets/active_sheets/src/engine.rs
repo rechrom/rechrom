@@ -1,6 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 use cssom::css_style_sheet::CSSStyleSheet;
-use dom::{style_document::IStyleDocument, style_document::StyleDocument};
+use style_contracts::{style_document::IStyleDocument, style_document::StyleDocument};
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 use style_model::cascade_origin::CascadeOrigin;
 
@@ -118,7 +118,7 @@ pub trait IActiveStyleSheetsEngine {
     ) -> Result<(), StyleSheetError>;
 
     /// The instance can still be serving other frames.
-    fn DidDetach(&self, _document: dom::Node) {}
+    fn DidDetach(&self, _document: style_contracts::Node) {}
 }
 
 #[derive(Default)]
@@ -152,7 +152,7 @@ pub struct ActiveStyleSheetCandidate<'a> {
 }
 
 impl<'a> ActiveStyleSheetCandidate<'a> {
-    pub fn Scope(&self) -> dom::Node {
+    pub fn Scope(&self) -> style_contracts::Node {
         self.document.NodeHandle(self.scope)
     }
 
@@ -228,7 +228,7 @@ impl<'a> StyleSheetRequest<'a> {
         previous_scopes: &'a ScopeList,
         previous_revision: Option<u64>,
     ) -> Self {
-        let mut trace = browser_tracing::span("style_rules", "StyleEngine.UpdateActiveStyle");
+        let mut trace = trace_event::span("style_rules", "StyleEngine.UpdateActiveStyle");
         let mut previous_ua = previous
             .iter()
             .filter(|(_, origin)| *origin == CascadeOrigin::kUserAgent)
@@ -281,7 +281,7 @@ impl<'a> StyleSheetRequest<'a> {
     ) -> Result<PreparedStyleSheets<'a>, StyleSheetError> {
         let document = self.document;
         let ua = self.ua;
-        let mut trace = browser_tracing::span("style_rules", "StyleEngine.SnapshotActiveSheets");
+        let mut trace = trace_event::span("style_rules", "StyleEngine.SnapshotActiveSheets");
         let previous = self
             .previous
             .iter()

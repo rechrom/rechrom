@@ -1,11 +1,11 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Blink StyleEngine::InvalidateStyle (style_engine.cc:2448-2454).
-use dom::style_document::StyleNodeState;
+use style_contracts::style_document::StyleNodeState;
 use super::relations::{
     AddSubjectAndDescendants, InvalidateSlotAssignmentForChildren, InvalidateSlotAssignmentForNode,
 };
 use super::*;
-use dom::style_document::{StyleDirtyNode, StyleRelation};
+use style_contracts::style_document::{StyleDirtyNode, StyleRelation};
 
 /// Select recalc subjects after active sheet synchronization. The document
 /// builds the traversal paths and restricts an EnsureComputedStyle request to
@@ -15,7 +15,7 @@ pub trait IStyleInvalidationEngine {
     fn InvalidateStyle(&self, context: &mut StyleInvalidationContext<'_>);
 
     /// Release any document-specific entries. Other frames can still be live.
-    fn DidDetach(&self, _document: dom::Node) {}
+    fn DidDetach(&self, _document: style_contracts::Node) {}
 }
 
 /// Blink StyleEngine::InvalidateStyle (style_engine.cc:2448-2454).
@@ -107,7 +107,7 @@ impl InteractionInvalidation {
 }
 
 impl IStyleInvalidationEngine for StyleInvalidationEngine {
-    fn DidDetach(&self, document: dom::Node) {
+    fn DidDetach(&self, document: style_contracts::Node) {
         self.traversal.DidDetach(document);
         self.rule_sets.DidDetach(document);
     }
@@ -178,7 +178,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
         }
         {
             let mut dom_invalidation =
-                browser_tracing::span("style_invalidation", "StyleEngine.InvalidateDOMChanges");
+                trace_event::span("style_invalidation", "StyleEngine.InvalidateDOMChanges");
             // Direct candidates by change kind, before the shared traversal: Children,
             // FinishedParsingChildren, AttributeValue, InlineStyle, Node /
             // ExportParts, EmptyState, other.
@@ -327,19 +327,19 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                     }
                     StyleChange::UserAction(index, state) => {
                         let pseudo = match state {
-                            dom::style_state::UserActionPseudoState::Hover => {
+                            style_contracts::style_state::UserActionPseudoState::Hover => {
                                 PseudoType::kPseudoHover
                             }
-                            dom::style_state::UserActionPseudoState::Active => {
+                            style_contracts::style_state::UserActionPseudoState::Active => {
                                 PseudoType::kPseudoActive
                             }
-                            dom::style_state::UserActionPseudoState::Focus => {
+                            style_contracts::style_state::UserActionPseudoState::Focus => {
                                 PseudoType::kPseudoFocus
                             }
-                            dom::style_state::UserActionPseudoState::FocusVisible => {
+                            style_contracts::style_state::UserActionPseudoState::FocusVisible => {
                                 PseudoType::kPseudoFocusVisible
                             }
-                            dom::style_state::UserActionPseudoState::FocusWithin => {
+                            style_contracts::style_state::UserActionPseudoState::FocusWithin => {
                                 PseudoType::kPseudoFocusWithin
                             }
                         };
@@ -352,7 +352,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                         );
                     }
                     StyleChange::ControlPseudo(index, state) => {
-                        use dom::style_state::ControlPseudoState;
+                        use style_contracts::style_state::ControlPseudoState;
                         let pseudo = match state {
                             ControlPseudoState::State => PseudoType::kPseudoState,
                             ControlPseudoState::Valid => PseudoType::kPseudoValid,
@@ -828,8 +828,8 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                                     .insert(element);
                             }
                         }
-                        if browser_tracing::enabled() {
-                            browser_tracing::instant(
+                        if trace_event::enabled() {
+                            trace_event::instant(
                                 "style_invalidation",
                                 "StyleChildrenInvalidation",
                                 &[
@@ -906,7 +906,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                     StyleChange::EmptyState(_) => 5,
                     _ => 6,
                 }] += candidates.len().saturating_sub(candidates_before);
-                if browser_tracing::enabled()
+                if trace_event::enabled()
                     && (candidates.len() != candidates_before || dirty.len() != dirty_before)
                 {
                     let index = match *change {
@@ -930,7 +930,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                     };
                     let node = document.Query(index).node;
                     let attributes = state.AttributeChanges().get(&index);
-                    browser_tracing::instant_with_text(
+                    trace_event::instant_with_text(
                         "style_invalidation",
                         "StyleChangeInvalidation",
                         &format!(
@@ -959,7 +959,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                 let sources = pending.GetPendingInvalidationMap().len();
                 let before = candidates.len();
                 self.InvalidatePending(document, pending, &mut candidates);
-                browser_tracing::instant(
+                trace_event::instant(
                     "style_invalidation",
                     "StyleDOMInvalidationBatch",
                     &[
@@ -990,7 +990,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
             ]) {
                 dom_invalidation.set(name, count as f64);
             }
-            browser_tracing::instant(
+            trace_event::instant(
                 "style_invalidation",
                 "StyleChildrenCandidateSources",
                 &[
@@ -1002,7 +1002,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                     ("has_fallback", children_sources[5] as f64),
                 ],
             );
-            browser_tracing::instant(
+            trace_event::instant(
                 "style_invalidation",
                 "StyleDirectRecalcSources",
                 &[
@@ -1146,7 +1146,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                         dirty.insert(index);
                     }
                 }
-                if browser_tracing::enabled() {
+                if trace_event::enabled() {
                     // Attribute only this pass's own candidates: the running
                     // total also holds the DOM, sheet and :has candidates.
                     let mut pseudos = String::new();
@@ -1156,7 +1156,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                         }
                         pseudos.push_str(&format!("{pseudo:?}"));
                     }
-                    browser_tracing::instant_with_text(
+                    trace_event::instant_with_text(
                         "style_invalidation",
                         "StyleInteractionInvalidation",
                         &pseudos,
@@ -1177,7 +1177,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                 }
             }
             let mut candidates_trace =
-                browser_tracing::span("style_invalidation", "StyleEngine.InvalidateCandidates");
+                trace_event::span("style_invalidation", "StyleEngine.InvalidateCandidates");
             candidates_trace.set("candidates", candidates.len() as f64);
             let mut skipped_dirty = 0usize;
             let mut skipped_disconnected = 0usize;
@@ -1230,7 +1230,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
         // starts at its owning container and reaches flat-tree descendants.
         let mut container_dependents = 0;
         if let Some(dependencies) = context.container_dependencies.first_mut() {
-            let _container_invalidation = browser_tracing::span(
+            let _container_invalidation = trace_event::span(
                 "style_invalidation",
                 "StyleEngine.InvalidateContainerDependents",
             );
@@ -1302,9 +1302,9 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
             .collect::<HashSet<_>>();
         dirty.extend(inline_dirty);
         dirty.retain(|&index| ConnectedElement(document, index));
-        if browser_tracing::enabled() {
+        if trace_event::enabled() {
             let state = document.GetDirtyTraverser();
-            browser_tracing::instant(
+            trace_event::instant(
                 "style_invalidation",
                 "StyleRecalcInvalidation",
                 &[

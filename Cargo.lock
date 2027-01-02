@@ -16,10 +16,10 @@ dependencies = [
 name = "active_sheets"
 version = "0.0.1"
 dependencies = [
- "browser_tracing",
  "cssom",
- "dom_node",
+ "style_contracts",
  "style_model",
+ "trace_event",
 ]
 
 [[package]]
@@ -27,11 +27,11 @@ name = "adjuster"
 version = "0.0.1"
 dependencies = [
  "appearance",
- "dom_node",
  "font_contracts",
  "foundation",
  "layout_style",
  "style_computed",
+ "style_contracts",
  "style_model",
  "style_values",
 ]
@@ -203,10 +203,10 @@ dependencies = [
 name = "appearance"
 version = "0.0.1"
 dependencies = [
- "dom_node",
  "foundation",
  "layout_style",
  "style_computed",
+ "style_contracts",
  "style_values",
 ]
 
@@ -480,6 +480,7 @@ dependencies = [
  "scroll_animation",
  "serde",
  "serde_json",
+ "sha2",
  "software_renderer",
  "style",
  "style_values",
@@ -566,6 +567,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "trace_event",
 ]
 
 [[package]]
@@ -749,9 +751,7 @@ dependencies = [
 name = "cascade"
 version = "0.0.1"
 dependencies = [
- "browser_tracing",
  "cssom",
- "dom_node",
  "font_contracts",
  "foundation",
  "gfx",
@@ -762,12 +762,14 @@ dependencies = [
  "paint_input_types",
  "style_builder",
  "style_computed",
+ "style_contracts",
  "style_model",
  "style_parser",
  "style_sheets",
  "style_values",
  "style_variables",
  "substitution",
+ "trace_event",
 ]
 
 [[package]]
@@ -1175,9 +1177,9 @@ name = "container_evaluation"
 version = "0.0.1"
 dependencies = [
  "cssom",
- "dom_node",
  "foundation",
  "layout_style",
+ "style_contracts",
  "style_model",
  "style_parser",
  "style_sheets",
@@ -1191,9 +1193,9 @@ version = "0.0.1"
 dependencies = [
  "container_evaluation",
  "container_selection",
- "dom_node",
  "foundation",
  "layout_style",
+ "style_contracts",
  "style_model",
  "style_sheets",
  "style_variables",
@@ -1203,9 +1205,9 @@ dependencies = [
 name = "container_selection"
 version = "0.0.1"
 dependencies = [
- "dom_node",
  "foundation",
  "layout_style",
+ "style_contracts",
  "style_model",
  "style_parser",
  "style_sheets",
@@ -1686,6 +1688,7 @@ name = "document_engines"
 version = "0.0.1"
 dependencies = [
  "animation",
+ "browser_tracing",
  "document",
  "dom",
  "font_engine",
@@ -1722,6 +1725,7 @@ name = "document_image"
 version = "0.0.1"
 dependencies = [
  "animation",
+ "browser_tracing",
  "dom",
  "foundation",
  "gfx",
@@ -1797,6 +1801,7 @@ dependencies = [
  "style",
  "style_parser",
  "style_values",
+ "text_codec",
  "url",
  "viz_common",
  "weborigin",
@@ -1845,6 +1850,7 @@ dependencies = [
  "dom_node",
  "font_engine",
  "foundation",
+ "getrandom 0.4.3",
  "html_parser",
  "image_resource",
  "layout",
@@ -1859,7 +1865,6 @@ name = "dom_node"
 version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
- "browser_tracing",
  "canvas_element",
  "css_parser",
  "cssom",
@@ -1867,21 +1872,21 @@ dependencies = [
  "fileapi",
  "font_contracts",
  "foundation",
- "getrandom 0.4.3",
  "gfx",
  "image_resource",
  "intersection_observer",
  "layout",
  "layout_style",
  "memory_allocator",
- "navigation_history",
+ "navigation_values",
  "paint_input_types",
  "resize_observer",
  "sfv",
- "sha2",
+ "style_contracts",
  "style_parser",
  "style_values",
- "text_break",
+ "text_properties",
+ "trace_event",
  "url",
  "weborigin",
 ]
@@ -2013,10 +2018,10 @@ checksum = "edf234dd1594d6dd434a8fb8cada51ddbbc593e40e4a01556a0b31c62da2775b"
 name = "easy_selector"
 version = "0.0.1"
 dependencies = [
- "dom_node",
  "foundation",
  "layout_style",
  "selector_core",
+ "style_contracts",
  "style_model",
  "style_sheets",
 ]
@@ -2340,7 +2345,7 @@ version = "0.0.1"
 dependencies = [
  "foundation",
  "memory_allocator",
- "text_break",
+ "text_properties",
 ]
 
 [[package]]
@@ -2406,6 +2411,7 @@ version = "0.0.1"
 dependencies = [
  "dom",
  "fileapi",
+ "text_codec",
 ]
 
 [[package]]
@@ -2450,11 +2456,11 @@ name = "foundation"
 version = "0.0.1"
 dependencies = [
  "base_containers",
- "browser_tracing",
  "gfx",
  "icu_text",
  "memory_allocator",
  "smallvec",
+ "trace_event",
  "web_capabilities",
 ]
 
@@ -2507,6 +2513,7 @@ dependencies = [
  "loader_contracts",
  "navigation_history",
  "resources",
+ "sha2",
  "url_loader",
  "weborigin",
 ]
@@ -2851,6 +2858,7 @@ dependencies = [
  "foundation",
  "memory_allocator",
  "parser_contracts",
+ "text_codec",
  "tokenizer",
 ]
 
@@ -2860,6 +2868,7 @@ version = "0.0.1"
 dependencies = [
  "foundation",
  "memory_allocator",
+ "text_codec",
 ]
 
 [[package]]
@@ -3011,6 +3020,8 @@ name = "icu"
 version = "0.0.1"
 dependencies = [
  "fixed_decimal",
+ "icu_bidi",
+ "icu_break",
  "icu_calendar",
  "icu_collator",
  "icu_collections",
@@ -3030,7 +3041,27 @@ dependencies = [
  "idna",
  "jiff",
  "regex",
+ "text_codec",
  "writeable",
+]
+
+[[package]]
+name = "icu_bidi"
+version = "0.0.1"
+dependencies = [
+ "icu_properties",
+ "icu_text",
+ "unicode-bidi",
+]
+
+[[package]]
+name = "icu_break"
+version = "0.0.1"
+dependencies = [
+ "icu_properties",
+ "icu_segmenter",
+ "icu_text",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -3408,14 +3439,10 @@ checksum = "ae293c039020f9ec10710af98d29ce6aa2051486638b49c9a6409f3b4a9e98ad"
 name = "icu_text"
 version = "0.0.1"
 dependencies = [
- "encoding_rs",
  "icu_casemap",
  "icu_locale_core",
  "icu_normalizer",
  "icu_properties",
- "icu_segmenter",
- "unicode-bidi",
- "unicode-segmentation",
 ]
 
 [[package]]
@@ -3892,6 +3919,7 @@ version = "0.0.1"
 dependencies = [
  "dom",
  "interaction_event_dispatch",
+ "text_codec",
 ]
 
 [[package]]
@@ -4200,7 +4228,7 @@ dependencies = [
 name = "interpolation"
 version = "0.0.1"
 dependencies = [
- "dom_node",
+ "style_contracts",
  "style_model",
  "style_parser",
 ]
@@ -4249,17 +4277,17 @@ dependencies = [
 name = "invalidator"
 version = "0.0.1"
 dependencies = [
- "browser_tracing",
  "cssom",
- "dom_node",
  "foundation",
  "layout_style",
  "matching",
  "rule_changes",
+ "style_contracts",
  "style_invalidation",
  "style_model",
  "style_parser",
  "style_sheets",
+ "trace_event",
  "traversal",
 ]
 
@@ -4670,6 +4698,7 @@ dependencies = [
  "font_engine",
  "foundation",
  "gfx",
+ "icu_break",
  "icu_text",
  "image_resource",
  "intersection_observer",
@@ -4715,7 +4744,7 @@ dependencies = [
  "image_resource",
  "layout_geometry",
  "style_values",
- "text_break",
+ "text_properties",
 ]
 
 [[package]]
@@ -4860,6 +4889,7 @@ dependencies = [
  "browser_tracing",
  "font_engine",
  "foundation",
+ "icu_break",
  "layout_base",
  "layout_geometry",
  "layout_style",
@@ -4977,7 +5007,6 @@ dependencies = [
 name = "matching"
 version = "0.0.1"
 dependencies = [
- "browser_tracing",
  "container_query",
  "dom_node",
  "easy_selector",
@@ -4987,6 +5016,7 @@ dependencies = [
  "memory_allocator",
  "selector_checking",
  "selector_core",
+ "style_contracts",
  "style_model",
  "style_parser",
  "style_sheets",
@@ -5034,9 +5064,6 @@ dependencies = [
 [[package]]
 name = "memory_allocator"
 version = "0.0.1"
-dependencies = [
- "serde",
-]
 
 [[package]]
 name = "menu_list_selection"
@@ -5161,7 +5188,7 @@ version = "0.0.1"
 dependencies = [
  "fileapi",
  "getrandom 0.4.3",
- "sha2",
+ "navigation_values",
 ]
 
 [[package]]
@@ -5174,6 +5201,13 @@ dependencies = [
  "interaction_output",
  "navigation_history",
  "weborigin",
+]
+
+[[package]]
+name = "navigation_values"
+version = "0.0.1"
+dependencies = [
+ "fileapi",
 ]
 
 [[package]]
@@ -6108,6 +6142,7 @@ version = "0.0.1"
 dependencies = [
  "dom",
  "foundation",
+ "text_codec",
 ]
 
 [[package]]
@@ -6924,8 +6959,8 @@ dependencies = [
 name = "recalc"
 version = "0.0.1"
 dependencies = [
- "dom_node",
  "layout_style",
+ "style_contracts",
  "style_invalidation",
 ]
 
@@ -7139,25 +7174,27 @@ name = "resolver"
 version = "0.0.1"
 dependencies = [
  "adjuster",
- "browser_tracing",
  "cascade",
  "cssom",
  "dom_node",
  "font_contracts",
  "foundation",
  "html_parser",
+ "icu_break",
  "layout_style",
  "layout_style_paint",
  "matching",
  "memory_allocator",
  "style_builder",
  "style_computed",
+ "style_contracts",
  "style_model",
  "style_parser",
  "style_sheets",
  "style_values",
  "style_variables",
- "text_break",
+ "text_properties",
+ "trace_event",
 ]
 
 [[package]]
@@ -7244,17 +7281,18 @@ dependencies = [
 name = "rule_changes"
 version = "0.0.1"
 dependencies = [
- "browser_tracing",
  "cssom",
  "dom_node",
  "foundation",
  "html_parser",
  "layout_style",
  "matching",
+ "style_contracts",
  "style_invalidation",
  "style_model",
  "style_parser",
  "style_sheets",
+ "trace_event",
 ]
 
 [[package]]
@@ -7262,8 +7300,8 @@ name = "rule_sync"
 version = "0.0.1"
 dependencies = [
  "cssom",
- "dom_node",
  "foundation",
+ "style_contracts",
  "style_model",
  "style_parser",
  "style_sheets",
@@ -7430,6 +7468,7 @@ dependencies = [
  "loader",
  "navigation_history",
  "style",
+ "text_codec",
  "url",
  "webapi",
  "weborigin",
@@ -7639,8 +7678,8 @@ dependencies = [
 name = "selector_checking"
 version = "0.0.1"
 dependencies = [
- "dom_node",
  "selector_core",
+ "style_contracts",
  "style_model",
 ]
 
@@ -7648,7 +7687,6 @@ dependencies = [
 name = "selector_core"
 version = "0.0.1"
 dependencies = [
- "browser_tracing",
  "cssom",
  "dom_node",
  "dom_values",
@@ -7656,9 +7694,11 @@ dependencies = [
  "html_parser",
  "layout_style",
  "memory_allocator",
+ "style_contracts",
  "style_model",
  "style_parser",
  "style_sheets",
+ "trace_event",
 ]
 
 [[package]]
@@ -7722,7 +7762,6 @@ name = "sfv"
 version = "0.15.0"
 dependencies = [
  "base64 0.22.1",
- "indexmap",
  "ref-cast",
 ]
 
@@ -7764,8 +7803,8 @@ name = "sheet_update"
 version = "0.0.1"
 dependencies = [
  "active_sheets",
- "dom_node",
  "rule_sync",
+ "style_contracts",
 ]
 
 [[package]]
@@ -8045,7 +8084,6 @@ dependencies = [
 name = "style"
 version = "0.0.1"
 dependencies = [
- "browser_tracing",
  "container_query",
  "css_animation_update",
  "cssom",
@@ -8066,12 +8104,14 @@ dependencies = [
  "resolver",
  "sheet_update",
  "style_computed_declaration",
+ "style_contracts",
  "style_invalidation",
  "style_model",
  "style_parser",
  "style_sheets",
  "style_values",
  "style_variables",
+ "trace_event",
  "url",
  "weborigin",
 ]
@@ -8080,15 +8120,15 @@ dependencies = [
 name = "style_builder"
 version = "0.0.1"
 dependencies = [
- "dom_node",
  "font_contracts",
  "foundation",
  "gfx",
  "layout_style",
+ "style_contracts",
  "style_model",
  "style_parser",
  "style_values",
- "text_break",
+ "text_properties",
  "url",
 ]
 
@@ -8108,9 +8148,9 @@ dependencies = [
 name = "style_computed"
 version = "0.0.1"
 dependencies = [
- "dom_node",
  "foundation",
  "layout_style",
+ "style_contracts",
  "style_values",
 ]
 
@@ -8128,14 +8168,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "style_contracts"
+version = "0.0.1"
+dependencies = [
+ "cssom",
+ "foundation",
+ "image_resource",
+ "layout_style",
+ "memory_allocator",
+ "paint_input_types",
+ "style_parser",
+ "style_values",
+ "url",
+]
+
+[[package]]
 name = "style_invalidation"
 version = "0.0.1"
 dependencies = [
- "browser_tracing",
  "dom_node",
  "foundation",
  "layout_style",
  "memory_allocator",
+ "style_contracts",
  "style_model",
 ]
 
@@ -8154,7 +8209,6 @@ dependencies = [
 name = "style_parser"
 version = "0.0.1"
 dependencies = [
- "browser_tracing",
  "foundation",
  "gfx",
  "layout_base",
@@ -8170,16 +8224,16 @@ dependencies = [
 name = "style_sheets"
 version = "0.0.1"
 dependencies = [
- "browser_tracing",
  "cssom",
- "dom_node",
  "foundation",
  "layout_style",
  "memory_allocator",
+ "style_contracts",
  "style_invalidation",
  "style_model",
  "style_parser",
  "style_values",
+ "trace_event",
  "url",
  "weborigin",
 ]
@@ -8199,6 +8253,7 @@ dependencies = [
  "dom_node",
  "foundation",
  "layout_style",
+ "style_contracts",
  "style_model",
  "style_parser",
  "style_sheets",
@@ -8209,8 +8264,8 @@ dependencies = [
 name = "substitution"
 version = "0.0.1"
 dependencies = [
- "dom_node",
  "foundation",
+ "style_contracts",
  "style_model",
  "style_parser",
 ]
@@ -8515,8 +8570,19 @@ version = "0.0.1"
 dependencies = [
  "foundation",
  "icu",
+ "icu_bidi",
+ "icu_break",
  "icu_properties",
  "icu_text",
+ "text_properties",
+]
+
+[[package]]
+name = "text_codec"
+version = "0.0.1"
+dependencies = [
+ "encoding_rs",
+ "web_capabilities",
 ]
 
 [[package]]
@@ -8580,6 +8646,14 @@ version = "0.0.1"
 dependencies = [
  "interaction_editing_core",
  "interaction_event_dispatch",
+]
+
+[[package]]
+name = "text_properties"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "icu_properties",
 ]
 
 [[package]]
@@ -8749,6 +8823,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
 
 [[package]]
+name = "trace_event"
+version = "0.0.1"
+
+[[package]]
 name = "tracing"
 version = "0.1.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8804,11 +8882,12 @@ dependencies = [
 name = "traversal"
 version = "0.0.1"
 dependencies = [
- "browser_tracing",
  "dom_node",
  "foundation",
  "layout_style",
+ "style_contracts",
  "style_invalidation",
+ "trace_event",
 ]
 
 [[package]]
@@ -9468,6 +9547,7 @@ dependencies = [
  "liburlpattern",
  "loader",
  "navigation_history",
+ "text_codec",
  "url",
  "web_capabilities",
  "webapi_bindings",

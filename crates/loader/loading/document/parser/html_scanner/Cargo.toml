@@ -5,6 +5,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+text_codec = { path = "../../../../../base/icu/text_codec" }
 tokenizer = { path = "../tokenizer" }
 parser_contracts = { path = "../parser_contracts" }
 foundation = { path = "../../../../../base/foundation" }

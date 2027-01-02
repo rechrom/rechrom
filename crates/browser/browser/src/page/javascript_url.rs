@@ -11,7 +11,7 @@
 //! core/frame/local_dom_window.cc CheckAndGetJavascriptUrl.
 use super::local_frame::LocalFrame;
 use super::*;
-use weborigin::content_security_policy::{CSPRequestPolicy, CSPWorld};
+use weborigin::content_security_policy::{CSPInlineNavigation, CSPRequestPolicy, CSPWorld};
 
 /// KURL::ProtocolIsJavaScript over a navigation URL string.
 pub(super) fn IsJavaScriptURL(url: &str) -> bool {
@@ -138,7 +138,7 @@ impl LocalFrame {
         {
             return Ok(());
         }
-        let source: Vec<u16> = decoded
+        let source: Vec<u16> = decoded.DecodedURL()
             .get("javascript:".len()..)
             .unwrap_or("")
             .encode_utf16()

@@ -1,7 +1,7 @@
 //! The encoding is part of a classic script fetch. A later DOM mutation
 //! must not change how the fetched bytes are interpreted.
 use dom::Document;
-use foundation::text_codec::TextEncoding;
+use text_codec::TextEncoding;
 use loader::document_loader::{RequireResponse, ResourceLoader};
 use std::io;
 use std::sync::Arc;

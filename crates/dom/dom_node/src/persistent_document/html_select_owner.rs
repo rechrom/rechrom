@@ -3,57 +3,7 @@
 #![allow(non_snake_case)]
 use super::{editing_node::DOMNodeClass as C, DOMNamespace, PersistentDocument};
 
-/// RuntimeEnabledFeatures admission before parser feed. The stable default is
-/// the pinned revision's metadata, not an inferred DOM or appearance value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DOMSelectSourceFeatures {
-    pub selectedcontent_spec: bool,
-    pub selectedcontent_multiple: bool,
-    pub selectedcontentelement_attribute: bool,
-    pub filterable_select: bool,
-    pub customizable_combobox: bool,
-    pub appearance_base: bool,
-    pub customizable_select_multiple_popup: bool,
-    pub input_in_select: bool,
-    pub select_autofill_popover_preview: bool,
-    pub select_remove_overflow_hidden: bool,
-}
-impl DOMSelectSourceFeatures {
-    // HTMLSelectElement::SupportsBaseAppearanceInternal cc:2324-2337.
-    pub fn SupportsSelectAppearance(&self, appearance: foundation::AppearanceValue, multiple_menu_list: bool) -> bool {
-        use foundation::AppearanceValue;
-        match appearance {
-            AppearanceValue::kBaseSelect => (),
-            AppearanceValue::kBase if self.appearance_base => (),
-            _ => return false,
-        }
-        self.customizable_select_multiple_popup || !multiple_menu_list
-    }
-}
-
-impl Default for DOMSelectSourceFeatures {
-    fn default() -> Self {
-        Self {
-            selectedcontent_spec: true,
-            selectedcontent_multiple: false,
-            selectedcontentelement_attribute: false,
-            filterable_select: false,
-            customizable_combobox: false,
-            appearance_base: false,
-            customizable_select_multiple_popup: false,
-            input_in_select: false,
-            select_autofill_popover_preview: true,
-            select_remove_overflow_hidden: true,
-        }
-    }
-}
-/// Native subclasses allocated only by SelectType::CreateShadowSubtree.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DOMSelectUAPartKind {
-    MenuListInner,
-    Picker,
-    AutofillPreview,
-}
+pub use style_contracts::values::{DOMSelectSourceFeatures, DOMSelectUAPartKind};
 #[derive(Clone)]
 pub(super) struct HTMLSelectElementData {
     pub(super) content_model_violations_count: u32,

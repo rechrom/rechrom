@@ -16,17 +16,17 @@ use layout_style::style::visual_invalidation_diff::{
     LayoutWorkletDefinition, PaintInvalidationProperties, VisualInvalidationDiffContext,
 };
 
-fn Mode(document: &dom::style_document::StyleDocument) -> crate::parser::css_parser_mode::CSSParserMode {
-    if document.Query(document.Root()).DocumentInfo().mode == dom::persistent_document::CompatibilityMode::kQuirks {
+fn Mode(document: &style_contracts::style_document::StyleDocument) -> crate::parser::css_parser_mode::CSSParserMode {
+    if document.Query(document.Root()).DocumentInfo().mode == style_contracts::values::CompatibilityMode::kQuirks {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLQuirksMode
     } else {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode
     }
 }
-fn Node(document: &dom::style_document::StyleDocument, id: u64) -> Result<usize, Error> {
+fn Node(document: &style_contracts::style_document::StyleDocument, id: u64) -> Result<usize, Error> {
     document.FindNodeById(id).ok_or(Error::MissingStyle)
 }
-fn IsStyleSpan(document: &dom::style_document::StyleDocument, node: usize) -> bool {
+fn IsStyleSpan(document: &style_contracts::style_document::StyleDocument, node: usize) -> bool {
     let n = document.Query(node).node;
     n.IsHTMLElement("span")
         && (n.Attributes().is_empty()
@@ -91,7 +91,7 @@ fn DiffDecorations(result: &mut ComputedPropertySet, property: P, base: Option<&
 /// Source GetPropertiesNotIn preserves author shorthand grouping before the
 /// editing-specific equivalences for decoration, weight, italics, color/align.
 pub(super) fn PropertiesNotIn(
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     node: usize,
     source: &CSSPropertyValueSet,
     base: &CSSPropertyValueSet,
@@ -142,7 +142,7 @@ pub(super) fn PropertiesNotIn(
 }
 fn RemoveContext(
     engine: &mut DocumentStyleEngine,
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     node: usize,
     context: Option<usize>,
     declaration: &CSSInlineStyle,
@@ -195,7 +195,7 @@ fn RemoveContext(
     Ok(Retain(result, Mode(document)))
 }
 fn ImplicitConflicts(
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     node: usize,
     declaration: &CSSInlineStyle,
 ) -> Result<Out, Error> {
@@ -289,7 +289,7 @@ impl VisualInvalidationDiffContext for InvalidationContext {
 }
 pub fn QueryReplacementEditingStyle(
     engine: &mut DocumentStyleEngine,
-    document: &dom::style_document::StyleDocument,
+    document: &style_contracts::style_document::StyleDocument,
     operation: Op,
     environment: Option<&dyn EnvironmentVariableResolver>,
 ) -> Result<Out, Error> {

@@ -356,7 +356,7 @@ pub fn ApplyDOMMutationInTurn(
     if invalidation.image_sources {
         // Trace attribution: which mutations ask for the document's image
         // discovery (the resource pass's whole-document walk).
-        browser_tracing::instant_with_text(
+        trace_event::instant_with_text(
             "dom",
             "DOM.ImageDiscoveryRequested",
             crate::dom_mutation::DOMMutationTypeName(mutation.mutation_type),

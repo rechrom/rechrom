@@ -1,5 +1,6 @@
 //! Live DOM projection into Chromium's ListedElement and InputType validity.
 //! No value, checkedness, custom error or validity result is owned by bindings.
+use ::dom::IDocumentToken as _;
 use super::default_event::DefaultEvent;
 use super::{DefaultActionState, InputTypeContext, InteractionDocument, ReadNode};
 use crate::core::html::forms::base_text_input_type::ScriptRegexpFactory;

@@ -194,7 +194,7 @@ fn traced_style(
         let source = Rc::downgrade(owner);
         let style = crate::StyleEngine::new(
             source, bindings.environment.clone(), components.clone(),
-            metrics, measurement,
+            metrics, measurement, None,
         );
         Rc::new(RefCell::new(Traced(style, calls.clone())))
     }))

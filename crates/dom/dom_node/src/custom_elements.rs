@@ -57,15 +57,7 @@ pub enum CustomElementRegistrationError {
     CustomizedBuiltInUnsupported,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CustomElementState {
-    Uncustomized,
-    Undefined,
-    Precustomized,
-    Custom,
-    Failed,
-}
-
+pub use style_contracts::values::CustomElementState;
 /// Pure DOM facts consumed by the script host at a CEReactions boundary.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CustomElementReaction {
@@ -280,7 +272,7 @@ impl PersistentDocument {
                 callbacks,
                 options,
             });
-            browser_tracing::instant_with_text(
+            trace_event::instant_with_text(
                 "javascript",
                 "CustomElementDefined",
                 &definition.descriptor.name,

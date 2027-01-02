@@ -4,51 +4,7 @@
 use super::*;
 use layout_style::style::computed_style_constants::PseudoId;
 
-#[derive(Clone, Copy, Debug)]
-pub struct DOMPseudoElementFacts {
-    pub pseudo_id: PseudoId,
-    pub originating_element: usize,
-}
-impl DOMPseudoElementFacts {
-    /// Source subclass virtuals: scroll_button_pseudo_element.h:26,
-    /// scroll_marker_pseudo_element.h:24, interest_button_pseudo_element.h:20.
-    pub fn HasActivationBehavior(self) -> bool {
-        matches!(
-            self.pseudo_id,
-            PseudoId::kPseudoIdScrollMarker
-                | PseudoId::kPseudoIdInterestButton
-                | PseudoId::kPseudoIdScrollButtonBlockStart
-                | PseudoId::kPseudoIdScrollButtonInlineStart
-                | PseudoId::kPseudoIdScrollButtonInlineEnd
-                | PseudoId::kPseudoIdScrollButtonBlockEnd
-        )
-    }
-    pub fn SupportsHitTesting(self) -> bool {
-        // The three CSSPseudoElement feature inputs in source744-787 are all
-        // stable in runtime_enabled_features.json5:1830-1840,4920-4921.
-        matches!(
-            self.pseudo_id,
-            PseudoId::kPseudoIdBackdrop
-                | PseudoId::kPseudoIdBefore
-                | PseudoId::kPseudoIdAfter
-                | PseudoId::kPseudoIdMarker
-                | PseudoId::kPseudoIdInterestButton
-                | PseudoId::kPseudoIdOverscrollBackdrop
-                | PseudoId::kPseudoIdScrollMarker
-                | PseudoId::kPseudoIdScrollMarkerGroupBefore
-                | PseudoId::kPseudoIdScrollMarkerGroupAfter
-                | PseudoId::kPseudoIdScrollButtonBlockStart
-                | PseudoId::kPseudoIdScrollButtonInlineStart
-                | PseudoId::kPseudoIdScrollButtonInlineEnd
-                | PseudoId::kPseudoIdScrollButtonBlockEnd
-                | PseudoId::kPseudoIdViewTransition
-                | PseudoId::kPseudoIdViewTransitionGroup
-                | PseudoId::kPseudoIdViewTransitionImagePair
-                | PseudoId::kPseudoIdViewTransitionOld
-                | PseudoId::kPseudoIdViewTransitionNew
-        )
-    }
-}
+pub use style_contracts::values::DOMPseudoElementFacts;
 impl PersistentDocument {
     // Source: Node::kElementChildPseudoOrder and
     // LayoutTreeBuilderTraversal::FirstChild/NextSibling,

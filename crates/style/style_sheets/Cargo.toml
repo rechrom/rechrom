@@ -7,14 +7,12 @@ edition = "2021"
 memory_allocator = { path = "../../base/memory_allocator" }
 style_values = { path = "../../base/style_values" }
 weborigin = { path = "../../base/weborigin" }
-browser_tracing = { path = "../../base/tracing" }
+trace_event = { path = "../../base/trace_event" }
 foundation = { path = "../../base/foundation" }
 style_model = { path = "../style_model" }
 layout_style = { path = "../../layout/layout_style" }
 style_invalidation = { path = "../style_invalidation" }
 style_parser = { path = "../style_parser" }
-# The node tree below Layout (`dom_node`), named `dom` in source; Style no
-# longer sits above Layout through the LayoutTreeBuilder host.
-dom = { package = "dom_node", path = "../../dom/dom_node" }
+style_contracts = { path = "../../dom/style_contracts" }
 cssom = { path = "../../dom/cssom" }
 url = "2"

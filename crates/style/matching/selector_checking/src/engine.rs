@@ -4,7 +4,7 @@ use style_model::css_selector::CSSSelectorComplex;
 
 pub trait ISelectorCheckingEngine {
     fn Match(&self, context: SelectorCheckContext<'_, '_>) -> bool;
-    fn DidDetach(&self, _document: dom::Node) {}
+    fn DidDetach(&self, _document: style_contracts::Node) {}
 }
 
 /// One eligible rule. Keep the checker, document and result with the collector.
@@ -28,10 +28,10 @@ impl<'a, 'd> SelectorCheckContext<'a, 'd> {
     pub fn Selector(&self) -> CSSSelectorComplex<'a> {
         self.checking.selector.expect("bound rule selector")
     }
-    pub fn GetDocument(&self) -> &dom::style_document::StyleDocument {
+    pub fn GetDocument(&self) -> &style_contracts::style_document::StyleDocument {
         self.checker.SelectorDocument().document()
     }
-    pub fn GetElement(&self) -> dom::Element {
+    pub fn GetElement(&self) -> style_contracts::Element {
         self.GetDocument()
             .ElementHandle(self.checking.element)
             .expect("selector subject")

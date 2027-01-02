@@ -7,10 +7,10 @@ edition = "2021"
 style_model = { path = "../../style_model" }
 style_parser = { path = "../../style_parser" }
 style_values = { path = "../../../base/style_values" }
-dom = { package = "dom_node", path = "../../../dom/dom_node" }
+style_contracts = { path = "../../../dom/style_contracts" }
 font_contracts = { path = "../../../text/font_contracts" }
 foundation = { path = "../../../base/foundation" }
 gfx = { path = "../../../base/gfx" }
 layout_style = { path = "../../../layout/layout_style" }
-text_break = { path = "../../../text/text_break" }
+text_properties = { path = "../../../text/text_properties" }
 url = "2"

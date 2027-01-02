@@ -4,9 +4,9 @@
 //! Keep one stack per update. No node borrow spans an element commit.
 
 use crate::engine::{IStyleRecalcEngine, RecalcChildrenContext, RecalcTraversal};
-use dom::style_document::StyleRelation;
-use dom::style_document::{DirtyType, StyleNodeState};
-use dom::{persistent_document::DOMNodeType, style_document::StyleDocument};
+use style_contracts::style_document::StyleRelation;
+use style_contracts::style_document::{DirtyType, StyleNodeState};
+use style_contracts::{values::DOMNodeType, style_document::StyleDocument};
 use style_invalidation::style_recalc_root::StyleRecalcRoot;
 
 #[derive(Clone, Copy, Default)]

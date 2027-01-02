@@ -29,7 +29,7 @@ pub trait IInterpolationApplicationEngine {
     fn CanReuseMatchedProperties(&self) -> bool {
         false
     }
-    fn DidDetach(&self, _document: dom::Node) {}
+    fn DidDetach(&self, _document: style_contracts::Node) {}
 }
 
 #[derive(Default)]

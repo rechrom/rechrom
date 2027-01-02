@@ -1,7 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Immutable selector facts for a single-scope host. Tree links, layout,
 //! event targets and the DOM arena remain the caller's responsibility.
-use crate::persistent_document::*;
+use crate::values::*;
 use memory_allocator::MemoryAllocator;
 use std::{cell::OnceCell, sync::Arc};
 use style_parser::svg_length_parser::{

@@ -23,6 +23,7 @@
 //! LayerTreeView::SetNeedsBeginFrame), the compositor thread's task runners
 //! (WidgetInputHandlerManager::InputThreadTaskRunner) and the media
 //! elements' VideoFrameSubmitters.
+use ::dom::IDocumentToken as _;
 use super::*;
 use compositor_values::compositor_config::{CompositorConfig, CompositorViewportState};
 use document_resources::video_frame_submitter::{VideoFrameSubmitterClient, VideoFrameSubmitters};

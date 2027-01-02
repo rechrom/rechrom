@@ -3,7 +3,7 @@
 //! StyleRecalcChange::TraverseChild / ShouldRecalcStyleFor
 //! (style_recalc_change.cc:33-67). Resolution and commit stay with the document.
 
-use dom::{style_document::IStyleDocument, Element, Node};
+use style_contracts::{style_document::IStyleDocument, Element, Node};
 
 /// Schedule work for a normal style update. The document supplies live
 /// inheritance and invalidation facts. An EnsureComputedStyle request is

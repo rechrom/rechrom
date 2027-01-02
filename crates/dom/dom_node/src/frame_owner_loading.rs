@@ -12,7 +12,7 @@ use crate::{
     persistent_document::{PersistentDocument},
 };
 use weborigin::security::SandboxFlags;
-use navigation_history::{FrameLoadType, ReferrerPolicy};
+use navigation_values::{FrameLoadType, ReferrerPolicy};
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -38,7 +38,7 @@ pub struct FrameOwnerResourceRequest {
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     pub encoded_body: Option<std::sync::Arc<fileapi::encoded_form_data::EncodedFormData>>,
-    pub navigation: Option<navigation_history::NavigationRequestMetadata>,
+    pub navigation: Option<navigation_values::NavigationRequestMetadata>,
     pub referrer_policy: ReferrerPolicy,
     pub trust_token: Option<Rc<dyn FrameTrustTokenParams>>,
     pub bypass_cache: bool,

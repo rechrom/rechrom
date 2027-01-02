@@ -6,78 +6,8 @@ use crate::{
     WebFeature,
 };
 use weborigin::content_security_policy::*;
-use std::{ops::Deref, rc::Rc};
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DocumentURLValue {
-    serialized: Rc<str>,
-    parsed: Option<url::Url>,
-}
-impl DocumentURLValue {
-    fn Empty() -> Rc<Self> {
-        Rc::new(Self {
-            serialized: Rc::from(""),
-            parsed: None,
-        })
-    }
-    fn Parsed(url: url::Url) -> Rc<Self> {
-        Rc::new(Self {
-            serialized: Rc::from(url.as_str()),
-            parsed: Some(url),
-        })
-    }
-    pub(crate) fn Absolute(value: &str) -> Rc<Self> {
-        match url::Url::parse(value) {
-            Ok(url) => Self::Parsed(url),
-            Err(_) => Rc::new(Self {
-                serialized: Rc::from(value),
-                parsed: None,
-            }),
-        }
-    }
-    pub(crate) fn Resolve(base: &Self, value: &str) -> Rc<Self> {
-        match base.CompleteURL(value) {
-            Some(url) => Self::Parsed(url),
-            None => Self::Absolute(value),
-        }
-    }
-    pub fn AsStr(&self) -> &str {
-        &self.serialized
-    }
-    pub fn IsValid(&self) -> bool {
-        self.parsed.is_some()
-    }
-    pub fn ParsedURL(&self) -> Option<&url::Url> {
-        self.parsed.as_ref()
-    }
-    pub fn IsEmpty(&self) -> bool {
-        self.serialized.is_empty()
-    }
-    pub fn CompleteURL(&self, value: &str) -> Option<url::Url> {
-        self.parsed.as_ref().map_or_else(
-            || url::Url::parse(value).ok(),
-            |base| {
-                if value.is_empty() {
-                    Some(base.clone())
-                } else {
-                    base.join(value).ok()
-                }
-            },
-        )
-    }
-    fn IsDisallowedBaseScheme(&self) -> Option<&'static str> {
-        match self.parsed.as_ref()?.scheme() {
-            "data" => Some("data"),
-            "javascript" => Some("javascript"),
-            _ => None,
-        }
-    }
-}
-impl Deref for DocumentURLValue {
-    type Target = str;
-    fn deref(&self) -> &str {
-        self.AsStr()
-    }
-}
+use std::rc::Rc;
+pub use style_contracts::document_base_url::DocumentURLValue;
 #[derive(Clone, Debug)]
 pub struct BaseURLChanged {
     pub value: Rc<DocumentURLValue>,

@@ -1,6 +1,6 @@
 use std::sync::OnceLock;
 
-use text_break::hyphenation::Hyphenation;
+use text_properties::hyphenation::Hyphenation;
 use foundation::{AtomicString, Color, MakeGarbageCollected, Member, PointAndTangent, String, TextOffsetMap};
 use style_values::{ETextTransform};
 use style_values::{CSSPropertyID, EInsideLink, EPosition, ETransformStyle3D, Hyphens};

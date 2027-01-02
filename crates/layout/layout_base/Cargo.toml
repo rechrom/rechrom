@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+icu_break = { path = "../../base/icu/icu_break" }
 paint_skia = { path = "../../paint/paint_skia" }
 memory_allocator = { path = "../../base/memory_allocator" }
 display_values = { path = "../../base/display_values" }

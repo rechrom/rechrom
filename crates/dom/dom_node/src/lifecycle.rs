@@ -47,7 +47,7 @@ impl DOM {
     #[track_caller]
     pub(crate) fn InvalidatePaintNodes(&mut self, nodes: impl IntoIterator<Item = u64>) {
         let caller = std::panic::Location::caller();
-        browser_tracing::instant(
+        trace_event::instant(
             "lifecycle",
             "DOM.InvalidatePaint",
             &[("source_line", caller.line() as f64)],

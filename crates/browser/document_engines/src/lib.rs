@@ -43,6 +43,7 @@ pub fn style_instances(owner: &Rc<RefCell<DOM>>, components: StyleComponents) ->
             components.clone(),
             Some(Rc::new(FontMetricsEngine::new(bindings.fonts.clone()))),
             Some(Rc::new(TextMeasurementEngine::new(bindings.fonts.clone()))),
+            Some(Rc::new(browser_tracing::TracingProvider)),
         )))
     }))
 }

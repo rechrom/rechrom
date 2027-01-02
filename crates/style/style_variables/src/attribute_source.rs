@@ -13,19 +13,19 @@ pub use crate::custom_properties::{
 /// Uses the admitted DOM owner directly. Attribute namespaces other than null
 /// are excluded, matching getAttributeNS(g_null_atom, ...) in StyleCascade.
 pub struct PersistentAttributeSource<'a> {
-    document: &'a dom::style_document::StyleDocument,
+    document: &'a style_contracts::style_document::StyleDocument,
     ultimate_originating_element: usize,
     lowercase_names: bool,
 }
 impl<'a> PersistentAttributeSource<'a> {
     pub fn new(
-        document: &'a dom::style_document::StyleDocument,
+        document: &'a style_contracts::style_document::StyleDocument,
         ultimate_originating_element: usize,
         lowercase_names: bool,
     ) -> Self {
         assert_eq!(
             document.Query(ultimate_originating_element).node.Type(),
-            dom::persistent_document::DOMNodeType::kElement
+            style_contracts::values::DOMNodeType::kElement
         );
         Self {
             document,
@@ -75,7 +75,7 @@ mod tests {
     use style_values::CSSPropertyID;
     use std::rc::Rc;
     use crate::custom_properties::VariableResolutionError;
-    use dom::persistent_document::{DOMAttribute, DOMNamespace};
+    use style_contracts::values::{DOMAttribute, DOMNamespace};
     // An HTML element carrying the attributes attr() reads.
     struct Source {
         owner: dom::DOM,
@@ -369,7 +369,7 @@ mod tests {
     }
     #[test]
     fn persistent_dom_lookup_preserves_namespace_and_case_policy() {
-        use dom::persistent_document::{DOMAttribute, DOMNamespace};
+        use style_contracts::values::{DOMAttribute, DOMNamespace};
         let mut owner = dom::DOM::new();
         let d = owner.GetDocumentMut();
         let index = d.CreateElementDefault(DOMNamespace::kHTML, "div".into());

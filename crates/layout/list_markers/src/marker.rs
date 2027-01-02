@@ -214,7 +214,7 @@ impl ListMarker {
         // A cyclic author style can have multiple symbols. Only the UA
         // symbol markers are independent of the list item's ordinal.
         if let Some(counter) = unsafe { kind.CounterStyleReference().as_ref() } {
-            return counter.GenerateRepresentationWithPrefixAndSuffix(crate::ordinal::ValueForMarker(node));
+            return counter.GenerateRepresentationWithPrefixAndSuffix(crate::ordinal::ValueForMarker(node), icu_break::count_graphemes);
         }
         let Some(counter) = CounterStyle::Resolve(&kind.GetCounterStyleName().Utf8()) else {
             return String::new();
@@ -224,7 +224,7 @@ impl ListMarker {
         } else {
             crate::ordinal::ValueForMarker(node)
         };
-        counter.GenerateRepresentationWithPrefixAndSuffix(value)
+        counter.GenerateRepresentationWithPrefixAndSuffix(value, icu_break::count_graphemes)
     }
 
     // cpp: core/layout/list/list_marker.cc:147-157

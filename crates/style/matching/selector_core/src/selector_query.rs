@@ -999,7 +999,7 @@ impl SelectorQueryCache {
         if let Some(query) = self.entries_.get(selectors) {
             return Ok(query.clone());
         }
-        let _parse_trace = browser_tracing::span("style_match", "SelectorQuery.Parse");
+        let _parse_trace = trace_event::span("style_match", "SelectorQuery.Parse");
         let text = String::from_utf16(selectors.utf16_units().unwrap());
         let vector =
             crate::parser::css_selector_parser::CSSSelectorParser::ParseSelector(&text, context);

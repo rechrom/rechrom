@@ -101,7 +101,7 @@ impl DocumentStyleEngine {
         scrollbar: Option<crate::scrollbar_style::ScrollbarStyleState>,
     ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError> {
         let mut trace =
-            browser_tracing::span("style_resolve", "StyleEngine.ResolveScrollbarPartStyle");
+            trace_event::span("style_resolve", "StyleEngine.ResolveScrollbarPartStyle");
         trace.set("pseudo", pseudo_id.value() as f64);
         self.EnsureAttached()?;
         if document_owner.Query(document_owner.Root()).DocumentInfo().handle != self.document {

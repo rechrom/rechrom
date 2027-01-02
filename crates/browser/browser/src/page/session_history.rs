@@ -14,8 +14,8 @@ use super::local_frame::LocalFrame;
 use super::local_frame_client::LocalFrameClientImpl;
 use super::*;
 use loader::LocalFrameClient as _;
+use super::unique_name::{FrameAdapter, IsFramePath, UniqueNameHelper};
 use navigation_history::{
-    unique_name::{FrameAdapter, IsFramePath, UniqueNameHelper},
     ChildHistoryItemSnapshot, FrameLoadType, HistoryItemOwner, HistoryItemSnapshot,
 };
 

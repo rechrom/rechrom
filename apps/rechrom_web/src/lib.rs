@@ -357,10 +357,11 @@ pub extern "C" fn shutdown() {
 #[no_mangle]
 pub extern "C" fn memory_stats() -> u64 {
     let usable = (wasi_heap::usable_bytes(), platform_web::skia_net_usable_bytes());
-    let Some(mut stats) = BROWSER.with_borrow(|b| b.as_ref().map(|b| b.app.memory_report())) else {
+    let Some(report) = BROWSER.with_borrow(|b| b.as_ref().map(|b| b.app.memory_report())) else {
         return 0;
     };
     // Preserve the SDK tuple layout without sampling or serializing twice.
+    let mut stats = report.view();
     let captured = stats.captured_heap.take();
     INPUT.with_borrow_mut(|bytes| {
         bytes.clear();
