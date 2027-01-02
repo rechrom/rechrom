@@ -112,6 +112,9 @@ pub struct UseCounter {
 }
 
 impl UseCounter {
+    pub(crate) fn BorrowCSS(&self) -> &std::rc::Rc<style_values::css_use_counter::CSSUseCounter> {
+        &self.css
+    }
     pub fn CSS(&self) -> std::rc::Rc<style_values::css_use_counter::CSSUseCounter> {
         self.css.clone()
     }

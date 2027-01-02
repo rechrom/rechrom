@@ -224,7 +224,7 @@ impl<'d> StyleResolver<'d, '_> {
         if url.is_empty() {
             return;
         }
-        let resolved = self.document.StyleURLs().Resolve(url);
+        let resolved = self.document.CSSParserEnvironment().urls.Resolve(url);
         let image = css_values::image_from_url_data(css_values::CSSUrlData::new(
             foundation::String::from(url),
             css_values::KURL::FromString(resolved.AsStr()),

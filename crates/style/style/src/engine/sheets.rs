@@ -145,7 +145,7 @@ pub(super) fn ActiveSheetImplicitScopeTrigger(
 // Chromium ComputedStyle owner across this boundary and retains no separate
 // conversion algorithm.
 pub(super) fn DocumentParserMode(document: &StyleDocument) -> CSSParserMode {
-    if document.GetCompatibilityMode() == dom::persistent_document::CompatibilityMode::kQuirks {
+    if document.Root().mode == dom::persistent_document::CompatibilityMode::kQuirks {
         CSSParserMode::kHTMLQuirksMode
     } else {
         CSSParserMode::kHTMLStandardMode
@@ -350,7 +350,7 @@ impl DocumentStyleEngine {
         let mut active = Vec::new();
         for (index, (sheet, origin)) in sheets.iter().enumerate() {
             if *origin != CascadeOrigin::kAuthor
-                || sheet_scopes.get(index).copied().flatten() != Some(document.Root())
+                || sheet_scopes.get(index).copied().flatten() != Some(document.Root().index)
             {
                 continue;
             }
@@ -602,7 +602,7 @@ impl DocumentStyleEngine {
         // text/media/type edits revisit their existing style owner directly.
         let state = document.GetDirtyTraverser();
         let mut stack = if state.GlobalInputsChanged() {
-            vec![IStyleDocument::Root(document)]
+            vec![IStyleDocument::Root(document).index]
         } else {
             state
                 .InsertedStyleSubtrees()
@@ -651,13 +651,13 @@ impl DocumentStyleEngine {
                             && contents.source.Utf8() == source
                             && contents.contents.ParserContext() == &parser_context
                     });
-                let mut sheet = if document.StylePolicy().sanitize {
+                let mut sheet = if document.CSSParserEnvironment().policy.sanitize {
                     // serialization.cc:783-824's staging Document must retain its parser
                     // profile: CSSParserImpl rejects @import in this context.
                     // The ordinary inline-sheet cache has a different context.
                     fn collect_utf16(document: &StyleDocument, index: usize, result: &mut Vec<u16>) {
                         if document.Query(index).node.Type() == DOMNodeType::kText {
-                            result.extend_from_slice(document.CharacterDataUTF16Slice(index));
+                            result.extend_from_slice(document.Query(index).TextUTF16());
                         }
                         for &child in document.Traverse(index, StyleRelation::Children).AsSlice() {
                             collect_utf16(document, child, result);

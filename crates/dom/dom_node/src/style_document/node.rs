@@ -232,7 +232,7 @@ impl StyleNodeFlags {
 #[derive(Clone, Copy)]
 enum StateSource<'a> {
     Live(&'a Document, usize),
-    Stored(StyleNodeFlags),
+    Stored(StyleNodeFlags, &'a [u16]),
 }
 
 /// All borrows end before SetComputedStyle. Read only the states requested
@@ -258,11 +258,12 @@ impl<'a> StyleNodeView<'a> {
         node: &'a DOMNode,
         style: Option<&'a ResolvedNodeStyle>,
         flags: StyleNodeFlags,
+        text: &'a [u16],
     ) -> Self {
         Self {
             node: StyleNode(node),
             style,
-            state: StateSource::Stored(flags),
+            state: StateSource::Stored(flags, text),
         }
     }
 
@@ -273,7 +274,7 @@ impl<'a> StyleNodeView<'a> {
         crate::Node {
             arena_id: match self.state {
                 StateSource::Live(document, _) => document.ArenaId(),
-                StateSource::Stored(_) => host.RootHandle().ArenaId(),
+                StateSource::Stored(..) => host.Root().handle.ArenaId(),
             },
             node_id: self.node.Id(),
         }
@@ -301,7 +302,7 @@ impl<'a> StyleNodeView<'a> {
     pub fn CachedDirectionality(&self) -> foundation::TextDirection {
         match self.state {
             StateSource::Live(document, index) => document.CachedDirectionality(index),
-            StateSource::Stored(_) => foundation::TextDirection::kLtr,
+            StateSource::Stored(..) => foundation::TextDirection::kLtr,
         }
     }
 
@@ -309,7 +310,7 @@ impl<'a> StyleNodeView<'a> {
     pub fn DirectionalityPresentationalHint(&self) -> Option<foundation::TextDirection> {
         match self.state {
             StateSource::Live(document, index) => document.DirectionalityPresentationalHint(index),
-            StateSource::Stored(_) => None,
+            StateSource::Stored(..) => None,
         }
     }
 
@@ -317,7 +318,7 @@ impl<'a> StyleNodeView<'a> {
     pub fn CustomElementState(&self) -> crate::custom_elements::CustomElementState {
         match self.state {
             StateSource::Live(document, index) => document.CustomElementState(index),
-            StateSource::Stored(_) => crate::custom_elements::CustomElementState::Uncustomized,
+            StateSource::Stored(..) => crate::custom_elements::CustomElementState::Uncustomized,
         }
     }
 
@@ -325,7 +326,7 @@ impl<'a> StyleNodeView<'a> {
     pub fn ElementInternalsHasState(&self, name: &str) -> bool {
         match self.state {
             StateSource::Live(document, index) => document.ElementInternalsHasState(index, name),
-            StateSource::Stored(_) => false,
+            StateSource::Stored(..) => false,
         }
     }
 
@@ -333,7 +334,7 @@ impl<'a> StyleNodeView<'a> {
     pub fn PartNamesMap(&self) -> Option<&'a DOMPartNamesMap> {
         match self.state {
             StateSource::Live(document, index) => document.PartNamesMap(index),
-            StateSource::Stored(_) => None,
+            StateSource::Stored(..) => None,
         }
     }
 
@@ -341,7 +342,7 @@ impl<'a> StyleNodeView<'a> {
     pub fn PseudoElementFacts(&self) -> Option<DOMPseudoElementFacts> {
         match self.state {
             StateSource::Live(document, index) => document.PseudoElementFacts(index),
-            StateSource::Stored(_) => None,
+            StateSource::Stored(..) => None,
         }
     }
 
@@ -349,7 +350,7 @@ impl<'a> StyleNodeView<'a> {
     pub fn ShadowPseudoId(&self) -> Option<&'a str> {
         match self.state {
             StateSource::Live(document, index) => document.ShadowPseudoId(index),
-            StateSource::Stored(_) => None,
+            StateSource::Stored(..) => None,
         }
     }
 
@@ -357,7 +358,7 @@ impl<'a> StyleNodeView<'a> {
     pub fn ShadowRootMode(&self) -> Option<DOMShadowRootMode> {
         match self.state {
             StateSource::Live(document, index) => document.ShadowRootMode(index),
-            StateSource::Stored(_) => None,
+            StateSource::Stored(..) => None,
         }
     }
 
@@ -365,7 +366,7 @@ impl<'a> StyleNodeView<'a> {
     pub fn Has(&self, state: StyleNodeState) -> bool {
         match self.state {
             StateSource::Live(document, index) => live_state(document, index, state),
-            StateSource::Stored(flags) => flags.Has(state),
+            StateSource::Stored(flags, _) => flags.Has(state),
         }
     }
 }
@@ -452,21 +453,21 @@ impl<'a> StyleNodeView<'a> {
     pub fn AnimationStyles(self) -> &'a StyleSamples {
         match self.state {
             StateSource::Live(doc, _) => doc.AnimationStyles(self.node.Id()),
-            StateSource::Stored(_) => &EMPTY_SAMPLES,
+            StateSource::Stored(..) => &EMPTY_SAMPLES,
         }
     }
 
     pub fn TransitionStyles(self) -> &'a StyleSamples {
         match self.state {
             StateSource::Live(doc, _) => doc.TransitionStyles(self.node.Id()),
-            StateSource::Stored(_) => &EMPTY_SAMPLES,
+            StateSource::Stored(..) => &EMPTY_SAMPLES,
         }
     }
 
     pub fn AnimationPropertyFlags(self) -> (bool, bool) {
         match self.state {
             StateSource::Live(doc, _) => doc.AnimationPropertyFlags(self.node.Id()),
-            StateSource::Stored(_) => (false, false),
+            StateSource::Stored(..) => (false, false),
         }
     }
 
@@ -487,8 +488,9 @@ impl<'a> StyleNodeView<'a> {
     ) -> Option<std::rc::Rc<foundation::Persistent<style_values::TreeScope>>> {
         match self.state {
             StateSource::Live(doc, i) => doc.StyleTreeScope(i),
-            StateSource::Stored(_) => None,
+            StateSource::Stored(..) => None,
         }
     }
 }
+mod control;
 mod invalidation;

@@ -3,7 +3,7 @@
 //! StyleRecalcChange::TraverseChild / ShouldRecalcStyleFor
 //! (style_recalc_change.cc:33-67). Resolution and commit stay with the document.
 
-use dom::{style_document::StyleDocument, Element, Node};
+use dom::{style_document::IStyleDocument, Element, Node};
 
 /// Schedule work for a normal style update. The document supplies live
 /// inheritance and invalidation facts. An EnsureComputedStyle request is
@@ -27,7 +27,7 @@ pub trait IStyleRecalcEngine {
 /// Reasons remaining after custom-property pass-through and the check
 /// for an explicit inheritance dependency on this element.
 pub struct StyleRecalcContext<'a> {
-    pub document: &'a StyleDocument,
+    pub document: &'a dyn IStyleDocument,
     pub element: Element,
     pub dirty: bool,
     pub inherited: bool,
@@ -41,7 +41,7 @@ pub struct StyleRecalcContext<'a> {
 /// One group of siblings with the same style parent and propagation.
 /// An inactive fallback or an unassigned light-DOM root has no style parent.
 pub struct RecalcChildrenContext<'a> {
-    pub document: &'a StyleDocument,
+    pub document: &'a dyn IStyleDocument,
     pub container: Node,
     pub style_parent: Option<Element>,
     pub inherited: bool,

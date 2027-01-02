@@ -190,7 +190,7 @@ impl DocumentCSSOMSource {
         document: &dom::style_document::StyleDocument,
         element: usize,
     ) -> Option<DocumentCSSOMContext> {
-        if self.detached.get() || !document.StylePolicy().has_window {
+        if self.detached.get() || !document.CSSParserEnvironment().policy.has_window {
             return None;
         }
         let policy = self.referrer_policy.borrow().as_ref()?.Get();
@@ -207,9 +207,10 @@ impl DocumentCSSOMSource {
     ) -> DocumentCSSOMContext {
         // Pure CSSOM is also valid on an inactive Document. This entry never
         // attaches a resolver or enters the style/layout lifecycle.
-        let facts = document.StylePolicy();
+        let parser = document.CSSParserEnvironment();
+        let facts = parser.policy;
         let has_execution = !self.detached.get() && facts.has_window;
-        let identity = document.RootHandle();
+        let identity = document.Root().handle;
         let secure = if facts.secure {
             SecureContextMode::kSecureContext
         } else {
@@ -223,9 +224,9 @@ impl DocumentCSSOMSource {
             let active_execution = has_execution.then(|| {
                 ExecutionContext::new(
                     identity.Identity(),
-                    document.NativeExecutionContextLifetime(),
+                    parser.lifetime.clone(),
                     secure,
-                    document.CSSUseCounter(),
+                    parser.counter.clone(),
                 )
             });
             let execution = Rc::new(std::cell::RefCell::new(
@@ -237,7 +238,7 @@ impl DocumentCSSOMSource {
             let parser_document: DocumentHandle = Rc::new(ParserDocument::new(
                 execution.clone(),
                 execution_attached.clone(),
-                document.CSSUseCounter(),
+                parser.counter.clone(),
                 facts.sanitize,
             ));
             *retained = Some(DocumentCSSOMOwner {
@@ -253,9 +254,9 @@ impl DocumentCSSOMSource {
         if has_execution && owner.active_execution.is_none() {
             let execution = ExecutionContext::new(
                 identity.Identity(),
-                document.NativeExecutionContextLifetime(),
+                parser.lifetime.clone(),
                 secure,
-                document.CSSUseCounter(),
+                parser.counter.clone(),
             );
             *owner.execution.borrow_mut() = Rc::downgrade(&execution);
             owner.execution_attached.set(true);
@@ -265,8 +266,8 @@ impl DocumentCSSOMSource {
             execution.SynchronizeSecureContextMode(secure);
         }
         let in_quirks_mode =
-            document.GetCompatibilityMode() == dom::persistent_document::CompatibilityMode::kQuirks;
-        let urls = document.StyleURLs();
+            document.Root().mode == dom::persistent_document::CompatibilityMode::kQuirks;
+        let urls = parser.urls;
         let revision = urls.revision;
         // Document::ElementSheet (document.cc:5335-5339) is created once and recreated
         // only when the base URL changes; every InlineCSSStyleDeclaration
@@ -290,7 +291,7 @@ impl DocumentCSSOMSource {
                     &document.StyleSheets().Allocators().strings,
                 )),
                 in_quirks_mode,
-                is_html_document: document.Query(document.Root()).Has(StyleNodeState::InHTMLDocument),
+                is_html_document: document.Query(document.Root().index).Has(StyleNodeState::InHTMLDocument),
                 referrer_policy: policy,
                 execution_context: has_execution.then_some(DocumentExecutionContextSnapshot {
                     outgoing_referrer: outgoing,

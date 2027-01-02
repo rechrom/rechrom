@@ -146,10 +146,10 @@ pub(super) fn InvalidateRuleSets(
                 .filter(|&index| document.Query(index).node.FindAttribute("part").is_some()),
         );
     }
-    let quirks = document.GetCompatibilityMode() == CompatibilityMode::kQuirks;
+    let quirks = document.Root().mode == CompatibilityMode::kQuirks;
     let mut candidate_elements = 0usize;
     for &index in elements {
-        if !crosses_ua_shadow && document.TreeScopeRoot(index) != document.Root() {
+        if !crosses_ua_shadow && document.TreeScopeRoot(index) != document.Root().index {
             continue;
         }
         if !checks_every_element

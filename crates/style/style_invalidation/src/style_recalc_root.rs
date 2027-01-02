@@ -63,9 +63,9 @@ impl StyleRecalcRoot {
         }
         self.root = Some(match self.root {
             None => index,
-            Some(_) if self.common => document.Root(),
+            Some(_) if self.common => document.Root().index,
             Some(_) if above_root => index,
-            Some(_) => ancestor.unwrap_or(document.Root()),
+            Some(_) => ancestor.unwrap_or(document.Root().index),
         });
         self.common |= ancestor.is_some() || above_root;
     }

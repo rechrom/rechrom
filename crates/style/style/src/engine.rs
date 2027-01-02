@@ -416,7 +416,7 @@ impl DocumentStyleEngine {
         let cssom_document =
             Rc::new(crate::cssom_execution_context::DocumentCSSOMSource::default());
         Self {
-            document: owner.RootHandle(),
+            document: owner.Root().handle,
             source: None,
             inputs,
             detached: false,

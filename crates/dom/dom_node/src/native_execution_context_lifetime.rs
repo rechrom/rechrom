@@ -172,6 +172,9 @@ impl NativeExecutionContextLifetime {
     pub fn LifecycleObservers(&self) -> Rc<ExecutionContextLifecycleStateObservers> {
         self.lifecycle_observers.clone()
     }
+    pub(crate) fn BorrowHandle(&self) -> &Arc<AtomicBool> {
+        &self.alive
+    }
     pub fn ReadOnlyHandle(&self) -> Arc<AtomicBool> {
         self.alive.clone()
     }

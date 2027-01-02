@@ -66,7 +66,7 @@ impl DocumentStyleEngine {
         self.diagnostics.clear();
         self.translated_rule_shadow_stats = Default::default();
         self.EnsureAttached()?;
-        if document_owner.RootHandle() != self.document {
+        if document_owner.Root().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         self.vtt_style_sheets.Prune();
@@ -81,7 +81,7 @@ impl DocumentStyleEngine {
             .Notifications()
             .any(|change| matches!(change, StyleChange::Resource(_)));
         let document = &*document_owner;
-        if document.RootHandle() != self.document {
+        if document.Root().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         let (link_color, visited_link_color, active_link_color) = DocumentBodyLinkColors(document);
@@ -117,7 +117,7 @@ impl DocumentStyleEngine {
         // a RuleSet is rebuilt only when its media query results change. The
         // typed sheets and RuleSets synchronized for these exact active-sheet
         // owners, parser mode and media environment are therefore current.
-        let compatibility_mode = document.GetCompatibilityMode();
+        let compatibility_mode = document.Root().mode;
         let sheets_synchronized =
             self.synchronized_style_sheets
                 .as_ref()
@@ -383,7 +383,7 @@ impl DocumentStyleEngine {
         } else {
             sheet_index.ChangedScopes(&active_sheets, &self.sheet_index, &self.active_sheets)
         };
-        let document_sheets_changed = changed_tree_scopes.contains(&document.Root())
+        let document_sheets_changed = changed_tree_scopes.contains(&document.Root().index)
             || !ua_unchanged
             || media_rule_sets_changed;
         let quirks_changed = self
@@ -403,9 +403,9 @@ impl DocumentStyleEngine {
             && !font_features_changed
             && !registry_changed
             && environment_variables.is_none();
-        let document_only = sheet_index.DocumentOnly(document.Root());
+        let document_only = sheet_index.DocumentOnly(document.Root().index);
         let signature_non_rule_context_unchanged = document_only
-            && (same_scopes || self.sheet_index.DocumentOnly(document.Root()))
+            && (same_scopes || self.sheet_index.DocumentOnly(document.Root().index))
             && rule_set_invalidation_context_unchanged;
         let signature_context_unchanged =
             signature_non_rule_context_unchanged && same_scopes && !rule_sets_changed;
@@ -437,7 +437,7 @@ impl DocumentStyleEngine {
         };
         let ordinary_signature_complete =
             environment_variables.is_none() && ordinary_sheets_complete;
-        let quirks = document.GetCompatibilityMode() == CompatibilityMode::kQuirks;
+        let quirks = document.Root().mode == CompatibilityMode::kQuirks;
         // This compatibility counter counts dependency scans, not computed style
         // RuleSet compilation. The sheet synchronizer counts physical builds.
         let mut rule_sets_built = 0;

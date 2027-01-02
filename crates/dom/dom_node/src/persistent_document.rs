@@ -12033,6 +12033,25 @@ impl PersistentDocument {
                     })
         })
     }
+    pub(crate) fn CSSParserEnvironment(&self) -> crate::style_document::CSSParserEnvironment<'_> {
+        use crate::style_document::{CSSParserEnvironment, StylePolicy, StyleURLs};
+        let security = self.SecurityContext();
+        CSSParserEnvironment {
+            policy: StylePolicy {
+                has_window: self.HasDOMWindow(),
+                secure: security.IsSecureContext(),
+                opaque_origin: security.Origin().IsOpaque(),
+                sanitize: self.IsForMarkupSanitization(),
+            },
+            urls: StyleURLs {
+                document: self.DocumentURL(),
+                base: self.base_url.base.as_deref(),
+                revision: self.BaseURLRevision(),
+            },
+            lifetime: self.native_execution_context_lifetime.BorrowHandle(),
+            counter: self.use_counter.BorrowCSS(),
+        }
+    }
     pub fn CSSUseCounter(&self) -> Rc<style_values::css_use_counter::CSSUseCounter> {
         self.use_counter.CSS()
     }

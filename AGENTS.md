@@ -736,9 +736,16 @@ the observed revision only after a successful pass. Keep newer inputs pending.
 on-demand resolution that may populate caches. Edit declarations through CSSOM. Release retained
 resolvers via `IStyleDocumentObserver::DidDetach` during document shutdown.
 Check for work under a shared document borrow before taking exclusive access.
-Both attached and stack-owned paths consume
-[IStyleDocument](crates/dom/dom_node/src/style_document.rs) and the selected
-[host services](crates/dom/dom_node/src/style_document/services.rs).
+Keep traversal and element publication on
+[IStyleDocument](crates/dom/dom_node/src/style_document.rs).
+Read the root index with `Root().index`. Check `Root().handle` before
+resolving a cross-document handle. Use the `NodeId`, `FirstWithId` and
+`AllWithId` traversal edges for identity and scoped ID lookups.
+A full pass also calls the named operations on
+[IStyleDocumentOwner](crates/dom/dom_node/src/style_document/owner.rs).
+Account for these operations separately from the seven tree methods.
+Count the data and behavior accessible through returned values when
+reviewing dependencies. Keep the owner operations explicit.
 Use the borrowed [style node view](crates/dom/dom_node/src/style_document/node.rs)
 for selector facts. Read live states on demand. Route node relationships
 through `Traverse`, including control owners and UA shadow parts.
@@ -747,8 +754,8 @@ Keep native arena access in the host implementations. Iterate
 Use `DrainStyleChanges()` for the sparse recalc queue. Leave unvisited
 targets pending on early exit. Borrow `StyleSheets()` for collection metadata.
 Enumerate `StyleSheets().Active()` on cache misses, preserving scope and
-multiplicity. Use
-`Root` for the document, follow DOM and distribution edges with `Traverse`, borrow nodes with
+multiplicity. Use `Root` for the document, follow DOM and distribution
+edges with `Traverse`, borrow nodes with
 `Query` and publish or clear styles with `SetComputedStyle`. Publish parents
 before their descendants. Keep borrows local, preserve sibling order, shadow
 scopes and slot fallback. Call `ClearDirty` only after a successful pass.

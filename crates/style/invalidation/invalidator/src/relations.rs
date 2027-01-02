@@ -476,7 +476,7 @@ impl StyleInvalidationEngine {
         }
         // Element::IdForStyleResolution / ClassNames fold case in quirks
         // mode, as the quirks-mode selector values are folded.
-        let quirks = document.GetCompatibilityMode() == CompatibilityMode::kQuirks;
+        let quirks = document.Root().mode == CompatibilityMode::kQuirks;
         let fold = |value: &str| {
             if quirks {
                 AtomicString::from_str(&value.to_ascii_lowercase())
@@ -683,7 +683,7 @@ impl StyleInvalidationEngine {
                         ("reason", 1.0),
                     ],
                 );
-                AddSubtree(document, document.Root(), fallback.unwrap_or(candidates));
+                AddSubtree(document, document.Root().index, fallback.unwrap_or(candidates));
                 return;
             };
             let features = rules.Features();
@@ -708,7 +708,7 @@ impl StyleInvalidationEngine {
                         ),
                     ],
                 );
-                AddSubtree(document, document.Root(), fallback.unwrap_or(candidates));
+                AddSubtree(document, document.Root().index, fallback.unwrap_or(candidates));
                 return;
             }
             if let Some(set) = features

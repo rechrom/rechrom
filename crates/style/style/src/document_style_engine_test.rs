@@ -523,6 +523,22 @@ fn overscroll_area_parent_reaches_the_selected_style_resolver() {
     let style = document.ResolvedStyleFor(parent).unwrap().ComputedStyle().unwrap();
     assert_eq!(style.StyleType(), kind);
     assert_eq!(style.Display(), EDisplay::kBlock);
+
+    // Membership alone can change while the area's CSS stays the same.
+    // The generated parent must leave and re-enter the tree on those passes.
+    let document = owner.GetDocumentMut();
+    document.MarkOverscrollCommandTargetsDirty();
+    assert!(document.UpdateOverscrollCommandTargets([]));
+    engine.RecalcStyleForDocument(&mut owner).unwrap();
+    let document = owner.GetDocumentMut();
+    assert!(document.GetOverscrollContainer(area).is_none());
+    assert!(document.GeneratedPseudoElement(area, kind).is_none());
+    document.MarkOverscrollCommandTargetsDirty();
+    assert!(document.UpdateOverscrollCommandTargets([id]));
+    engine.RecalcStyleForDocument(&mut owner).unwrap();
+    let document = owner.GetDocument();
+    let restored = document.GeneratedPseudoElement(area, kind).unwrap();
+    assert_eq!(document.ResolvedStyleFor(restored).unwrap().ComputedStyle().unwrap().StyleType(), kind);
 }
 
 #[test]
@@ -7040,7 +7056,7 @@ mod style_cascade_document_tests {
 
 #[test]
 fn style_resource_queries_keep_request_identity_and_read_live_settings() {
-    use crate::embedder::{IStyleResources, StyleImageResource};
+    use crate::embedder::{IStyleDocumentOwner, IStyleDocument, StyleImageResource};
     use std::rc::Rc;
 
     let _heap = foundation::LayoutHeapScope::new();
@@ -7080,7 +7096,7 @@ fn style_resource_queries_keep_request_identity_and_read_live_settings() {
     let doc = owner.GetDocumentMut();
     doc.SetDefaultFontSize(18.);
     doc.SetAccessibilityFontScaleFactor(1.5);
-    assert!(std::ptr::eq(owner.StyleSettings(), owner.GetDocument().StyleSettings()));
-    assert_eq!(owner.StyleSettings().default_font_size, 18.);
-    assert_eq!(owner.StyleSettings().accessibility_scale_factor, 1.5);
+    assert!(std::ptr::eq(owner.Root().settings, owner.GetDocument().StyleSettings()));
+    assert_eq!(owner.Root().settings.default_font_size, 18.);
+    assert_eq!(owner.Root().settings.accessibility_scale_factor, 1.5);
 }

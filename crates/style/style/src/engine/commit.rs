@@ -74,7 +74,7 @@ pub(super) fn ShouldStoreComputedStyle(
         return true;
     }
     let view = document.Query(index);
-    if document.SelectPickerShouldStoreComputedStyle(index, style) == Some(true)
+    if view.SelectPickerShouldStoreComputedStyle(style)
         || view.DataListSupportsBaseAppearance(style.EffectiveAppearance())
     {
         return true;

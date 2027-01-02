@@ -135,7 +135,7 @@ impl NamedTimelines {
         self.dirty = false;
         self.attachments.clear();
         let connected =
-            |&index: &usize| index < document.NodeCount() && ConnectedElement(document, index);
+            |&index: &usize| index < document.Root().node_count && ConnectedElement(document, index);
         self.users.retain(connected);
         self.sources.retain(connected);
         marked.extend(self.users.iter().copied());
@@ -225,7 +225,7 @@ impl NamedTimelines {
             StyleTimeline::Scroll { scroller, axis } => ScrollTimelineSource {
                 node_id: document
                     .Query(if *scroller == TimelineScroller::kRoot {
-                        document.Root()
+                        document.Root().index
                     } else {
                         element
                     })

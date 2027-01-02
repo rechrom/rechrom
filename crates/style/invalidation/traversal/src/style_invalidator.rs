@@ -123,13 +123,13 @@ impl<'a> StyleInvalidator<'a> {
         }
     }
 
-    // cpp: style_invalidator.cc:24-50. The Document node is `document.Root()`;
+    // cpp: style_invalidator.cc:24-50. The Document node is `document.Root().index`;
     // `root_element` is Document::documentElement().
     pub fn Invalidate(&mut self, document: &StyleDocument, root_element: Option<usize>) {
         let mut trace = browser_tracing::span("style_invalidation", "StyleInvalidator.Invalidate");
         trace.set("pending_nodes", self.pending_invalidation_map_.len() as f64);
         trace.set("has_root", root_element.is_some() as u8 as f64);
-        let document_node = document.Root();
+        let document_node = document.Root().index;
         let mut siblings = SiblingData::default();
         let document_flags = document.Query(document_node).node;
         if document_flags.NeedsStyleInvalidation() {

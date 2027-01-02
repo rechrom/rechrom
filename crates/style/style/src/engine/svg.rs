@@ -76,7 +76,7 @@ fn ResolveSVGLengthInputs(
     use style_parser::svg_length_parser::SVGLengthInput;
     let empty = CustomProperties::default();
     let custom = context.custom(node).unwrap_or(&empty);
-    let mode = match document.GetCompatibilityMode() {
+    let mode = match document.Root().mode {
         CompatibilityMode::kQuirks => {
             crate::parser::css_parser_mode::CSSParserMode::kHTMLQuirksMode
         }
@@ -211,7 +211,7 @@ fn ResolveSVGMarkerLengths(
         impact.paint = true;
         updates.push((node, updated));
     }
-    trace.set("arena_nodes", document.NodeCount() as f64);
+    trace.set("arena_nodes", document.Root().node_count as f64);
     trace.set("markers", markers as f64);
     trace.set("updated", updates.len() as f64);
     if updates.is_empty() {

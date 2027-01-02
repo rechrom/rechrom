@@ -470,7 +470,7 @@ impl<'a> IntoIterator for StyleDirtyTraverser<'a> {
     #[inline]
     fn into_iter(self) -> Self::IntoIter {
         if self.full {
-            StyleDirtyNodes::Subtree(StyleSubtree::new(self.document, self.document.Root()))
+            StyleDirtyNodes::Subtree(StyleSubtree::new(self.document, self.document.Root().index))
         } else {
             StyleDirtyNodes::Changes(self.state.changes.iter())
         }

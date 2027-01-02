@@ -178,7 +178,7 @@ pub(super) fn DocumentBodyLinkColors(
             .find(|&child| document.Query(child).node.IsHTMLElement("body"))
     });
     let Some(body) = canonical_body.or_else(|| {
-        (0..document.NodeCount()).find(|&index| document.Query(index).node.IsHTMLElement("body"))
+        (0..document.Root().node_count).find(|&index| document.Query(index).node.IsHTMLElement("body"))
     }) else {
         return (None, None, None);
     };

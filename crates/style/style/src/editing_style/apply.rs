@@ -9,7 +9,7 @@ use cssom::editing_style::{
     ApplyStyleOperation as Op, ApplyStyleResult as Out,
 };
 fn Mode(d: &dom::style_document::StyleDocument) -> crate::parser::css_parser_mode::CSSParserMode {
-    if d.GetCompatibilityMode() == dom::persistent_document::CompatibilityMode::kQuirks {
+    if d.Root().mode == dom::persistent_document::CompatibilityMode::kQuirks {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLQuirksMode
     } else {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode
@@ -398,7 +398,7 @@ fn LegacyFontSize(
         .ok()?
         .GetFontDescription()
         .IsMonospace();
-    let settings = document.StyleSettings();
+    let settings = document.Root().settings;
     let inputs = FontSizeDocumentInputs {
         settings: Some(FontSizeSettings {
             default_font_size: settings.default_font_size as i32,
@@ -406,7 +406,7 @@ fn LegacyFontSize(
             minimum_logical_font_size: settings.minimum_logical_font_size,
             accessibility_scale_factor: settings.accessibility_scale_factor,
         }),
-        quirks_mode: document.GetCompatibilityMode()
+        quirks_mode: document.Root().mode
             == dom::persistent_document::CompatibilityMode::kQuirks,
         text_scale_meta_tag_present: settings.TextScaleMetaTagPresent(),
     };

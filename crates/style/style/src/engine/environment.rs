@@ -165,7 +165,7 @@ impl DocumentStyleEngine {
         document: &mut StyleDocument,
     ) -> Result<StyleEnvironmentDirty, DocumentStyleError> {
         self.EnsureAttached()?;
-        if document.RootHandle() != self.document {
+        if document.Root().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         let dirty = self.inputs.GetDirty();

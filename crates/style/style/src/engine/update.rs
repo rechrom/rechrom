@@ -117,7 +117,7 @@ impl DocumentStyleEngine {
         state: Option<ContainerState>,
     ) -> Result<bool, DocumentStyleError> {
         self.EnsureAttached()?;
-        if owner.RootHandle() != self.document {
+        if owner.Root().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         Ok(self.UpdateContainerState(node, state))
@@ -148,7 +148,7 @@ impl DocumentStyleEngine {
         sizes: impl IntoIterator<Item = (usize, f64, f64)>,
     ) -> Result<bool, DocumentStyleError> {
         self.EnsureAttached()?;
-        if owner.RootHandle() != self.document {
+        if owner.Root().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         if !TRACK_CONTAINERS {
@@ -208,7 +208,7 @@ impl DocumentStyleEngine {
         settings: style_builder::ColorSchemeSettings,
     ) -> Result<(), DocumentStyleError> {
         self.EnsureAttached()?;
-        if owner.RootHandle() != self.document {
+        if owner.Root().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         if self.color_scheme_settings != settings {
@@ -227,7 +227,7 @@ impl DocumentStyleEngine {
         registration: crate::property_registry::PropertyRegistration,
     ) -> Result<(), DocumentStyleError> {
         self.EnsureAttached()?;
-        if owner.RootHandle() != self.document {
+        if owner.Root().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         self.property_registry
@@ -265,7 +265,7 @@ impl DocumentStyleEngine {
         state: UserInteractionState,
     ) -> Result<bool, DocumentStyleError> {
         self.EnsureAttached()?;
-        if owner.RootHandle() != self.document {
+        if owner.Root().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         let previous = self.selectors.borrow().interaction;
@@ -330,7 +330,7 @@ impl DocumentStyleEngine {
         page_is_active: bool,
     ) -> Result<bool, DocumentStyleError> {
         self.EnsureAttached()?;
-        if owner.RootHandle() != self.document {
+        if owner.Root().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         let changed = {
@@ -342,7 +342,7 @@ impl DocumentStyleEngine {
             changed
         };
         if changed {
-            owner.VisitFocusedUserActionElements(&mut |node| {
+            for node in owner.Query(owner.Root().index).FocusedElements() {
                 let id = owner.Query(node).node.Id();
                 self.RecordUserActionChange(owner, id, PseudoType::kPseudoFocus);
                 self.RecordUserActionChange(
@@ -350,7 +350,7 @@ impl DocumentStyleEngine {
                     id,
                     PseudoType::kPseudoFocusVisible,
                 );
-            });
+            }
         }
         Ok(changed)
     }
@@ -400,7 +400,7 @@ impl DocumentStyleEngine {
         node: usize,
     ) -> Result<(), DocumentStyleError> {
         self.EnsureAttached()?;
-        if document.RootHandle() != self.document {
+        if document.Root().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         if !ConnectedElement(document, node) || document.Query(node).style.is_some() {
@@ -414,7 +414,7 @@ impl DocumentStyleEngine {
             top = parent;
         }
         if FlatTreeStyleParentElement(document, top).is_none()
-            && document.Traverse(top, StyleRelation::Parent).First() != Some(IStyleDocument::Root(document))
+            && document.Traverse(top, StyleRelation::Parent).First() != Some(IStyleDocument::Root(document).index)
         {
             return Ok(());
         }

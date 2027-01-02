@@ -17,7 +17,7 @@ use layout_style::style::visual_invalidation_diff::{
 };
 
 fn Mode(document: &dom::style_document::StyleDocument) -> crate::parser::css_parser_mode::CSSParserMode {
-    if document.GetCompatibilityMode() == dom::persistent_document::CompatibilityMode::kQuirks {
+    if document.Root().mode == dom::persistent_document::CompatibilityMode::kQuirks {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLQuirksMode
     } else {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode

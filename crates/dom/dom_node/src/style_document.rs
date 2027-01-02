@@ -9,6 +9,16 @@ use crate::Document;
 mod sheets;
 pub use sheets::StyleSheetCollection;
 
+/// Identity and document settings shared by every element of the tree.
+#[derive(Clone, Copy)]
+pub struct StyleRoot<'a> {
+    pub index: usize,
+    pub handle: crate::Node,
+    pub node_count: usize,
+    pub mode: crate::persistent_document::CompatibilityMode,
+    pub settings: &'a crate::persistent_document::StyleSettings,
+}
+
 /// StyleSheets lends its collection. Only Active() enumerates the scoped
 /// candidates, and only on a cache miss.
 pub trait IStyleDocument {
@@ -16,8 +26,8 @@ pub trait IStyleDocument {
     /// Acknowledge a completed style pass. Layout and paint have separate dirty sets.
     fn ClearDirty(&mut self);
     fn StyleSheets(&self) -> StyleSheetCollection<'_>;
-    fn Root(&self) -> usize;
-    fn Traverse(&self, index: usize, relation: StyleRelation) -> StyleNodes<'_>;
+    fn Root(&self) -> StyleRoot<'_>;
+    fn Traverse(&self, index: usize, relation: StyleRelation<'_>) -> StyleNodes<'_>;
     fn Query(&self, index: usize) -> StyleNodeView<'_>;
     fn SetComputedStyle(
         &mut self,
@@ -30,7 +40,10 @@ pub trait IStyleDocument {
 /// DOM relatives and distribution edges are separate. A selector walks DOM
 /// siblings even when style inheritance follows a slot or shadow host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StyleRelation {
+pub enum StyleRelation<'a> {
+    NodeId(u64),
+    FirstWithId(&'a str),
+    AllWithId(&'a str),
     Parent,
     Children,
     PreviousSibling,
@@ -74,7 +87,6 @@ pub enum StyleRelation {
     SelectedScrollMarker,
     ScrollMarkerGroupOwner,
     MenuItemInvokedSubmenu,
-    OverscrollContainer,
 }
 
 /// Singular edges and ordinary children require no allocation.
@@ -91,6 +103,15 @@ impl<'a> StyleNodes<'a> {
             Self::Single(node) => node.as_slice(),
             Self::Children(nodes) => nodes,
             Self::Owned(nodes) => nodes,
+        }
+    }
+
+    #[inline]
+    pub fn IntoVec(self) -> Vec<usize> {
+        match self {
+            Self::Owned(nodes) => nodes,
+            Self::Single(node) => node.into_iter().collect(),
+            Self::Children(nodes) => nodes.to_vec(),
         }
     }
 
@@ -118,14 +139,23 @@ impl IStyleDocument for Document {
     }
 
     #[inline]
-    fn Root(&self) -> usize {
-        Document::Root(self)
+    fn Root(&self) -> StyleRoot<'_> {
+        StyleRoot {
+            index: Document::Root(self),
+            handle: self.RootHandle(),
+            node_count: self.NodeCount(),
+            mode: self.GetCompatibilityMode(),
+            settings: self.StyleSettings(),
+        }
     }
 
     #[inline]
-    fn Traverse(&self, index: usize, relation: StyleRelation) -> StyleNodes<'_> {
+    fn Traverse(&self, index: usize, relation: StyleRelation<'_>) -> StyleNodes<'_> {
         use StyleRelation::*;
         StyleNodes::Single(match relation {
+            NodeId(id) => self.FindNodeById(id),
+            FirstWithId(id) => self.FindElementByIdInTreeScope(index, id),
+            AllWithId(id) => return StyleNodes::Owned(self.ElementsByIdInTreeScope(index, id)),
             Parent => self.Node(index).Parent(),
             Children => return StyleNodes::Children(self.Node(index).Children()),
             PreviousSibling => self.Node(index).PreviousSibling(),
@@ -138,18 +168,22 @@ impl IStyleDocument for Document {
             LayoutFirstChild => self.LayoutTreeBuilderFirstChild(index),
             LayoutLastChild => self.LayoutTreeBuilderLastChild(index),
             LayoutNextSibling => self.LayoutTreeBuilderNextSibling(index),
-            FlattenedAssignedNodes => {
-                return StyleNodes::Owned(self.FlattenedAssignedNodes(index))
-            }
+            FlattenedAssignedNodes => return StyleNodes::Owned(self.FlattenedAssignedNodes(index)),
             AssignedSlot => self.AssignedSlot(index),
             CorrespondingSVGElement => self.CorrespondingSVGElement(index),
             VTTOriginatingElement => self.VTTOriginatingElementForStyle(),
             ActiveModalDialog => self.ActiveModalDialog(),
             FullscreenElement => self.FullscreenElement(),
-            InterestInvoker => self.PopupLifecycleState().interest_targets
-                .get(&self.Node(index).Id()).and_then(|id| self.FindNodeById(*id)),
-            PopoverInvoker => self.PopupLifecycleState().popovers
-                .get(&self.Node(index).Id()).and_then(|data| data.invoker)
+            InterestInvoker => self
+                .PopupLifecycleState()
+                .interest_targets
+                .get(&self.Node(index).Id())
+                .and_then(|id| self.FindNodeById(*id)),
+            PopoverInvoker => self
+                .PopupLifecycleState()
+                .popovers
+                .get(&self.Node(index).Id())
+                .and_then(|data| data.invoker)
                 .and_then(|id| self.FindNodeById(id)),
             MenuOwner => self.MenuOwnerForStyle(index),
             MenuItems => {
@@ -158,10 +192,14 @@ impl IStyleDocument for Document {
                     return StyleNodes::Children(&[]);
                 }
                 let owner = self.Node(index).Id();
-                return StyleNodes::Owned(state.menu_item_owners.iter()
-                    .filter(|(_, owning)| **owning == Some(owner))
-                    .filter_map(|(&item, _)| self.FindNodeById(item))
-                    .collect());
+                return StyleNodes::Owned(
+                    state
+                        .menu_item_owners
+                        .iter()
+                        .filter(|(_, owning)| **owning == Some(owner))
+                        .filter_map(|(&item, _)| self.FindNodeById(item))
+                        .collect(),
+                );
             }
             GeneratedPseudo(kind) => self.GeneratedPseudoElement(index, kind),
             InputPlaceholder => self.UAShadowPseudoElement(index, "-webkit-input-placeholder"),
@@ -180,7 +218,6 @@ impl IStyleDocument for Document {
             SelectedScrollMarker => self.SelectedScrollMarker(index),
             ScrollMarkerGroupOwner => self.ScrollMarkerGroupOwner(index),
             MenuItemInvokedSubmenu => self.MenuItemInvokedSubmenu(index),
-            OverscrollContainer => self.GetOverscrollContainer(index),
             AssignedNodes => return StyleNodes::Owned(self.AssignedNodes(index)),
         })
     }
@@ -207,8 +244,8 @@ impl IStyleDocument for Document {
 
 mod resources;
 pub use resources::*;
-mod services;
-pub use services::*;
+mod owner;
+pub use owner::*;
 
 impl IStyleDocument for crate::DOM {
     fn GetDirtyTraverser(&self) -> StyleDirtyTraverser<'_> {
@@ -220,10 +257,10 @@ impl IStyleDocument for crate::DOM {
     fn StyleSheets(&self) -> StyleSheetCollection<'_> {
         IStyleDocument::StyleSheets(self.GetDocument())
     }
-    fn Root(&self) -> usize {
-        self.GetDocument().Root()
+    fn Root(&self) -> StyleRoot<'_> {
+        IStyleDocument::Root(self.GetDocument())
     }
-    fn Traverse(&self, index: usize, relation: StyleRelation) -> StyleNodes<'_> {
+    fn Traverse(&self, index: usize, relation: StyleRelation<'_>) -> StyleNodes<'_> {
         self.GetDocument().Traverse(index, relation)
     }
     fn Query(&self, index: usize) -> StyleNodeView<'_> {
@@ -241,7 +278,13 @@ impl IStyleDocument for crate::DOM {
 
 // Shared projections of the borrowed tree. None of these require a
 // separate host implementation or another entry in the document vtable.
-impl dyn IStyleDocumentHost {
+impl dyn IStyleDocumentOwner {
+    #[inline]
+    pub fn FindNodeById(&self, id: u64) -> Option<usize> {
+        self.Traverse(self.Root().index, StyleRelation::NodeId(id))
+            .First()
+    }
+
     #[inline]
     pub fn NodeHandle(&self, index: usize) -> crate::Node {
         self.Query(index).handle(self)
@@ -255,7 +298,7 @@ impl dyn IStyleDocumentHost {
     }
 
     pub fn DocumentElement(&self) -> Option<usize> {
-        self.Traverse(self.Root(), StyleRelation::Children)
+        self.Traverse(self.Root().index, StyleRelation::Children)
             .AsSlice()
             .iter()
             .copied()
@@ -280,7 +323,7 @@ impl dyn IStyleDocumentHost {
     pub fn TreeScopeRoot(&self, node: usize) -> usize {
         self.Traverse(node, StyleRelation::TreeScopeRoot)
             .First()
-            .unwrap_or_else(|| self.Root())
+            .unwrap_or_else(|| self.Root().index)
     }
 
     pub fn OwnerShadowHost(&self, node: usize) -> Option<usize> {

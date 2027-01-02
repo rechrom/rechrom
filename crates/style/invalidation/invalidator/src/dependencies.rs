@@ -60,7 +60,7 @@ impl SelectorDependencies {
     pub fn ForSheets(document: &StyleDocument, sheets: &[(Rc<CSSStyleSheet>, CascadeOrigin)]) -> Self {
         let context = SelectorParserContext {
             html: true,
-            quirks: document.GetCompatibilityMode()
+            quirks: document.Root().mode
                 == dom::persistent_document::CompatibilityMode::kQuirks,
         };
         let mut result = Self::default();

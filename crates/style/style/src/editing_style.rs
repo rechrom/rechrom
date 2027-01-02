@@ -375,7 +375,7 @@ pub fn QueryEditingStyleApplication(
             result.RemoveProperty(*property, None);
         }
     }
-    let mode = if document.GetCompatibilityMode()
+    let mode = if document.Root().mode
         == dom::persistent_document::CompatibilityMode::kQuirks
     {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLQuirksMode
@@ -389,7 +389,7 @@ pub fn QueryEditingStyleApplication(
 }
 pub fn QueryEditingStyle(document: &dom::style_document::StyleDocument, operation: Op) -> Result<CSSInlineStyle, Error> {
     RequireEnabled()?;
-    let mode = if document.GetCompatibilityMode()
+    let mode = if document.Root().mode
         == dom::persistent_document::CompatibilityMode::kQuirks
     {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLQuirksMode

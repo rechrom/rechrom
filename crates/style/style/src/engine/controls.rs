@@ -3,7 +3,7 @@
 //! One lookup identifies the host for inheritance and the custom style to
 //! apply after resolution. The indices live only for this recalc step.
 use dom::style_document::{StyleNodeState, StyleRelation};
-use dom::{persistent_document::DOMNamespace, style_document::StyleDocument};
+use dom::{persistent_document::DOMNamespace, style_document::IStyleDocument};
 use layout_style::{css::white_space::EWhiteSpace, style::computed_style::ComputedStyleBuilder};
 use style_values::{EDisplay, EOverflow, EOverflowWrap, EScrollbarWidth, EUserModify, EUserSelect};
 
@@ -13,7 +13,7 @@ pub(super) enum TextControlInnerElement {
 }
 
 impl TextControlInnerElement {
-    pub(super) fn ForElement(document: &StyleDocument, element: usize) -> Option<Self> {
+    pub(super) fn ForElement(document: &dyn IStyleDocument, element: usize) -> Option<Self> {
         if let Some(host) = document.Traverse(element, StyleRelation::TextControlInnerEditorHost).First() {
             return Some(Self::Editor {
                 host,
@@ -35,7 +35,7 @@ impl TextControlInnerElement {
 
     pub(super) fn CustomStyleForLayoutObject(
         self,
-        document: &StyleDocument,
+        document: &dyn IStyleDocument,
         builder: &mut ComputedStyleBuilder,
     ) {
         match self {
@@ -47,7 +47,7 @@ impl TextControlInnerElement {
 
 // cpp: text_control_inner_elements.cc:133-219.
 fn ApplyEditorStyle(
-    document: &StyleDocument,
+    document: &dyn IStyleDocument,
     host: usize,
     element: usize,
     builder: &mut ComputedStyleBuilder,

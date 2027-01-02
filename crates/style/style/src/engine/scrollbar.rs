@@ -104,12 +104,12 @@ impl DocumentStyleEngine {
             browser_tracing::span("style_resolve", "StyleEngine.ResolveScrollbarPartStyle");
         trace.set("pseudo", pseudo_id.value() as f64);
         self.EnsureAttached()?;
-        if document_owner.RootHandle() != self.document {
+        if document_owner.Root().handle != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
         // LayoutObject::GetUncachedPseudoElementStyle asks the first Element
         // ancestor-or-self of the style source's node.
-        let mut element = (source_node < document_owner.NodeCount()).then_some(source_node);
+        let mut element = (source_node < document_owner.Root().node_count).then_some(source_node);
         while let Some(index) = element {
             if document_owner.Query(index).node.Type() == DOMNodeType::kElement {
                 break;
@@ -136,7 +136,7 @@ impl DocumentStyleEngine {
         };
         // custom_scrollbar.cc:159-163.
         if scrollbar.is_some() && unsafe { &*style.Get() }.DependsOnFontMetrics() {
-            document_owner.SetScrollbarPseudoElementStylesDependOnFontMetrics(element, true);
+            document_owner.RecordScrollbarFontDependency(element);
         }
         trace.set("resolved", 1.0);
         Ok(Some(style))

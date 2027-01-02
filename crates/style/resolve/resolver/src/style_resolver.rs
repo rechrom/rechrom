@@ -1460,8 +1460,8 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
         let element = state.element;
         let modal_element = self
             .document
-            .Traverse(self.document.Root(), StyleRelation::ActiveModalDialog).First()
-            .or_else(|| self.document.Traverse(self.document.Root(), StyleRelation::FullscreenElement).First());
+            .Traverse(self.document.Root().index, StyleRelation::ActiveModalDialog).First()
+            .or_else(|| self.document.Traverse(self.document.Root().index, StyleRelation::FullscreenElement).First());
         if let Some(modal_element) = modal_element {
             if modal_element == element {
                 // Modal elements escape inertness unless the element itself is

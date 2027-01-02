@@ -16,7 +16,7 @@ fn Empty(document: &dom::style_document::StyleDocument) -> ComputedPropertySet {
     ComputedPropertySet::new(Mode(document))
 }
 fn Mode(document: &dom::style_document::StyleDocument) -> crate::parser::css_parser_mode::CSSParserMode {
-    if document.GetCompatibilityMode() == dom::persistent_document::CompatibilityMode::kQuirks {
+    if document.Root().mode == dom::persistent_document::CompatibilityMode::kQuirks {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLQuirksMode
     } else {
         crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode
@@ -395,7 +395,7 @@ pub fn QuerySerializationEditingStyle(
                 && document.Query(node).node.FindAttribute("background").is_some()
             {
                 if let Some(image) = document
-                    .BackgroundAttributeImage(node)
+                    .Query(node).BackgroundAttributeImage()
                     .map_err(|_| Error::UnavailableSerializationValue)?
                 {
                     result.SetProperty(P::kBackgroundImage, image, false);

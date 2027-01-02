@@ -192,13 +192,13 @@ impl DocumentStyleEngine {
         let mut entry = if ensuring || !recalc.NeedsAncestorTraversal() {
             root.Root().expect("nonempty invalidation")
         } else {
-            document.Root()
+            document.Root().index
         };
         // Element::EnsureComputedStyle already selected its missing chain.
         // Normal recalc also needs a usable inheritance boundary. A missing
         // or ensured parent must be resolved before its child.
         let mut style_parent = None;
-        if entry != document.Root() {
+        if entry != document.Root().index {
             while let Some(i) = document.FlatTreeParentElement(entry) {
                 let style = document.Query(i).style.and_then(|s| s.ComputedStyle());
                 if ensuring || style.is_some_and(|s| !s.IsEnsuredInDisplayNone()) {
@@ -962,26 +962,18 @@ impl DocumentStyleEngine {
                         // Element::RecalcOwnStyle (element.cc:5104-5117) updates
                         // the same canonical DisplayLockContext and adjusts its
                         // ComputedStyle owner before the source difference.
-                        style = document.AdjustInputImageStyle(index, style);
-                        if let Some(metrics) = self.font_selector.TextMeasurement() {
-                            match document.DateTimeEditCustomStyle(
-                                index,
-                                unsafe { &*style.Get() },
-                                &metrics,
+                        let element_view = document.Query(index);
+                        style = {
+                            let metrics = self.font_selector.TextMeasurement();
+                            element_view.AdjustControlStyle(
+                                style,
+                                metrics.as_ref().map(|m| m as &dyn dom::persistent_document::DateTimeCustomStyleTextMetrics),
                                 media.device_pixel_ratio,
-                            ) {
-                                Ok(Some(custom)) => style = custom,
-                                Ok(None) => {}
-                                Err(
-                                    dom::persistent_document::DateTimeCustomStyleError::FontPending,
-                                ) => return Err(DocumentStyleError::FontPending),
-                                Err(_) => {
-                                    return Err(DocumentStyleError::Unsupported(
-                                        "date-time-native-custom-style",
-                                    ));
-                                }
-                            }
-                        }
+                            ).map_err(|error| match error {
+                                dom::persistent_document::DateTimeCustomStyleError::FontPending => DocumentStyleError::FontPending,
+                                _ => DocumentStyleError::Unsupported("date-time-native-custom-style"),
+                            })?
+                        };
 
                         // MenuListInnerElement::CustomStyleForLayoutObject,
                         // cc:22-127. Native UA class identity supplies the host;
@@ -990,7 +982,7 @@ impl DocumentStyleEngine {
                         if let Some((
                             select,
                             dom::persistent_document::DOMSelectUAPartKind::MenuListInner,
-                        )) = document.Query(index).SelectUAPart()
+                        )) = element_view.SelectUAPart()
                         {
                             let select = document.Query(select);
                             let parent = select.style
@@ -1014,8 +1006,7 @@ impl DocumentStyleEngine {
                                 style = Persistent::from_ptr(custom as *mut ComputedStyle);
                             }
                         }
-                        style = document.AdjustStyleForDisplayLock(
-                            index,
+                        style = element_view.AdjustStyleForDisplayLock(
                             style,
                             has_scroller_ancestor_with_scroll_marker_group,
                         );
@@ -1547,12 +1538,6 @@ impl DocumentStyleEngine {
                     animations.StyleCleared(index, document_owner.Query(index).node.Id());
                 }
                 document_owner.SetComputedStyle(index, None, None);
-                if document_owner
-                    .Traverse(index, StyleRelation::GeneratedPseudo(PseudoId::kPseudoIdOverscrollAreaParent)).First()
-                    .is_some()
-                {
-                    document_owner.SetOverscrollAreaParentStyle(index, None);
-                }
             } else if let Some((resolved, visual_impact)) = resolved_to_commit {
                 // `style_commit` / `style_diff` trace categories outlive their former crates.
                 let _commit_trace =
@@ -1590,46 +1575,24 @@ impl DocumentStyleEngine {
                 changed_style_nodes.insert(index);
             }
             if element {
-                document_owner.DisplayLockDidStyleSelf(index);
-                if ensure_target.is_none() && !clear_current_style {
-                    // Element::RecalcOwnStyle, element.cc:5725-5752. Target
-                    // membership can change while computed style stays equal.
-                    document_owner.OverscrollDidStyleSelf(index);
-                    if document_owner.Traverse(index, StyleRelation::OverscrollContainer).First().is_some() {
-                        let parent = document_owner
-                            .Query(index).style
-                            .expect("overscroll area style")
-                            .computed_style_owner
-                            .clone();
-                        let pseudo = document_owner
-                            .Traverse(index, StyleRelation::GeneratedPseudo(PseudoId::kPseudoIdOverscrollAreaParent)).First()
-                            .or_else(|| {
-                                document_owner.EnsureGeneratedPseudoElement(
-                                    index,
-                                    PseudoId::kPseudoIdOverscrollAreaParent,
-                                    parent.clone(),
-                                )
-                            }).expect("overscroll container provides a parent pseudo");
-                        let style = self.ResolveOverscrollAreaParentStyle(
-                            document_owner,
-                            pseudo,
-                            index,
-                            parent,
-                            media,
-                            environment_variables,
-                            &production_resolver_rule_sets,
-                            &rule_collections,
-                            &resolver_batch,
-                            &computed_style,
-                            &custom_properties,
-                        )?;
-                        document_owner.SetOverscrollAreaParentStyle(index, Some(style));
-                    } else if document_owner
-                        .Traverse(index, StyleRelation::GeneratedPseudo(PseudoId::kPseudoIdOverscrollAreaParent)).First()
-                        .is_some()
-                    {
-                        document_owner.SetOverscrollAreaParentStyle(index, None);
-                    }
+                // Membership may change even when the computed style is equal.
+                if let Some((pseudo, parent)) = document_owner.DidStyleElement(
+                    index, clear_current_style, ensure_target.is_some(),
+                ) {
+                    let style = self.ResolveOverscrollAreaParentStyle(
+                        document_owner,
+                        pseudo,
+                        index,
+                        parent,
+                        media,
+                        environment_variables,
+                        &production_resolver_rule_sets,
+                        &rule_collections,
+                        &resolver_batch,
+                        &computed_style,
+                        &custom_properties,
+                    )?;
+                    document_owner.SetOverscrollParent(index, style);
                 }
             }
         }

@@ -54,3 +54,12 @@ pub struct StyleFocus {
     pub mouse: bool,
     pub keyboard: bool,
 }
+
+/// Creation data for a stylesheet parser. The parser retains the counter and
+/// lifetime only when it creates a new execution context.
+pub struct CSSParserEnvironment<'a> {
+    pub policy: StylePolicy,
+    pub urls: StyleURLs<'a>,
+    pub lifetime: &'a std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub counter: &'a Rc<style_values::css_use_counter::CSSUseCounter>,
+}

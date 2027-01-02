@@ -343,7 +343,7 @@ impl DocumentStyleEngine {
         let mut seen = HashSet::with_capacity(visit.len());
         for index in visit {
             let animations = self.css_animations.first_mut().unwrap();
-            if !seen.insert(index) || index >= document.NodeCount() {
+            if !seen.insert(index) || index >= document.Root().node_count {
                 continue;
             }
             let node_id = document.Query(index).node.Id();
@@ -460,7 +460,7 @@ impl KeyframesRules {
         name: &str,
     ) -> Option<&Rc<crate::parsed_style_sheet::ConcreteKeyframes>> {
         let own = document.TreeScopeRoot(index);
-        let root = document.Root();
+        let root = document.Root().index;
         let mut scopes = vec![Some(own)];
         if own != root {
             scopes.push(Some(root));

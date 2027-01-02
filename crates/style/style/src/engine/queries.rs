@@ -19,7 +19,7 @@ pub type InspectorRules = Vec<(
 
 pub(super) fn OrdinarySignatureElement(document: &StyleDocument, index: usize) -> bool {
     document.Query(index).node.Namespace() == DOMNamespace::kHTML
-        && document.TreeScopeRoot(index) == document.Root()
+        && document.TreeScopeRoot(index) == document.Root().index
         && document.Traverse(index, StyleRelation::CorrespondingSVGElement).First().is_none()
 }
 
@@ -156,7 +156,6 @@ fn DocumentNeedsStyleUpdate(document: &StyleDocument) -> bool {
         || state.HasNodeChanges()
         || state.FontsNeedUpdate()
         || (CSS_REGISTRY.Contains(CSSModule::CSSOMEditing) && document.StyleSheets().HasPendingEdits())
-        || document.NeedsSVGUseInstanceUpdate()
 }
 
 impl StyleQueries for DocumentStyleEngine {
@@ -222,7 +221,7 @@ impl StyleQueries for DocumentStyleEngine {
 
     #[inline]
     fn BelongsTo(&self, document: &StyleDocument) -> bool {
-        self.document == document.RootHandle() && !self.detached
+        self.document == document.Root().handle && !self.detached
     }
     fn InlineStyleWithPixelValue(
         &self,
@@ -241,7 +240,7 @@ impl StyleQueries for DocumentStyleEngine {
             &document.Query(index).node.InlineStyle(),
             property,
             value,
-            document.GetCompatibilityMode()
+            document.Root().mode
                 == dom::persistent_document::CompatibilityMode::kNoQuirks,
         ))
     }

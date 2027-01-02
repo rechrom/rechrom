@@ -402,11 +402,11 @@ impl<'d> StyleResolver<'d, '_> {
     // when it is the document or owns an active stylesheet; the resolver is
     // identified by its TreeScope root.
     fn ScopedStyleResolverFor(&self, scope: usize) -> Option<usize> {
-        (scope == self.document.Root()
+        (scope == self.document.Root().index
             || self
                 .author_rule_sets
                 .iter()
-                .any(|input| input.tree_scope_root.unwrap_or(self.document.Root()) == scope))
+                .any(|input| input.tree_scope_root.unwrap_or(self.document.Root().index) == scope))
         .then_some(scope)
     }
 
@@ -415,7 +415,7 @@ impl<'d> StyleResolver<'d, '_> {
         let scope = self.document.TreeScopeRoot(root);
         self.author_rule_sets
             .iter()
-            .any(|input| input.tree_scope_root.unwrap_or(self.document.Root()) == scope)
+            .any(|input| input.tree_scope_root.unwrap_or(self.document.Root().index) == scope)
             .then_some(scope)
     }
 
@@ -541,7 +541,7 @@ impl<'d> StyleResolver<'d, '_> {
             .Query(element).node
             .FindAttributeWithoutUpdate("style")?;
         let mode = if self.IsHTMLElement(element)
-            && self.document.GetCompatibilityMode() != CompatibilityMode::kQuirks
+            && self.document.Root().mode != CompatibilityMode::kQuirks
         {
             CSSParserMode::kHTMLStandardMode
         } else {
@@ -586,7 +586,7 @@ impl<'d> StyleResolver<'d, '_> {
         ScopedRules(
             self.collaborators.rule_collections.as_ref(),
             &self.author_rule_sets,
-            self.document.Root(),
+            self.document.Root().index,
             resolver,
         )
     }
@@ -806,7 +806,7 @@ impl<'d> StyleResolver<'d, '_> {
     // cpp: StyleEngine::EnsureVTTOriginatingElement.
     fn EnsureVTTOriginatingElement(&self) -> usize {
         self.document
-            .Traverse(self.document.Root(), StyleRelation::VTTOriginatingElement).First()
+            .Traverse(self.document.Root().index, StyleRelation::VTTOriginatingElement).First()
             .expect("VTT stylesheet producer prepares the original private originating element")
     }
 
@@ -1135,7 +1135,7 @@ impl<'d> StyleResolver<'d, '_> {
                 UASheetCacheKeyIndex::kFullscreenUASheet,
             );
         }
-        if self.document.GetCompatibilityMode() == CompatibilityMode::kQuirks {
+        if self.document.Root().mode == CompatibilityMode::kQuirks {
             func(
                 self.DefaultStyleOrEmpty(self.collaborators.html_quirks_user_agent_rules.as_ref()),
                 UASheetCacheKeyIndex::kQuirksUASheet,

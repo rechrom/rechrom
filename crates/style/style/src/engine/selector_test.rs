@@ -603,7 +603,7 @@ fn style_document_standalone_traversal_tracks_siblings_and_publication() {
         assert_eq!(sheets.Active().len(), 1);
         assert_eq!(sheets.Registered().len(), 1);
         assert!(std::ptr::eq(sheets.Active().next().unwrap().1, &sheets.Registered()[0]));
-        assert!(document.Traverse(document.Root(), Children).First().is_some());
+        assert!(document.Traverse(document.Root().index, Children).First().is_some());
         let children = document.Traverse(parent, Children);
         let text = children.AsSlice()[1];
         assert_eq!(children.AsSlice(), &[before, text, after]);
@@ -648,7 +648,21 @@ fn style_document_distinguishes_dom_children_and_slot_assignment() {
     tree.AppendChild(shadow, slot);
     let fallback = tree.CreateElementDefault(DOMNamespace::kHTML, "b".into());
     tree.AppendChild(slot, fallback);
+    tree.SetAttribute(fallback, DOMAttribute {
+        local_name: "id".into(),
+        value: "child".into(),
+        ..Default::default()
+    });
     let document: &dyn IStyleDocument = tree;
+    let root = document.Root().index;
+    // Stable IDs are document-wide. HTML IDs follow the supplied tree scope
+    // even when distribution gives the two nodes the same flat parent.
+    let fallback_id = document.Query(fallback).node.Id();
+    assert_eq!(document.Traverse(root, NodeId(fallback_id)).First(), Some(fallback));
+    assert_eq!(document.Traverse(root, FirstWithId("child")).First(), Some(child));
+    assert_eq!(document.Traverse(shadow, FirstWithId("child")).First(), Some(fallback));
+    assert_eq!(document.Traverse(shadow, AllWithId("child")).AsSlice(), &[fallback]);
+    assert_eq!(document.Traverse(root, AllWithId("child")).AsSlice(), &[child]);
     assert_eq!(document.Traverse(host, ShadowRoot).First(), Some(shadow));
     assert_eq!(document.Traverse(child, Parent).First(), Some(host));
     assert_eq!(document.Traverse(host, Children).AsSlice(), &[child]);
@@ -716,7 +730,7 @@ fn invalidation_uses_node_flags_and_preserves_unvisited_targets() {
 #[test]
 fn standalone_host_recalculates_without_a_browser_document() {
     use crate::embedder::{
-        IStandaloneStyleDocument, IStyleDocument, IStyleInvalidation, IStyleSheets,
+        IStandaloneStyleDocument, IStyleDocument, IStyleDocumentOwner,
         StyleDocumentContext, StyleNodeFlags, StyleNodeState, StyleNodeView, StyleNodes,
         StyleRelation, StyleSheetCollection,
     };
@@ -740,9 +754,6 @@ fn standalone_host_recalculates_without_a_browser_document() {
         fn Len(&self) -> usize {
             self.nodes.len()
         }
-        fn TextUTF16(&self, _: usize) -> &[u16] {
-            &[]
-        }
     }
     impl IStyleDocument for Tree {
         fn GetDirtyTraverser(&self) -> dom::style_document::StyleDirtyTraverser<'_> {
@@ -752,13 +763,23 @@ fn standalone_host_recalculates_without_a_browser_document() {
             self.context.changes.ClearStyleDirty();
         }
         fn StyleSheets(&self) -> StyleSheetCollection<'_> {
-            self.context.StyleSheets(self.Root())
+            self.context.StyleSheets(self.Root().index)
         }
-        fn Root(&self) -> usize {
-            0
+        fn Root(&self) -> dom::style_document::StyleRoot<'_> {
+            self.context.Root(0, &self.nodes[0], self.nodes.len())
         }
         fn Traverse(&self, i: usize, edge: StyleRelation) -> StyleNodes<'_> {
             StyleNodes::Single(match edge {
+                StyleRelation::NodeId(id) => self.IndexForId(id),
+                StyleRelation::FirstWithId(id) => self.nodes.iter().position(|node| {
+                    node.FindAttribute("id").is_some_and(|a| a.value == id)
+                }),
+                StyleRelation::AllWithId(id) => {
+                    let matches = (0..self.Len()).filter(|&i| {
+                        self.nodes[i].FindAttribute("id").is_some_and(|a| a.value == id)
+                    });
+                    return StyleNodes::Owned(matches.collect());
+                }
                 StyleRelation::Parent | StyleRelation::FlatParent | StyleRelation::LayoutParent => i.checked_sub(1),
                 StyleRelation::LayoutFirstChild | StyleRelation::LayoutLastChild => (i + 1 < self.Len()).then_some(i + 1),
                 StyleRelation::Children => (i + 1 < self.Len()).then_some(i + 1),
@@ -767,7 +788,7 @@ fn standalone_host_recalculates_without_a_browser_document() {
         }
         fn Query(&self, i: usize) -> StyleNodeView<'_> {
             let flags = if i == 3 { self.subject } else { StyleNodeFlags::default() };
-            self.context.NodeView(&self.nodes[i], self.styles[i].as_ref(), flags)
+            self.context.NodeView(&self.nodes[i], self.styles[i].as_ref(), flags, &[])
         }
         fn SetComputedStyle(
             &mut self,
@@ -797,6 +818,18 @@ fn standalone_host_recalculates_without_a_browser_document() {
         subject: StyleNodeFlags::default(),
         styles: (0..4).map(|_| None).collect(),
     };
+    // The standalone owner uses the same index and identity path as the
+    // browser without allocating a second table for dense IDs.
+    {
+        let owner: &dom::style_document::StyleDocument = &tree;
+        let root = owner.Root();
+        assert_eq!(root.handle.StyleIndex(owner), Some(0));
+        assert_eq!(owner.FindNodeById(owner.Query(3).node.Id()), Some(3));
+        assert_eq!(owner.FindNodeById(u64::MAX), None);
+        assert_eq!(owner.Query(root.index).FocusedElements().next(), None);
+        assert_eq!(owner.Query(root.index).SVGInstances().next(), None);
+        assert!(std::ptr::eq(root.settings, &tree.context.settings));
+    }
     check_invalidation_batch(&tree, 2, 3);
     let sheet = crate::ParseCSSIn(
         "body > div { width: 19px } div:hover { width: 27px }",
@@ -846,7 +879,7 @@ fn standalone_host_recalculates_without_a_browser_document() {
     let read = source.borrow();
     let sheets = read.StyleSheets();
     assert!(std::ptr::eq(sheets.Active().next().unwrap().1, &read.context.sheets[0]));
-    assert_eq!(sheets.Scopes(), [read.Root()]);
+    assert_eq!(sheets.Scopes(), [read.Root().index]);
     assert!(!sheets.HasPendingEdits());
     assert!(!sheets.HasMediaElements());
     assert!(!sheets.HasFullscreenElements());
