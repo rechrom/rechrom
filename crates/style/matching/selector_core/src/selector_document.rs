@@ -812,7 +812,8 @@ impl<'d> SelectorDocument<'d> {
     pub fn SynchronizeAttribute(&self, e: &usize, name: &AtomicString) {
         let node = self.document.Query(*e).node;
         if node.StyleAttributeIsDirty() && name.Utf8().eq_ignore_ascii_case("style") {
-            node.SynchronizeAttribute("style");
+            // Reading the current attributes materializes the lazy CSSOM projection.
+            let _ = node.Attributes();
         }
     }
     /// cpp: Element::CouldHaveAttribute (attribute bloom filter).

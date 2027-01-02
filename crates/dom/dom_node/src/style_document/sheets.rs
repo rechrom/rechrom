@@ -54,6 +54,17 @@ impl<'a> StyleSheetCollection<'a> {
         Self(Source::Single { root, context })
     }
 
+    /// VTT sheets are owned by the selected text track, in track order.
+    pub fn VisitVTTStyleSheets(
+        self,
+        track: usize,
+        visitor: &mut dyn FnMut(&std::rc::Rc<CSSStyleSheet>),
+    ) {
+        if let Source::Native(document) = self.0 {
+            document.VisitVTTStyleSheets(track, visitor);
+        }
+    }
+
     pub fn ParserEnvironment(self) -> CSSParserEnvironment<'a> {
         match self.0 {
             Source::Native(document) => document.CSSParserEnvironment(),

@@ -1,11 +1,7 @@
 //! Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 //! Source: html_image_fallback_helper.cc:214-283; image_input_type.cc:247-281.
 use super::*;
-use foundation::{AtomicString, Persistent};
-use layout_style::style::{
-    computed_style::{ComputedStyle, ComputedStyleBuilder},
-    html_image_fallback_helper::{self as helper, ImageFallbackHostFacts},
-};
+use crate::style_document::ImageFallbackPart;
 impl PersistentDocument {
     pub fn InputImageClickLocationState(&self, element: usize) -> Rc<std::cell::Cell<(i32, i32)>> {
         self.input_image_click_locations
@@ -115,89 +111,35 @@ impl PersistentDocument {
             .unwrap_or_else(|| self.AttachShadowRoot(element, DOMShadowRootMode::kUserAgent));
         self.AppendChild(root, container);
     }
-    pub fn AdjustInputImageStyle(
-        &self,
-        element: usize,
-        style: Persistent<ComputedStyle>,
-    ) -> Persistent<ComputedStyle> {
-        let image_input = self.InputType(element) == Some(DOMInputType::kImage);
-        let html_image = self.arena[element].IsHTMLElement("img")
-            && !matches!(
-                self.arena[element].class,
-                DOMNodeClass::HTMLAltTextImageElement
-            );
-        let image = image_input || html_image;
-        let container = matches!(
-            self.arena[element].class,
-            DOMNodeClass::HTMLAltTextContainerElement
-        );
-        let icon = matches!(
-            self.arena[element].class,
-            DOMNodeClass::HTMLAltTextImageElement
-        );
-        if !image && !container && !icon {
-            return style;
-        }
-        let source = unsafe { &*style.Get() };
-        if image
-            && !(if image_input {
-                self.ImageInputHasFallbackContent(element)
-            } else {
-                self.HTMLImageUsesFallbackContent(element)
-            })
-            && source.UAShadowHostData().is_null()
-        {
-            return style;
-        }
-        let quirks = self.GetCompatibilityMode() == CompatibilityMode::kQuirks;
-        let mut builder = ComputedStyleBuilder::from_style(source);
-        if image {
-            let alt = if image_input {
-                let locale = self
-                    .input_image_locales
-                    .borrow()
-                    .get(&self.arena[element].id)
-                    .cloned()
-                    .expect("image input retains its source locale");
-                self.TextIteratorAltText(element, locale.as_ref())
-            } else {
-                self.HTMLImageAltText(element)
-            };
-            let attribute = |name| {
-                self.arena[element]
-                    .FindAttribute(name)
-                    .map(|a| AtomicString::from_str(a.value.as_str()))
-                    .unwrap_or_default()
-            };
-            let alt_attribute = attribute("alt");
-            let src_attribute = attribute("src");
-            let root = self.ShadowRoot(element);
-            let facts = ImageFallbackHostFacts {
-                quirks,
-                has_author_shadow: root.is_some_and(|root| {
-                    self.ShadowRootMode(root) != Some(DOMShadowRootMode::kUserAgent)
-                }),
-                has_ua_shadow: root.is_some_and(|root| {
-                    self.ShadowRootMode(root) == Some(DOMShadowRootMode::kUserAgent)
-                }),
-                alt_text: &alt,
-                alt_attribute: &alt_attribute,
-                src_attribute: &src_attribute,
-            };
-            if image_input {
-                helper::AdjustImageInputStyle(
-                    self.ImageInputHasFallbackContent(element),
-                    &facts,
-                    &mut builder,
-                );
-            } else {
-                helper::AdjustHostStyle(&facts, &mut builder);
+    pub(crate) fn ImageFallbackPart(&self, element: usize) -> Option<ImageFallbackPart> {
+        let node = &self.arena[element];
+        match &node.class {
+            DOMNodeClass::HTMLAltTextContainerElement => Some(ImageFallbackPart::Container),
+            DOMNodeClass::HTMLAltTextImageElement => Some(ImageFallbackPart::Icon),
+            _ if node.IsHTMLElement("img") => Some(ImageFallbackPart::Image {
+                input: false,
+                fallback: self.HTMLImageUsesFallbackContent(element),
+            }),
+            _ if self.InputType(element) == Some(DOMInputType::kImage) => {
+                Some(ImageFallbackPart::Image {
+                    input: true,
+                    fallback: self.ImageInputHasFallbackContent(element),
+                })
             }
-        } else if container {
-            helper::AdjustAltTextContainerStyle(quirks, &mut builder);
-        } else {
-            helper::AdjustAltTextImageStyle(quirks, &mut builder);
+            _ => None,
         }
-        Persistent::from_ptr(builder.TakeStyle().cast_mut())
+    }
+
+    pub(crate) fn ImageAltTextForStyle(&self, element: usize) -> foundation::String {
+        if self.InputType(element) != Some(DOMInputType::kImage) {
+            return self.HTMLImageAltText(element);
+        }
+        let locale = self
+            .input_image_locales
+            .borrow()
+            .get(&self.arena[element].id)
+            .cloned()
+            .expect("image input retains its source locale");
+        self.TextIteratorAltText(element, locale.as_ref())
     }
 }

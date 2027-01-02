@@ -6,9 +6,8 @@
 #![allow(non_snake_case)]
 use super::editing_node::DOMNodeClass;
 use super::{DOMNamespace, DOMNode, DOMNodeType, PersistentDocument};
-use foundation::{Persistent};
 use style_values::{EContentVisibility};
-use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
+use layout_style::style::computed_style::ComputedStyle;
 use std::cell::{Ref, RefCell, RefMut};
 use std::collections::HashSet;
 
@@ -176,7 +175,7 @@ pub(super) struct DisplayLockContext {
 impl DOMNode {
     // An unlocked element can still own a context. Presence checks and
     // read-only layout/paint walks must never create or register one.
-    fn HasDisplayLockContext(&self) -> bool {
+    pub(crate) fn HasDisplayLockContext(&self) -> bool {
         self.display_lock_context.get().is_some()
     }
 
@@ -489,30 +488,24 @@ impl PersistentDocument {
             })
             .borrow_mut()
     }
-    /// Element::RecalcOwnStyle, element.cc:5104-5117. The unchanged style owner
-    /// is retained unless the original AdjustElementStyle COW branch is needed.
-    pub fn AdjustStyleForDisplayLock(
+    // Element::RecalcOwnStyle, element.cc:5104-5117. The document owns
+    // activation observers and lock state. Style owns the computed value.
+    pub(crate) fn UpdateDisplayLockForStyle(
         &self,
         element: usize,
-        style: Persistent<ComputedStyle>,
+        visibility: EContentVisibility,
         has_scroller_ancestor: bool,
-    ) -> Persistent<ComputedStyle> {
-        let source = unsafe { &*style.Get() };
-        if !self.arena[element].HasDisplayLockContext()
-            && source.IsContentVisibilityVisible()
-        {
-            return style;
-        }
+    ) -> bool {
         let (old_state, old_scope) = {
             let mut context = self.EnsureDisplayLockContext(element);
             let values = (context.state, context.set_requested_state_scope);
-            if context.state != source.ContentVisibility() {
+            if context.state != visibility {
                 context.set_requested_state_scope = true;
             }
             values
         };
         let ((skips_contents, observation), _) = self.ChangeDisplayLock(element, |context, env| {
-            let observation = context.SetRequestedState(source.ContentVisibility(), env);
+            let observation = context.SetRequestedState(visibility, env);
             context.has_scroller_with_scroll_marker_group = has_scroller_ancestor;
             (
                 context.state != EContentVisibility::kVisible && context.is_locked,
@@ -520,17 +513,12 @@ impl PersistentDocument {
             )
         });
         self.QueueDisplayLockActivationObservation(element, observation);
-        if old_state != source.ContentVisibility() {
+        if old_state != visibility {
             self.ForceActiveDisplayLockScopesForElementDuringStyle(element);
             self.EnsureDisplayLockContext(element)
                 .set_requested_state_scope = old_scope;
         }
-        if skips_contents {
-            let mut builder = ComputedStyleBuilder::from_style(source);
-            builder.SetSkipsContents(true);
-            return Persistent::from_ptr(builder.TakeStyle().cast_mut());
-        }
-        style
+        skips_contents
     }
     pub fn DisplayLockContentState(
         &self,

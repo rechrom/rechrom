@@ -250,7 +250,7 @@ impl DocumentStyleEngine {
             let document = &*document_owner;
             let view = document.Query(index);
             let node = view.node;
-            let reason_dirty = node.NeedsStyleRecalc();
+            let reason_dirty = document.DirtyFlags(index).NeedsStyleRecalc();
             let element = node.Type() == DOMNodeType::kElement;
             let mut next_parent = parent_index;
             let mut none = ancestor_none;
@@ -962,11 +962,11 @@ impl DocumentStyleEngine {
                         // Element::RecalcOwnStyle (element.cc:5104-5117) updates
                         // the same canonical DisplayLockContext and adjusts its
                         // ComputedStyle owner before the source difference.
-                        let element_view = document.Query(index);
+                        let element_view = view;
                         style = {
                             let metrics = self.font_selector.TextMeasurement();
-                            element_view.AdjustControlStyle(
-                                style,
+                            super::controls::AdjustControlStyle(
+                                document, index, element_view, style,
                                 metrics.as_ref().map(|m| m as &dyn dom::persistent_document::DateTimeCustomStyleTextMetrics),
                                 media.device_pixel_ratio,
                             ).map_err(|error| match error {
@@ -979,12 +979,10 @@ impl DocumentStyleEngine {
                         // cc:22-127. Native UA class identity supplies the host;
                         // this runs before equality/diff and attachment, using
                         // the same parent and SelectType option-style owners.
-                        if let Some((
-                            select,
-                            dom::persistent_document::DOMSelectUAPartKind::MenuListInner,
-                        )) = element_view.SelectUAPart()
-                        {
-                            let select = document.Query(select);
+                        if element_view.SelectPartKind() == Some(dom::persistent_document::DOMSelectUAPartKind::MenuListInner) {
+                            let owner = document.Traverse(index, StyleRelation::SelectPartOwner)
+                                .First().expect("menu list inner has a select owner");
+                            let select = document.Query(owner);
                             let parent = select.style
                                 .and_then(|s| s.ComputedStyle())
                                 .expect("select styled before its UA inner");
@@ -1006,10 +1004,16 @@ impl DocumentStyleEngine {
                                 style = Persistent::from_ptr(custom as *mut ComputedStyle);
                             }
                         }
-                        style = element_view.AdjustStyleForDisplayLock(
-                            style,
-                            has_scroller_ancestor_with_scroll_marker_group,
-                        );
+                        let source = unsafe { &*style.Get() };
+                        if (!source.IsContentVisibilityVisible() || element_view.HasDisplayLockContext())
+                            && document.UpdateDisplayLock(
+                                index, source.ContentVisibility(), has_scroller_ancestor_with_scroll_marker_group,
+                            )
+                        {
+                            let mut builder = ComputedStyleBuilder::from_style(source);
+                            builder.SetSkipsContents(true);
+                            style = Persistent::from_ptr(builder.TakeStyle().cast_mut());
+                        }
                         drop(adjust_trace);
                         let final_style = unsafe { &*style.Get() };
                         if document_element == Some(index) {

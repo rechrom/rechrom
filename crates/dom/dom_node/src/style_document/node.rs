@@ -9,124 +9,176 @@ use style_parser::svg_length_parser::{SVGMarkerLengthInputs, SVGRegionLengthInpu
 /// Style's borrowed projection. It deliberately exposes no arena, navigation,
 /// layout slots, rare data, or general node mutation.
 #[derive(Clone, Copy)]
-pub struct StyleNode<'a>(&'a DOMNode);
+pub struct StyleNode<'a>(NodeSource<'a>);
+
+#[derive(Clone, Copy)]
+enum NodeSource<'a> {
+    Live(&'a DOMNode),
+    Stored(&'a StyleNodeData),
+}
+
+mod data;
+pub use data::StyleNodeData;
 
 impl<'a> StyleNode<'a> {
     #[inline]
     pub fn Id(self) -> u64 {
-        self.0.Id()
+        match self.0 {
+            NodeSource::Live(n) => n.Id(),
+            NodeSource::Stored(n) => n.id,
+        }
     }
     #[inline]
     pub fn Type(self) -> DOMNodeType {
-        self.0.Type()
+        match self.0 {
+            NodeSource::Live(n) => n.Type(),
+            NodeSource::Stored(n) => n.node_type,
+        }
     }
     #[inline]
     pub fn Namespace(self) -> DOMNamespace {
-        self.0.Namespace()
+        match self.0 {
+            NodeSource::Live(n) => n.Namespace(),
+            NodeSource::Stored(n) => n.namespace,
+        }
     }
     #[inline]
     pub fn TagQName(self) -> &'a foundation::QualifiedName {
-        self.0.TagQName()
+        match self.0 {
+            NodeSource::Live(n) => n.TagQName(),
+            NodeSource::Stored(n) => &n.tag,
+        }
     }
     #[inline]
     pub fn Name(self) -> &'a str {
-        self.0.Name()
+        match self.0 {
+            NodeSource::Live(n) => n.Name(),
+            NodeSource::Stored(n) => &n.name,
+        }
     }
     #[inline]
     pub fn Data(self) -> &'a str {
-        self.0.Data()
+        match self.0 {
+            NodeSource::Live(n) => n.Data(),
+            NodeSource::Stored(n) => &n.data,
+        }
     }
     #[inline]
     pub fn Attributes(self) -> &'a [DOMAttribute] {
-        self.0.Attributes()
+        match self.0 {
+            NodeSource::Live(n) => n.Attributes(),
+            NodeSource::Stored(n) => &n.attributes,
+        }
     }
     #[inline]
     pub fn AttributesWithoutUpdate(self) -> &'a [DOMAttribute] {
-        self.0.AttributesWithoutUpdate()
+        match self.0 {
+            NodeSource::Live(n) => n.AttributesWithoutUpdate(),
+            NodeSource::Stored(n) => &n.attributes,
+        }
     }
     #[inline]
     pub fn IsFinishedParsingChildren(self) -> bool {
-        self.0.IsFinishedParsingChildren()
+        match self.0 {
+            NodeSource::Live(n) => n.IsFinishedParsingChildren(),
+            NodeSource::Stored(_) => true,
+        }
     }
     #[inline]
     pub fn IsStyleElement(self) -> bool {
-        self.0.IsStyleElement()
+        match self.0 {
+            NodeSource::Live(n) => n.IsStyleElement(),
+            NodeSource::Stored(_) => {
+                self.IsElement("style", DOMNamespace::kHTML)
+                    || self.IsElement("style", DOMNamespace::kSVG)
+            }
+        }
     }
     #[inline]
     pub fn InputType(self) -> Option<DOMInputType> {
-        self.0.InputType()
+        match self.0 {
+            NodeSource::Live(n) => n.InputType(),
+            NodeSource::Stored(n) => n.input_type,
+        }
     }
     #[inline]
     pub fn VTTLanguage(self) -> foundation::AtomicString {
-        self.0.VTTLanguage()
+        match self.0 {
+            NodeSource::Live(n) => n.VTTLanguage(),
+            NodeSource::Stored(_) => Default::default(),
+        }
     }
     #[inline]
     pub fn InlineStyle(self) -> cssom::CSSInlineStyle {
-        self.0.InlineStyle()
+        match self.0 {
+            NodeSource::Live(n) => n.InlineStyle(),
+            NodeSource::Stored(n) => n.inline_style(),
+        }
     }
     #[inline]
     pub fn StyleAttributeIsDirty(self) -> bool {
-        self.0.StyleAttributeIsDirty()
+        match self.0 {
+            NodeSource::Live(n) => n.StyleAttributeIsDirty(),
+            NodeSource::Stored(_) => false,
+        }
     }
     #[inline]
     pub fn SVGMarkerLengthInputs(self) -> Arc<SVGMarkerLengthInputs> {
-        self.0.SVGMarkerLengthInputs()
+        match self.0 {
+            NodeSource::Live(n) => n.SVGMarkerLengthInputs(),
+            NodeSource::Stored(n) => n.marker_lengths(),
+        }
     }
     #[inline]
     pub fn SVGRegionLengthInputs(self) -> Option<Arc<SVGRegionLengthInputs>> {
-        self.0.SVGRegionLengthInputs()
-    }
-    #[inline]
-    pub fn NeedsStyleRecalc(self) -> bool {
-        self.0.NeedsStyleRecalc()
-    }
-    #[inline]
-    pub fn ChildNeedsStyleRecalc(self) -> bool {
-        self.0.ChildNeedsStyleRecalc()
-    }
-    #[inline]
-    pub fn IsDirtyForStyleRecalc(self) -> bool {
-        self.0.IsDirtyForStyleRecalc()
-    }
-    #[inline]
-    pub fn MarkStyleRecalc(self) {
-        self.0.MarkStyleRecalc()
-    }
-    #[inline]
-    pub fn MarkChildNeedsStyleRecalc(self) {
-        self.0.MarkChildNeedsStyleRecalc()
-    }
-    #[inline]
-    pub fn ClearStyleRecalcFlags(self) {
-        self.0.ClearStyleRecalcFlags()
+        match self.0 {
+            NodeSource::Live(n) => n.SVGRegionLengthInputs(),
+            NodeSource::Stored(n) => n.region_lengths(),
+        }
     }
     #[inline]
     pub fn FindAttribute(self, name: &str) -> Option<&'a DOMAttribute> {
-        self.0.FindAttribute(name)
+        match self.0 {
+            NodeSource::Live(n) => n.FindAttribute(name),
+            NodeSource::Stored(n) => n.attributes.iter().find(|attr| attr.local_name == name),
+        }
     }
     #[inline]
     pub fn FindAttributeWithoutUpdate(self, name: &str) -> Option<&'a DOMAttribute> {
-        self.0.FindAttributeWithoutUpdate(name)
+        match self.0 {
+            NodeSource::Live(n) => n.FindAttributeWithoutUpdate(name),
+            NodeSource::Stored(n) => n.attributes.iter().find(|attr| attr.local_name == name),
+        }
     }
     #[inline]
     pub fn AttributeValueUTF16(self, name: &str) -> Option<SharedUTF16> {
-        self.0.AttributeValueUTF16(name)
+        match self.0 {
+            NodeSource::Live(n) => n.AttributeValueUTF16(name),
+            NodeSource::Stored(n) => n.value(name).cloned(),
+        }
     }
     #[inline]
     pub fn AttributeValueUTF16Slice(self, name: &str) -> Option<&'a [u16]> {
-        self.0.AttributeValueUTF16Slice(name)
-    }
-    #[inline]
-    pub fn SynchronizeAttribute(self, name: &str) {
-        self.0.SynchronizeAttribute(name)
+        match self.0 {
+            NodeSource::Live(n) => n.AttributeValueUTF16Slice(name),
+            NodeSource::Stored(n) => n.value(name).map(AsRef::as_ref),
+        }
     }
     #[inline]
     pub fn IsHTMLElement(self, name: &str) -> bool {
-        self.0.IsHTMLElement(name)
+        match self.0 {
+            NodeSource::Live(n) => n.IsHTMLElement(name),
+            NodeSource::Stored(_) => self.IsElement(name, DOMNamespace::kHTML),
+        }
     }
     #[inline]
     pub fn IsElement(self, name: &str, ns: DOMNamespace) -> bool {
-        self.0.IsElement(name, ns)
+        match self.0 {
+            NodeSource::Live(n) => n.IsElement(name, ns),
+            NodeSource::Stored(n) => {
+                n.node_type == DOMNodeType::kElement && n.namespace == ns && n.name == name
+            }
+        }
     }
 }
 
@@ -251,7 +303,7 @@ impl<'a> StyleNodeView<'a> {
     #[inline]
     pub(super) fn from_document(document: &'a Document, index: usize) -> Self {
         Self {
-            node: StyleNode(document.Node(index)),
+            node: StyleNode(NodeSource::Live(document.Node(index))),
             style: document.ResolvedStyleFor(index),
             state: StateSource::Live(document, index),
         }
@@ -259,13 +311,13 @@ impl<'a> StyleNodeView<'a> {
 
     pub(super) fn document_node(
         context: &'a super::StyleDocumentContext,
-        node: &'a DOMNode,
+        node: &'a StyleNodeData,
         style: Option<&'a ResolvedNodeStyle>,
         count: usize,
         flags: StyleNodeFlags,
     ) -> Self {
         Self {
-            node: StyleNode(node),
+            node: StyleNode(NodeSource::Stored(node)),
             style,
             state: StateSource::Document(context, count, flags),
         }
@@ -286,29 +338,22 @@ impl<'a> StyleNodeView<'a> {
                     caches: &doc.style_caches,
                 }
             }
-            StateSource::Document(context, count, _) => context.info(self.node.0, count),
+            StateSource::Document(context, count, _) => context.info(self.node.Id(), count),
             StateSource::Stored(..) => panic!("expected the document node"),
         }
     }
 
     pub fn new(
-        node: &'a DOMNode,
+        node: &'a StyleNodeData,
         style: Option<&'a ResolvedNodeStyle>,
         flags: StyleNodeFlags,
         text: &'a [u16],
         resources: &'a ResolvedStyleResources,
     ) -> Self {
         Self {
-            node: StyleNode(node),
+            node: StyleNode(NodeSource::Stored(node)),
             style,
             state: StateSource::Stored(flags, text, resources),
-        }
-    }
-
-    /// Like the recalc bits, this dependency is monotonic during matching.
-    pub fn RecordScrollbarFontDependency(self) {
-        if let StateSource::Live(doc, index) = self.state {
-            doc.SetScrollbarPseudoElementStylesDependOnFontMetrics(index, true);
         }
     }
 
@@ -352,8 +397,11 @@ impl<'a> StyleNodeView<'a> {
     }
 
     #[inline]
-    pub fn SelectUAPart(&self) -> Option<(usize, DOMSelectUAPartKind)> {
-        self.node.0.SelectUAPart()
+    pub fn SelectPartKind(&self) -> Option<DOMSelectUAPartKind> {
+        match self.state {
+            StateSource::Live(doc, i) => doc.SelectUAPart(i).map(|(_, kind)| kind),
+            _ => None,
+        }
     }
 
     /// The popup owns the option style. Borrow only for the duration of
@@ -366,15 +414,10 @@ impl<'a> StyleNodeView<'a> {
             foundation::Persistent<layout_style::style::computed_style::ComputedStyle>,
         >,
     > {
-        Some(self.node.0.SelectOptionStyleOwner()?.borrow())
-    }
-
-    pub fn SelectSupportsBaseAppearance(&self, appearance: foundation::AppearanceValue) -> bool {
-        matches!(self.state, StateSource::Live(doc, i) if doc.SelectSupportsBaseAppearance(i, appearance))
-    }
-
-    pub fn DataListSupportsBaseAppearance(&self, appearance: foundation::AppearanceValue) -> bool {
-        matches!(self.state, StateSource::Live(doc, i) if doc.DataListSupportsBaseAppearance(i, appearance))
+        let StateSource::Live(doc, i) = self.state else {
+            return None;
+        };
+        Some(doc.Node(i).SelectOptionStyleOwner()?.borrow())
     }
 
     pub fn CachedDirectionality(&self) -> foundation::TextDirection {
@@ -562,12 +605,6 @@ impl<'a> StyleNodeView<'a> {
         match self.state {
             StateSource::Live(doc, _) => doc.AnimationPropertyFlags(self.node.Id()),
             StateSource::Stored(..) | StateSource::Document(..) => (false, false),
-        }
-    }
-
-    pub fn VisitVTTStyleSheets(self, visitor: &mut dyn FnMut(&std::rc::Rc<cssom::CSSStyleSheet>)) {
-        if let StateSource::Live(doc, i) = self.state {
-            doc.VisitVTTStyleSheets(i, visitor);
         }
     }
 

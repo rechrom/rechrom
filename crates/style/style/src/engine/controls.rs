@@ -14,14 +14,18 @@ pub(super) enum TextControlInnerElement {
 
 impl TextControlInnerElement {
     pub(super) fn ForElement(document: &dyn IStyleDocument, element: usize) -> Option<Self> {
-        if let Some(host) = document.Traverse(element, StyleRelation::TextControlInnerEditorHost).First() {
+        if let Some(host) = document
+            .Traverse(element, StyleRelation::TextControlInnerEditorHost)
+            .First()
+        {
             return Some(Self::Editor {
                 host,
                 editor: element,
             });
         }
         document
-            .Traverse(element, StyleRelation::TextControlEditingViewportHost).First()
+            .Traverse(element, StyleRelation::TextControlEditingViewportHost)
+            .First()
             .map(|host| Self::EditingViewPort { host })
     }
 
@@ -76,11 +80,16 @@ fn ApplyEditorStyle(
     // custom style installs user-modify after normal resolver adjustment, so
     // Chromium explicitly reapplies its editing-only white-space adjustment.
     AdjustStyleForEditingValues(builder);
-    builder.SetOpacity(if document.Query(element).Has(StyleNodeState::InnerEditorVisible) {
-        1.0
-    } else {
-        0.0
-    });
+    builder.SetOpacity(
+        if document
+            .Query(element)
+            .Has(StyleNodeState::InnerEditorVisible)
+        {
+            1.0
+        } else {
+            0.0
+        },
+    );
 }
 
 // cpp: text_control_inner_elements.cc:50-71. The viewport fills the free
@@ -108,4 +117,136 @@ pub fn AdjustStyleForEditingValues(builder: &mut ComputedStyleBuilder) {
         EWhiteSpace::kNowrap => builder.SetWhiteSpace(EWhiteSpace::kPre),
         _ => {}
     }
+}
+
+use dom::persistent_document::{
+    CompatibilityMode, DOMNodeType, DOMShadowRootMode, DateTimeCustomStyleError,
+    DateTimeCustomStyleTextMetrics,
+};
+use dom::style_document::{ImageFallbackPart, StyleNodeView};
+use foundation::{AtomicString, Persistent};
+use layout_style::style::{
+    computed_style::ComputedStyle,
+    html_image_fallback_helper::{self as image, ImageFallbackHostFacts},
+};
+
+// html_image_fallback_helper.cc:214-283 and image_input_type.cc:247-281.
+// Read localized alt text only when a fallback style needs rebuilding.
+fn AdjustImageStyle(
+    document: &dyn IStyleDocument,
+    index: usize,
+    view: StyleNodeView<'_>,
+    style: Persistent<ComputedStyle>,
+    part: ImageFallbackPart,
+) -> Persistent<ComputedStyle> {
+    let source = unsafe { &*style.Get() };
+    if matches!(
+        part,
+        ImageFallbackPart::Image {
+            fallback: false,
+            ..
+        }
+    ) && source.UAShadowHostData().is_null()
+    {
+        return style;
+    }
+    let quirks = document.Query(document.Root()).DocumentInfo().mode == CompatibilityMode::kQuirks;
+    let mut builder = ComputedStyleBuilder::from_style(source);
+    match part {
+        ImageFallbackPart::Image { input, fallback } => {
+            let attribute = |name| {
+                view.node
+                    .FindAttribute(name)
+                    .map(|a| AtomicString::from_str(&a.value))
+                    .unwrap_or_default()
+            };
+            let shadow = document.Traverse(index, StyleRelation::ShadowRoot).First();
+            let ua_shadow = shadow.is_some_and(|root| {
+                document.Query(root).ShadowRootMode() == Some(DOMShadowRootMode::kUserAgent)
+            });
+            let facts = ImageFallbackHostFacts {
+                quirks,
+                has_author_shadow: shadow.is_some() && !ua_shadow,
+                has_ua_shadow: ua_shadow,
+                alt_text: &view.ImageAltText(),
+                alt_attribute: &attribute("alt"),
+                src_attribute: &attribute("src"),
+            };
+            if input {
+                image::AdjustImageInputStyle(fallback, &facts, &mut builder);
+            } else {
+                image::AdjustHostStyle(&facts, &mut builder);
+            }
+        }
+        ImageFallbackPart::Container => image::AdjustAltTextContainerStyle(quirks, &mut builder),
+        ImageFallbackPart::Icon => image::AdjustAltTextImageStyle(quirks, &mut builder),
+    }
+    Persistent::from_ptr(builder.TakeStyle().cast_mut())
+}
+
+fn AppendLiteral(document: &dyn IStyleDocument, parent: usize, text: &mut Vec<u16>) {
+    for &id in document.Traverse(parent, StyleRelation::Children).AsSlice() {
+        let child = document.Query(id);
+        if child.node.Type() == DOMNodeType::kText {
+            text.extend_from_slice(child.TextUTF16());
+        } else {
+            AppendLiteral(document, id, text);
+        }
+    }
+}
+
+// DateTimeEditElement::CustomStyleForLayoutObject cc:545-576. Only literals
+// need textContent. The native field candidates are already stored as UTF-16.
+pub(super) fn AdjustControlStyle(
+    document: &dyn IStyleDocument,
+    index: usize,
+    view: StyleNodeView<'_>,
+    style: Persistent<ComputedStyle>,
+    metrics: Option<&dyn DateTimeCustomStyleTextMetrics>,
+    device_pixel_ratio: f32,
+) -> Result<Persistent<ComputedStyle>, DateTimeCustomStyleError> {
+    if let Some(part) = view.ImageFallbackPart() {
+        return Ok(AdjustImageStyle(document, index, view, style, part));
+    }
+    let Some(metrics) = metrics else {
+        return Ok(style);
+    };
+    let Some(data) = view.DateTimeStyleData() else {
+        return Ok(style);
+    };
+    let wrapper = document
+        .Traverse(document.Root(), StyleRelation::NodeId(data.wrapper_node))
+        .First()
+        .ok_or(DateTimeCustomStyleError::InvalidNativeTree)?;
+    let original = unsafe { &*style.Get() };
+    let mut width = 0f32;
+    let mut literal = Vec::new();
+    for &child in document
+        .Traverse(wrapper, StyleRelation::Children)
+        .AsSlice()
+    {
+        let node = document.Query(child).node;
+        if node.Type() != DOMNodeType::kElement {
+            continue;
+        }
+        if let Some(texts) = data.candidates.get(&node.Id()) {
+            let mut widest = 0f32;
+            for text in texts {
+                widest = widest.max(metrics.TextWidth(text, original)?);
+            }
+            width += widest + 2.0 * device_pixel_ratio;
+        } else {
+            literal.clear();
+            AppendLiteral(document, child, &mut literal);
+            width += metrics.TextWidth(&literal, original)?;
+        }
+    }
+    let mut builder = ComputedStyleBuilder::from_style(original);
+    if original.IsHorizontalWritingMode() {
+        builder.SetWidth(&foundation::Length::Fixed(width.ceil()));
+    } else {
+        builder.SetHeight(&foundation::Length::Fixed(width.ceil()));
+    }
+    builder.SetCustomStyleCallbackDependsOnFont();
+    Ok(Persistent::from_ptr(builder.TakeStyle().cast_mut()))
 }

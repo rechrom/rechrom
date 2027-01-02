@@ -1234,7 +1234,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
         // already invalidate their exposed TreeScopes above.
         let mut svg_instance_dependents = 0;
         if !all_dirty {
-            for index in document.Query(document.Root()).SVGInstances() {
+            for index in document.Traverse(document.Root(), StyleRelation::SVGInstances).Iter() {
                 if ConnectedElement(document, index)
                     && document
                         .Traverse(index, StyleRelation::CorrespondingSVGElement).First()

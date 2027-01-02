@@ -430,15 +430,9 @@ impl PersistentDocument {
         select: usize,
         appearance: foundation::AppearanceValue,
     ) -> bool {
-        use foundation::AppearanceValue;
-        match appearance {
-            AppearanceValue::kBaseSelect => (),
-            AppearanceValue::kBase if self.style_settings.select_source_features.appearance_base => (),
-            _ => return false,
-        }
-        self.style_settings.select_source_features
-            .customizable_select_multiple_popup
-            || !(self.SelectUsesMenuList(select) && self.SelectIsMultiple(select))
+        self.style_settings.select_source_features.SupportsSelectAppearance(
+            appearance, self.SelectUsesMenuList(select) && self.SelectIsMultiple(select),
+        )
     }
 
     /// Element::MayBeImplicitAnchor (element_rare_data_vector.h).

@@ -42,11 +42,11 @@ impl StyleDocumentContext {
         super::StyleSheetCollection::new(root, self)
     }
 
-    pub(super) fn info(&self, node: &DOMNode, node_count: usize) -> super::StyleDocumentInfo<'_> {
+    pub(super) fn info(&self, id: u64, node_count: usize) -> super::StyleDocumentInfo<'_> {
         super::StyleDocumentInfo {
             handle: crate::Node {
                 arena_id: self.arena,
-                node_id: node.Id(),
+                node_id: id,
             },
             node_count,
             mode: CompatibilityMode::kNoQuirks,
@@ -67,7 +67,7 @@ impl StyleDocumentContext {
         &'a self,
         index: usize,
         node_count: usize,
-        node: &'a DOMNode,
+        node: &'a super::StyleNodeData,
         style: Option<&'a ResolvedNodeStyle>,
         mut flags: super::StyleNodeFlags,
         text: &'a [u16],

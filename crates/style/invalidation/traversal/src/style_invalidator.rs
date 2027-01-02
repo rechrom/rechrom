@@ -131,7 +131,7 @@ impl<'a> StyleInvalidator<'a> {
         trace.set("has_root", root_element.is_some() as u8 as f64);
         let document_node = document.Root();
         let mut siblings = SiblingData::default();
-        let document_flags = document.Query(document_node).node;
+        let document_flags = document.DirtyFlags(document_node);
         if document_flags.NeedsStyleInvalidation() {
             debug_assert!(root_element == document.DocumentElement());
             self.PushInvalidationSetsForContainerNode(document_node, &mut siblings, document);
@@ -149,7 +149,7 @@ impl<'a> StyleInvalidator<'a> {
             }
             let mut ancestor = Some(root);
             while let Some(node) = ancestor {
-                document.Query(node).node.ClearChildNeedsStyleInvalidation();
+                document.DirtyFlags(node).ClearChildNeedsStyleInvalidation();
                 ancestor = ParentOrShadowHostNode(document, node);
             }
         }
@@ -257,7 +257,7 @@ impl<'a> StyleInvalidator<'a> {
                 siblings.PushInvalidationSet(set);
             }
         }
-        if document.Query(node).node.GetStyleChangeType() == StyleChangeType::SubtreeStyleChange {
+        if document.DirtyFlags(node).GetStyleChangeType() == StyleChangeType::SubtreeStyleChange {
             return;
         }
         for set in &descendant_sets {
@@ -296,7 +296,7 @@ impl<'a> StyleInvalidator<'a> {
         let Some(root) = document.Traverse(element, StyleRelation::ShadowRoot).First() else {
             return;
         };
-        let flags = document.Query(root).node;
+        let flags = document.DirtyFlags(root);
         if !self.TreeBoundaryCrossing()
             && !flags.ChildNeedsStyleInvalidation()
             && !flags.NeedsStyleInvalidation()
@@ -352,7 +352,7 @@ impl<'a> StyleInvalidator<'a> {
         document: &StyleDocument,
     ) {
         let view = document.Query(element);
-        let flags = view.node;
+        let flags = document.DirtyFlags(element);
         siblings.Advance();
         let checkpoint = self.Checkpoint();
         if !self.WholeSubtreeInvalid() {
@@ -385,7 +385,7 @@ impl<'a> StyleInvalidator<'a> {
     // cpp: style_invalidator.cc:331-347
     fn InvalidateSlotDistributedElements(&self, slot: usize, document: &StyleDocument) {
         for &node in document.Traverse(slot, StyleRelation::FlattenedAssignedNodes).AsSlice() {
-            if document.Query(node).node.GetStyleChangeType() != StyleChangeType::NoStyleChange
+            if document.DirtyFlags(node).GetStyleChangeType() != StyleChangeType::NoStyleChange
                 || !IsElementNode(document, node)
             {
                 continue;

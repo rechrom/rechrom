@@ -7,35 +7,16 @@ pub(super) struct HTMLDataListElementData {
     active_option: Option<usize>,
 }
 impl PersistentDocument {
-    // Element::ShouldStoreComputedStyle cc:10526-10558. This source cache is
-    // set while Style still holds the picker owner, before display:none drops
-    // it. It is a scalar Cell on that same native select, not a style copy.
-    pub fn SelectPickerShouldStoreComputedStyle(
-        &self,
-        node: usize,
-        style: &layout_style::style::computed_style::ComputedStyle,
-    ) -> Option<bool> {
-        let (select, part) = self.SelectUAPart(node)?;
-        if part != super::html_select_owner::DOMSelectUAPartKind::Picker {
-            return None;
-        }
-        let host_style = self.ResolvedStyleFor(select)?.ComputedStyle()?;
-        let is_base = self.SelectSupportsBaseAppearance(select, style.EffectiveAppearance())
-            && self.SelectSupportsBaseAppearance(select, host_style.EffectiveAppearance());
+    // Element::ShouldStoreComputedStyle cc:10526-10558. Remember the picker
+    // appearance even if display:none causes its style to be discarded.
+    pub(crate) fn RecordPickerAppearance(&self, select: usize, is_base: bool) {
         self.SetSelectCachedBasePickerAppearance(select, is_base);
         if is_base {
             self.CountUse(crate::use_counter::WebFeature::kSelectElementPickerAppearanceBaseSelect);
         }
-        Some(!is_base)
     }
-    pub fn DataListSupportsBaseAppearance(
-        &self,
-        node: usize,
-        appearance: foundation::AppearanceValue,
-    ) -> bool {
-        self.style_settings.select_source_features.customizable_combobox
-            && matches!(self.arena[node].class, C::HTMLDataListElement(_))
-            && appearance == foundation::AppearanceValue::kBase
+    pub(crate) fn IsDataListForStyle(&self, node: usize) -> bool {
+        matches!(self.arena[node].class, C::HTMLDataListElement(_))
     }
     pub fn SelectNativePopupIsVisible(&self, select: usize) -> bool {
         matches!(&self.arena[select].class, C::HTMLSelectElement(data) if data.native_popup_is_visible)

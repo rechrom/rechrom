@@ -683,8 +683,8 @@ fn style_document_distinguishes_dom_children_and_slot_assignment() {
 fn check_invalidation_batch(tree: &dyn IStyleDocument, parent: usize, child: usize) {
     use dom::persistent_document::StyleChangeType::{LocalStyleChange, SubtreeStyleChange};
     let dirty = tree.GetDirtyTraverser();
-    let child_flags = tree.Query(child).node;
-    let parent_flags = tree.Query(parent).node;
+    let child_flags = tree.DirtyFlags(child);
+    let parent_flags = tree.DirtyFlags(parent);
     child_flags.MarkStyleRecalc();
     dirty.SetNeedsStyleInvalidation(child);
     assert!(child_flags.NeedsStyleInvalidation());
@@ -728,23 +728,52 @@ fn invalidation_uses_node_flags_and_preserves_unvisited_targets() {
 }
 
 #[test]
+fn style_document_traverses_sparse_registries_from_root() {
+    use crate::embedder::{IStyleDocument, StyleRelation::*};
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML(
+        "<button id=focus></button><svg><g id=original></g><g id=instance></g></svg>",
+    );
+    let focus = node(&owner, "focus");
+    let original = node(&owner, "original");
+    let instance = node(&owner, "instance");
+    owner.GetDocumentMut().StoreElementFocused(focus, true);
+    owner.GetDocumentMut().SetCorrespondingSVGElement(instance, Some(original));
+    let doc: &dyn IStyleDocument = owner.GetDocument();
+    for (edge, expected) in [(FocusedElements, focus), (SVGInstances, instance)] {
+        let ids = doc.Traverse(doc.Root(), edge);
+        assert_eq!(ids.First(), Some(expected));
+        assert!(ids.Iter().eq([expected]));
+        assert_eq!(ids.AsSlice(), &[expected]);
+        assert_eq!(doc.Traverse(expected, edge).First(), None);
+    }
+}
+
+#[test]
 fn standalone_host_recalculates_without_a_browser_document() {
     use crate::embedder::{
         IStyleDocument,
         StyleDocumentContext, StyleNodeFlags, StyleNodeState, StyleNodeView, StyleNodes,
         StyleRelation, StyleSheetCollection,
     };
-    use dom::persistent_document::DOMNode;
+    use crate::embedder::StyleNodeData;
 
     // The host owns a linear tree. Detached nodes have no parent or child
     // links, so descendant matching must follow the host's Traverse edges.
     struct Tree {
         context: StyleDocumentContext,
-        nodes: Vec<DOMNode>,
+        nodes: Vec<StyleNodeData>,
+        scrollbar_dependencies: std::collections::HashSet<usize>,
         subject: StyleNodeFlags,
         styles: Vec<Option<ResolvedNodeStyle>>,
     }
     impl IStyleDocument for Tree {
+        fn DirtyFlags(&self, i: usize) -> &dom::style_document::StyleDirtyFlags {
+            &self.nodes[i].dirty
+        }
+        fn RecordScrollbarFontDependency(&mut self, i: usize) {
+            self.scrollbar_dependencies.insert(i);
+        }
         fn GetDirtyTraverser(&self) -> dom::style_document::StyleDirtyTraverser<'_> {
             self.context.changes.DirtyTraverser(self)
         }
@@ -811,12 +840,21 @@ fn standalone_host_recalculates_without_a_browser_document() {
             } else {
                 (DOMNodeType::kElement, DOMNamespace::kHTML)
             };
-            DOMNode::ForStyle(10 + i as u64, kind, ns, name.into(), String::new(), vec![])
+            let mut attrs = Vec::new();
+            if i == 3 {
+                attrs.push(DOMAttribute {
+                    local_name: "class".into(),
+                    value: "target".into(),
+                    ..Default::default()
+                });
+            }
+            StyleNodeData::new(10 + i as u64, kind, ns, name.into(), String::new(), attrs)
         })
         .collect();
     let mut tree = Tree {
         context: Default::default(),
         nodes,
+        scrollbar_dependencies: Default::default(),
         subject: StyleNodeFlags::default(),
         styles: (0..4).map(|_| None).collect(),
     };
@@ -831,14 +869,17 @@ fn standalone_host_recalculates_without_a_browser_document() {
         assert_eq!(root.CollectionMembershipKey(), None);
         assert_eq!(root.SelectorFilterKey(), None);
         assert_eq!(owner.FindNodeById(owner.Query(3).node.Id()), Some(3));
+        let class = owner.Query(3).node.AttributeValueUTF16Slice("class").unwrap();
+        assert!(class.iter().copied().eq("target".encode_utf16()));
+        assert_eq!(std::mem::size_of_val(owner.DirtyFlags(3)), 1);
         assert_eq!(owner.FindNodeById(u64::MAX), None);
-        assert_eq!(owner.Query(owner.Root()).FocusedElements().next(), None);
-        assert_eq!(owner.Query(owner.Root()).SVGInstances().next(), None);
+        assert_eq!(owner.Traverse(owner.Root(), StyleRelation::FocusedElements).First(), None);
+        assert_eq!(owner.Traverse(owner.Root(), StyleRelation::SVGInstances).First(), None);
         assert!(std::ptr::eq(root.settings, &tree.context.settings));
     }
     check_invalidation_batch(&tree, 2, 3);
     let sheet = crate::ParseCSSIn(
-        "body > div { width: 19px } div:hover { width: 27px }",
+        "body > div.target { width: 19px } body > div.target:hover { width: 27px }",
         tree.StyleSheets().Allocators(),
     );
     tree.SetStyleSheet(StyleSheetUpdate::Parsed(vec![sheet]));
@@ -898,7 +939,7 @@ fn standalone_host_recalculates_without_a_browser_document() {
     assert_eq!(collections.0.get(), 1);
     source.borrow_mut().subject.Set(StyleNodeState::Hover, false);
     let sheet = crate::ParseCSSIn(
-        "body > div { width: 31px }",
+        "body > div.target { width: 31px }",
         source.borrow().StyleSheets().Allocators(),
     );
     source.borrow_mut().SetStyleSheet(StyleSheetUpdate::Parsed(vec![sheet]));
@@ -934,7 +975,7 @@ fn style_document_font_invalidation_marks_only_dependent_elements() {
     let root = tree.Root();
     let dependent = tree.Traverse(root, StyleRelation::FirstWithId("dependent")).First().unwrap();
     let independent = tree.Traverse(root, StyleRelation::FirstWithId("independent")).First().unwrap();
-    tree.Query(dependent).RecordScrollbarFontDependency();
+    tree.RecordScrollbarFontDependency(dependent);
     tree.InvalidateStyle(StyleInvalidationScope::FontMetrics);
     let dirty = tree.GetDirtyTraverser();
     assert!(!dirty.GlobalInputsChanged());
@@ -1010,11 +1051,12 @@ fn recalc_flags_skip_clean_siblings_and_survive_an_interrupted_pass() {
     let target = node(&owner, "target");
     let parent = node(&owner, "parent");
     let other = node(&owner, "other");
-    let document = owner.GetDocument();
+    let document: &dyn IStyleDocument = owner.GetDocument();
+    let count = document.Query(document.Root()).DocumentInfo().node_count;
     let root = StyleRecalcRoot::new(document, [target].into_iter().collect());
-    assert!(document.Node(target).NeedsStyleRecalc());
-    assert!(document.Node(parent).ChildNeedsStyleRecalc());
-    assert!(!document.Node(other).IsDirtyForStyleRecalc());
+    assert!(document.DirtyFlags(target).NeedsStyleRecalc());
+    assert!(document.DirtyFlags(parent).ChildNeedsStyleRecalc());
+    assert!(!document.DirtyFlags(other).IsDirtyForStyleRecalc());
     let entry = root.Root().unwrap();
     let mut walk = RecalcWalk::new(
         &StyleRecalcEngine, document, entry, document.FlatTreeParentElement(entry), false,
@@ -1026,7 +1068,7 @@ fn recalc_flags_skip_clean_siblings_and_survive_an_interrupted_pass() {
     }
     assert_eq!(visited, [target]);
     assert_eq!(walk.children_probed, 0);
-    assert!((0..document.NodeCount()).all(|i| !document.Node(i).IsDirtyForStyleRecalc()));
+    assert!((0..count).all(|i| !document.DirtyFlags(i).IsDirtyForStyleRecalc()));
 
     let root = StyleRecalcRoot::new(document, [target, other].into_iter().collect());
     let entry = root.Root().unwrap();
@@ -1038,5 +1080,5 @@ fn recalc_flags_skip_clean_siblings_and_survive_an_interrupted_pass() {
         walk.RecalcDescendantStyles(document, index, RecalcParent::default());
     }
     root.Abort(document);
-    assert!((0..document.NodeCount()).all(|i| !document.Node(i).IsDirtyForStyleRecalc()));
+    assert!((0..count).all(|i| !document.DirtyFlags(i).IsDirtyForStyleRecalc()));
 }

@@ -42,13 +42,13 @@ impl StyleRecalcRoot {
     }
 
     fn Mark(&mut self, document: &dyn IStyleDocument, index: usize) {
-        let node = document.Query(index).node;
+        let node = document.DirtyFlags(index);
         let above_root = node.ChildNeedsStyleRecalc();
         self.marked += usize::from(!node.IsDirtyForStyleRecalc());
         node.MarkStyleRecalc();
         let mut ancestor = parent(document, index);
         while let Some(i) = ancestor {
-            let parent_node = document.Query(i).node;
+            let parent_node = document.DirtyFlags(i);
             let marked = parent_node.IsDirtyForStyleRecalc();
             parent_node.MarkChildNeedsStyleRecalc();
             if marked {
@@ -88,7 +88,7 @@ impl StyleRecalcRoot {
     pub fn ClearAncestors(document: &dyn IStyleDocument, entry: usize) {
         let mut next = parent(document, entry);
         while let Some(i) = next {
-            document.Query(i).node.ClearStyleRecalcFlags();
+            document.DirtyFlags(i).ClearStyleRecalcFlags();
             next = parent(document, i);
         }
     }
@@ -99,7 +99,7 @@ impl StyleRecalcRoot {
         for &target in &self.targets {
             let mut next = Some(target);
             while let Some(i) = next {
-                let node = document.Query(i).node;
+                let node = document.DirtyFlags(i);
                 if !node.IsDirtyForStyleRecalc() {
                     break;
                 }

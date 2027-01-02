@@ -51,14 +51,19 @@ let style = document.Query(body).style.unwrap().ComputedStyle().unwrap();
 assert_eq!(style.Width().Pixels(), 42.0);
 ```
 
-The full browser pass and a standalone tree implement the same ten methods.
+The browser and standalone trees use one `IStyleDocument` contract. Two
+updates have defaults for trees without native pickers or display locks.
 
 | Method | Meaning during a pass |
 |---|---|
 | `Root()` | Get the document node index. |
-| `Traverse(index, relation)` | Follow an edge to one or more indices. Use `First()` or `AsSlice()`. |
+| `Traverse(index, relation)` | Follow edges to indices with `First()`, `Iter()` or `AsSlice()`. |
 | `Query(index)` | Borrow node facts and previous style. Query the root for document metadata. |
 | `GetDirtyTraverser()` | Iterate direct targets or borrowed notifications and inspect the sheet revision. |
+| `DirtyFlags(index)` | Borrow the node’s single byte of style flags to inspect, mark or clear work. |
+| `RecordScrollbarFontDependency(index)` | Track elements whose scrollbars depend on fonts. |
+| `RecordPickerAppearance(select, is_base)` | Record the matched picker appearance on a native select. |
+| `UpdateDisplayLock(index, visibility, has_scroller)` | Update the host’s lock and report whether it skips contents. |
 | `InvalidateStyle(scope)` | Schedule global or font-dependent work after an environment change. |
 | `SetUserActionTargets(hover, active)` | Synchronize the document’s hover and active chains before matching. |
 | `StyleSheets()` | Borrow the stylesheet collection. Enumerate active sheets on a cache miss. |
@@ -86,13 +91,28 @@ The browser uses its existing tree-scope index.
 `StyleSheets().ParserEnvironment()` borrows the policy, URL data, use counter
 and execution lifetime. `Query(index).Image(url)` borrows the image request
 and metadata in one lookup. `Resources()` reads the node’s SVG lengths.
-Scrollbar matching marks a font dependency on the queried node so later
-font changes can select just the affected elements.
+Scrollbar matching records font dependencies through the document after
+releasing the node borrow. Style computes image fallback adjustments and
+date field widths using borrowed facts and the injected text metrics.
+
+Use `Iter()` to borrow the focused element and SVG instance registries.
+Requesting `AsSlice()` on these sparse edges materializes a list of indices.
+The same call on ordinary children borrows the existing slice.
+
+```rust
+use dom::persistent_document::DOMNodeType;
+
+let focused = document.Traverse(document.Root(), StyleRelation::FocusedElements);
+for index in focused.Iter() {
+    let node = document.Query(index).node;
+    assert_eq!(node.Type(), DOMNodeType::kElement);
+}
+```
 
 `ComputedStyleChange::Retain` completes element recalc even if the style
-compares equal. The browser synchronizes display locks and overscroll
-membership as it publishes the element. An on-demand ensure skips overscroll
-membership changes. If publication returns a generated parent, the resolver
+compares equal. Style synchronizes display locks through `UpdateDisplayLock`
+during recalc. The browser updates overscroll membership at publication.
+An on-demand ensure skips overscroll membership changes. If publication returns a generated parent, the resolver
 computes its style after releasing the element borrow and publishes it with
 `ComputedStyleChange::OverscrollParent`.
 
@@ -107,7 +127,8 @@ Return `self.context.StyleSheets(self.Root())` for reads and pass writes to
 `self.context.UpdateSheets(update)`. When only full invalidation is available,
 both invalidation scopes can call `self.context.InvalidateAllStyles()`.
 
-Use `DOMNode::ForStyle` to construct detached nodes. The single-scope
+Build selector facts with `StyleNodeData::new`. Return a reference to
+`nodes[index].dirty` from `DirtyFlags`. The single-scope
 adapter covers ordinary HTML trees. Shadow distribution, native controls
 and resource loading require the browser owner. See the
 [standalone host test](style/src/engine/selector_test.rs) for construction,
@@ -116,8 +137,8 @@ selector matching, publication and sheet cache reuse.
 ### Node state
 
 [`StyleNodeView`](../dom/dom_node/src/style_document/node.rs) borrows the
-tag, namespace, attributes, text, inline declarations, recalc bits and
-the existing style. It gives Style no access to layout slots or arbitrary
+tag, namespace, attributes, text, inline declarations and the existing style.
+Reads may populate lazy caches. Dirty flags have a separate access path. It gives Style no access to layout slots or arbitrary
 DOM mutations. Tree relationships, including the owner of an option and
 the host of a text editor, go through `Traverse`.
 

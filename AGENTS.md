@@ -749,7 +749,13 @@ Count the data and behavior accessible through returned values when
 reviewing dependencies. Keep document-specific effects inside the host.
 Use the borrowed [style node view](crates/dom/dom_node/src/style_document/node.rs)
 for selector facts. Read live states on demand. Route node relationships
-through `Traverse`, including control owners and UA shadow parts.
+through `Traverse`, including control owners, UA shadow parts, focused
+elements and SVG instances. Use `Iter()` for sparse registries.
+Keep `Query` read-only for style state. Access per-node recalc bits through
+`DirtyFlags`. Publish scrollbar font dependencies, picker appearance and
+display lock transitions through explicit document methods. Compute
+control styles in Style using facts borrowed from the host. Standalone
+hosts can supply `StyleNodeData` without allocating DOM nodes.
 Keep native arena access in the host implementations. Iterate
 `GetDirtyTraverser()` directly for both incremental and full traversal.
 Use `DrainStyleChanges()` for the sparse recalc queue. Leave unvisited

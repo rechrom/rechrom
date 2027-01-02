@@ -136,7 +136,7 @@ impl DocumentStyleEngine {
         };
         // custom_scrollbar.cc:159-163.
         if scrollbar.is_some() && unsafe { &*style.Get() }.DependsOnFontMetrics() {
-            document_owner.Query(element).RecordScrollbarFontDependency();
+            document_owner.RecordScrollbarFontDependency(element);
         }
         trace.set("resolved", 1.0);
         Ok(Some(style))

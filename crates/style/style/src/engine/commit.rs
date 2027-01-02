@@ -73,9 +73,23 @@ pub(super) fn ShouldStoreComputedStyle(
         return true;
     }
     let view = document.Query(index);
-    if view.SelectPickerShouldStoreComputedStyle(style)
-        || view.DataListSupportsBaseAppearance(style.EffectiveAppearance())
-    {
+    // Element::ShouldStoreComputedStyle cc:10526-10558. Cache picker
+    // appearance before display:none discards the style.
+    if view.SelectPartKind() == Some(dom::persistent_document::DOMSelectUAPartKind::Picker) {
+        if let Some(select) = document.Traverse(index, StyleRelation::SelectPartOwner).First() {
+            if let Some(host) = document.Query(select).style.and_then(|s| s.ComputedStyle()) {
+                let supports = |appearance| crate::resolver::document_cascade::SupportsBaseAppearance(
+                    document, select, appearance,
+                );
+                let base = supports(style.EffectiveAppearance()) && supports(host.EffectiveAppearance());
+                document.RecordPickerAppearance(select, base);
+                return !base;
+            }
+        }
+    }
+    if view.IsDataList() && crate::resolver::document_cascade::SupportsBaseAppearance(
+        document, index, style.EffectiveAppearance(),
+    ) {
         return true;
     }
     let node = view.node;

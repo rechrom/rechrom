@@ -42,35 +42,41 @@ const RECALC_SELF: u8 = 1 << 4;
 const RECALC_CHILD: u8 = 1 << 5;
 const RECALC_MASK: u8 = RECALC_SELF | RECALC_CHILD;
 
-impl super::DOMNode {
+/// The one canonical byte on a native node or an embedder's record.
+/// Scheduling and traversal share the byte but consume separate bit ranges.
+#[derive(Default, Debug, Clone)]
+#[repr(transparent)]
+pub struct StyleDirtyFlags(std::cell::Cell<u8>);
+
+impl StyleDirtyFlags {
     #[inline]
     pub fn MarkStyleRecalc(&self) {
-        self.style_flags.set(self.style_flags.get() | RECALC_SELF);
+        self.0.set(self.0.get() | RECALC_SELF);
     }
 
     #[inline]
     pub fn MarkChildNeedsStyleRecalc(&self) {
-        self.style_flags.set(self.style_flags.get() | RECALC_CHILD);
+        self.0.set(self.0.get() | RECALC_CHILD);
     }
 
     #[inline]
     pub fn NeedsStyleRecalc(&self) -> bool {
-        self.style_flags.get() & RECALC_SELF != 0
+        self.0.get() & RECALC_SELF != 0
     }
 
     #[inline]
     pub fn ChildNeedsStyleRecalc(&self) -> bool {
-        self.style_flags.get() & RECALC_CHILD != 0
+        self.0.get() & RECALC_CHILD != 0
     }
 
     #[inline]
     pub fn IsDirtyForStyleRecalc(&self) -> bool {
-        self.style_flags.get() & RECALC_MASK != 0
+        self.0.get() & RECALC_MASK != 0
     }
 
     #[inline]
     pub fn ClearStyleRecalcFlags(&self) {
-        self.style_flags.set(self.style_flags.get() & !RECALC_MASK);
+        self.0.set(self.0.get() & !RECALC_MASK);
     }
 }
 
@@ -85,40 +91,35 @@ impl StyleChangeType {
     }
 }
 
-impl super::DOMNode {
+impl StyleDirtyFlags {
     #[inline]
-    pub(crate) fn StyleChangeType(&self) -> StyleChangeType {
-        StyleChangeType::FromFlags(self.style_flags.get())
+    pub fn GetStyleChangeType(&self) -> StyleChangeType {
+        StyleChangeType::FromFlags(self.0.get())
     }
 
     #[inline]
-    pub(crate) fn NeedsStyleInvalidation(&self) -> bool {
-        self.style_flags.get() & NEEDS_STYLE_INVALIDATION != 0
+    pub fn NeedsStyleInvalidation(&self) -> bool {
+        self.0.get() & NEEDS_STYLE_INVALIDATION != 0
     }
 
     #[inline]
-    pub(crate) fn ChildNeedsStyleInvalidation(&self) -> bool {
-        self.style_flags.get() & CHILD_NEEDS_STYLE_INVALIDATION != 0
+    pub fn ChildNeedsStyleInvalidation(&self) -> bool {
+        self.0.get() & CHILD_NEEDS_STYLE_INVALIDATION != 0
     }
 
     #[inline]
-    pub(crate) fn ClearNeedsStyleInvalidation(&self) {
-        self.style_flags
-            .set(self.style_flags.get() & !NEEDS_STYLE_INVALIDATION);
+    pub fn ClearNeedsStyleInvalidation(&self) {
+        self.0.set(self.0.get() & !NEEDS_STYLE_INVALIDATION);
     }
 
     #[inline]
-    pub(crate) fn ClearChildNeedsStyleInvalidation(&self) {
-        self.style_flags
-            .set(self.style_flags.get() & !CHILD_NEEDS_STYLE_INVALIDATION);
+    pub fn ClearChildNeedsStyleInvalidation(&self) {
+        self.0.set(self.0.get() & !CHILD_NEEDS_STYLE_INVALIDATION);
     }
 
     #[inline]
     pub(crate) fn TakeStyleChange(&self) -> StyleChangeType {
-        StyleChangeType::FromFlags(
-            self.style_flags
-                .replace(self.style_flags.get() & RECALC_MASK),
-        )
+        StyleChangeType::FromFlags(self.0.replace(self.0.get() & RECALC_MASK))
     }
 
     #[inline]
@@ -133,7 +134,7 @@ impl super::DOMNode {
         } else {
             NEEDS_STYLE_INVALIDATION
         };
-        self.SetNodeStyleFlags(state, index, self.style_flags.get() | flag);
+        self.SetNodeStyleFlags(state, index, self.0.get() | flag);
     }
 
     #[inline]
@@ -143,7 +144,7 @@ impl super::DOMNode {
         index: usize,
         change: StyleChangeType,
     ) {
-        let flags = self.style_flags.get();
+        let flags = self.0.get();
         if change > StyleChangeType::FromFlags(flags) {
             self.SetNodeStyleFlags(state, index, (flags & !STYLE_CHANGE_MASK) | change as u8);
         }
@@ -151,17 +152,17 @@ impl super::DOMNode {
 
     #[inline]
     fn SetNodeStyleFlags(&self, state: &crate::style_state::StyleState, index: usize, flags: u8) {
-        if self.style_flags.get() & !RECALC_MASK == 0 && flags & !RECALC_MASK != 0 {
+        if self.0.get() & !RECALC_MASK == 0 && flags & !RECALC_MASK != 0 {
             state.style_flag_nodes.borrow_mut().push(index);
         }
-        self.style_flags.set(flags);
+        self.0.set(flags);
     }
 }
 
 // DOM callers and injected style documents share the same node bits.
 impl PersistentDocument {
     pub fn GetStyleChangeType(&self, node: usize) -> StyleChangeType {
-        self.arena[node].StyleChangeType()
+        self.arena[node].style_flags.GetStyleChangeType()
     }
     pub fn NeedsStyleRecalc(&self, node: usize) -> bool {
         self.GetStyleChangeType(node) != StyleChangeType::NoStyleChange
@@ -170,9 +171,9 @@ impl PersistentDocument {
         self.GetDirtyTraverser().SetNeedsStyleRecalc(node, change);
     }
     pub fn NeedsStyleInvalidation(&self, node: usize) -> bool {
-        self.arena[node].NeedsStyleInvalidation()
+        self.arena[node].style_flags.NeedsStyleInvalidation()
     }
     pub fn ChildNeedsStyleInvalidation(&self, node: usize) -> bool {
-        self.arena[node].ChildNeedsStyleInvalidation()
+        self.arena[node].style_flags.ChildNeedsStyleInvalidation()
     }
 }

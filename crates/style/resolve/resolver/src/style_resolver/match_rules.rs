@@ -828,7 +828,7 @@ impl<'d> StyleResolver<'d, '_> {
         let mut group_index = 0;
         let mut group = RuleSetGroup::new(group_index);
         group_index += 1;
-        self.document.Query(text_track).VisitVTTStyleSheets(
+        self.document.StyleSheets().VisitVTTStyleSheets(text_track,
             &mut |style: &Rc<cssom::CSSStyleSheet>| {
                 if !started {
                     collector.ClearMatchedRules();

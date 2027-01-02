@@ -45,7 +45,7 @@ impl<'a> RecalcWalk<'a> {
         let mut ancestor = style_parent;
         while let Some(i) = ancestor {
             let view = document.Query(i);
-            view.node.ClearStyleRecalcFlags();
+            document.DirtyFlags(i).ClearStyleRecalcFlags();
             if let Some(resolved) = view.style {
                 // A hidden SVG container still generates its own box.
                 parent.ancestor_none |= !resolved.own_generates_box && !resolved.own_display_contents;
@@ -83,8 +83,9 @@ impl<'a> RecalcWalk<'a> {
     ) {
         let view = document.Query(index);
         let node = view.node;
-        let marked = node.Type() != DOMNodeType::kElement || node.ChildNeedsStyleRecalc();
-        node.ClearStyleRecalcFlags();
+        let flags = document.DirtyFlags(index);
+        let marked = node.Type() != DOMNodeType::kElement || flags.ChildNeedsStyleRecalc();
+        flags.ClearStyleRecalcFlags();
         let children = document.Traverse(index, StyleRelation::Children);
         let children = children.AsSlice();
         if node.Type() == DOMNodeType::kElement {
@@ -164,7 +165,7 @@ impl<'a> RecalcWalk<'a> {
             }
             self.children_probed += 1;
             if traversal != RecalcTraversal::Marked
-                || document.Query(child).node.IsDirtyForStyleRecalc()
+                || document.DirtyFlags(child).IsDirtyForStyleRecalc()
             {
                 self.stack.push((child, change));
             }

@@ -43,8 +43,7 @@ mod date_time_custom_style;
 mod date_time_edit;
 pub use date_time_edit::{DateTimeEditFieldValues, DateTimeEditLocale, SetDefaultDateTimeEditLocale};
 pub use date_time_custom_style::{
-    DateTimeCustomStyleError, DateTimeCustomStyleTextMetrics, DateTimeEditCustomStyle,
-    DateTimeStyleChild,
+    DateTimeCustomStyleError, DateTimeCustomStyleTextMetrics, DateTimeStyleData,
 };
 
 mod user_action_elements;
@@ -171,7 +170,7 @@ pub use editable_facts::DOMEditableFacts;
 
 mod node_child_removal_tracker;
 mod node_style_flags;
-pub use node_style_flags::StyleChangeType;
+pub use node_style_flags::{StyleChangeType, StyleDirtyFlags};
 pub use node_child_removal_tracker::NodeChildRemovalTracker;
 use user_action_elements::UserActionElements;
 pub use user_action_elements::UserActionStateUpdate;
@@ -300,7 +299,7 @@ pub enum DOMAutofillState {
 }
 
 impl DOMInputType {
-    fn FromTypeAttribute(value: Option<&str>) -> Self {
+    pub(crate) fn FromTypeAttribute(value: Option<&str>) -> Self {
         match value.unwrap_or("").to_ascii_lowercase().as_str() {
             "button" => Self::kButton,
             "color" => Self::kColor,
@@ -470,7 +469,7 @@ impl DOMAttributeUTF16 {
         (&self.name).into()
     }
 
-    fn new(
+    pub(crate) fn new(
         attribute: &DOMAttribute,
         name: Option<&foundation::QualifiedName>,
         value: Option<&[u16]>,
@@ -675,7 +674,7 @@ struct ElementStyleSlot {
     // Only nodes with nonempty style resources need an owned record.
     resources: Option<Box<ResolvedStyleResources>>,
     // cpp: NodeRareData's scrollbar_pseudo_element_styles_depend_on_font_metrics.
-    scrollbar_pseudo_element_styles_depend_on_font_metrics: std::cell::Cell<bool>,
+    scrollbar_pseudo_element_styles_depend_on_font_metrics: bool,
 }
 
 impl ElementStyleSlot {
@@ -766,7 +765,7 @@ pub struct DOMNode {
     html_image_is_lcp_element: Cell<bool>,
     // Node::node_flags_ StyleChangeType and (Child)NeedsStyleInvalidation
     // bits (node.h:640-646,744-765); see node_style_flags.rs.
-    style_flags: Cell<u8>,
+    pub(crate) style_flags: StyleDirtyFlags,
     inline_style: RefCell<Option<cssom::CSSInlineStyle>>,
     // ElementData::style_attribute_is_dirty_ (core/dom/element_data.h,
     // element.cc SetInlineStyleNeedsSync at
@@ -827,6 +826,24 @@ impl std::fmt::Debug for DOMNode {
     }
 }
 
+pub(crate) fn ElementQualifiedName(namespace: DOMNamespace, name: &str) -> foundation::QualifiedName {
+    let namespace_uri = match namespace {
+        DOMNamespace::kHTML => "http://www.w3.org/1999/xhtml",
+        DOMNamespace::kSVG => "http://www.w3.org/2000/svg",
+        DOMNamespace::kMathML => "http://www.w3.org/1998/Math/MathML",
+        DOMNamespace::kNone => "",
+    };
+    foundation::QualifiedName::new(
+        foundation::AtomicString::default(),
+        foundation::AtomicString::from_str(name),
+        if namespace_uri.is_empty() {
+            foundation::AtomicString::default()
+        } else {
+            foundation::AtomicString::from_str(namespace_uri)
+        },
+    )
+}
+
 impl DOMNode {
     pub fn IsFinishedParsingChildren(&self) -> bool {
         self.is_finished_parsing_children
@@ -858,48 +875,6 @@ impl DOMNode {
             })
     }
 
-    /// Allocate a detached node for a style host with its own tree storage.
-    /// Relationships come from IStyleDocument::Traverse, never an arena pointer.
-    pub fn ForStyle(
-        id: u64,
-        node_type: DOMNodeType,
-        namespace: DOMNamespace,
-        name: String,
-        data: String,
-        attributes: Vec<DOMAttribute>,
-    ) -> Self {
-        let class = match node_type {
-            DOMNodeType::kDocument => DOMNodeClass::Document,
-            DOMNodeType::kDocumentFragment => DOMNodeClass::DocumentFragment,
-            DOMNodeType::kText => DOMNodeClass::Text,
-            DOMNodeType::kElement => DOMNodeClass::ForElement(namespace, &name),
-            _ => DOMNodeClass::Node,
-        };
-        let svg_element_kind = (namespace == DOMNamespace::kSVG)
-            .then(|| svg_element_kind::SVGElementKind::FromFactoryName(&name));
-        let allocator = MemoryAllocator::default();
-        Self::NewIn(
-            NodeKind {
-                node_type,
-                namespace,
-                class,
-                svg_element_kind,
-            },
-            id,
-            0,
-            0,
-            None,
-            name,
-            data,
-            attributes,
-            false,
-            1,
-            &allocator,
-            &allocator,
-            &allocator,
-        )
-    }
-
     fn NewIn(
         kind: NodeKind,
         id: u64,
@@ -921,21 +896,7 @@ impl DOMNode {
             class,
             svg_element_kind,
         } = kind;
-        let namespace_uri = match namespace {
-            DOMNamespace::kHTML => "http://www.w3.org/1999/xhtml",
-            DOMNamespace::kSVG => "http://www.w3.org/2000/svg",
-            DOMNamespace::kMathML => "http://www.w3.org/1998/Math/MathML",
-            DOMNamespace::kNone => "",
-        };
-        let tag_qname = foundation::QualifiedName::new(
-            foundation::AtomicString::default(),
-            foundation::AtomicString::from_str(&name),
-            if namespace_uri.is_empty() {
-                foundation::AtomicString::default()
-            } else {
-                foundation::AtomicString::from_str(namespace_uri)
-            },
-        );
+        let tag_qname = ElementQualifiedName(namespace, &name);
         let attributes = attribute_allocator.adopt_vec(attributes);
         let mut attribute_utf16 =
             Vec::with_capacity_in(attributes.len(), attribute_allocator.clone());
@@ -974,7 +935,7 @@ impl DOMNode {
             data: AllocatedString::new_in(data, character_data_allocator),
             attributes,
             html_image_is_lcp_element: Cell::new(false),
-            style_flags: Cell::new(0),
+            style_flags: StyleDirtyFlags::default(),
             html_image_layout_disposition: Cell::new(
                 html_image_element::HTMLImageLayoutDisposition::Primary,
             ),
@@ -1753,7 +1714,7 @@ pub struct PersistentDocument {
     // HTMLAnchorElement::cached_scroll_target_ of each <a> in a
     // scroll-target-group focus group (html_anchor_element.cc:665-666).
     scroll_target_group_anchor_targets: TrustedIdentityHashMap<usize, usize>,
-    date_time_custom_styles: TrustedIdMap<u64, date_time_custom_style::DateTimeCustomStyleEntry>,
+    date_time_custom_styles: TrustedIdMap<u64, DateTimeStyleData>,
     display_lock_document_state: RefCell<DisplayLockDocumentState>,
     focusgroup_features: dom_values::focusgroup_flags::FocusgroupFeatures,
     unload_started: std::cell::Cell<bool>,
@@ -12175,16 +12136,16 @@ impl PersistentDocument {
         self.arena[node].ResourceInvalidatedStyle()
     }
     // cpp: element.cc:9414-9416; node_rare_data.h:425-430.
-    pub fn SetScrollbarPseudoElementStylesDependOnFontMetrics(&self, node: usize, value: bool) {
+    pub fn SetScrollbarPseudoElementStylesDependOnFontMetrics(&mut self, node: usize, value: bool) {
         assert!(self.arena[node].node_type == DOMNodeType::kElement);
         self.arena[node]
             .resolved_style
-            .scrollbar_pseudo_element_styles_depend_on_font_metrics.set(value);
+            .scrollbar_pseudo_element_styles_depend_on_font_metrics = value;
     }
     pub fn ScrollbarPseudoElementStylesDependOnFontMetrics(&self, node: usize) -> bool {
         self.arena[node]
             .resolved_style
-            .scrollbar_pseudo_element_styles_depend_on_font_metrics.get()
+            .scrollbar_pseudo_element_styles_depend_on_font_metrics
     }
 
     pub fn ResolvedStyleResourcesFor(&self, node: usize) -> &ResolvedStyleResources {

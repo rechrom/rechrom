@@ -4,6 +4,7 @@
 
 use crate::persistent_document::ResolvedNodeStyle;
 use crate::persistent_document::ResolvedStyleResources;
+pub use crate::persistent_document::StyleDirtyFlags;
 use crate::style_state::{StyleDependencies, StyleState, StyleUpdateImpact, StyleUpdateStats};
 pub use crate::style_state::{StyleDirtyNode, StyleDirtyTraverser};
 use crate::Document;
@@ -12,6 +13,13 @@ use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::computed_style_constants::PseudoId;
 
 pub type StyleDocument = dyn IStyleDocument;
+
+#[derive(Clone, Copy)]
+pub enum ImageFallbackPart {
+    Image { input: bool, fallback: bool },
+    Container,
+    Icon,
+}
 
 /// External changes that can invalidate matching before a traversal starts.
 pub enum StyleInvalidationScope {
@@ -90,6 +98,19 @@ impl StyleDocumentInfo<'_> {
 /// Borrowing StyleSheets does not enumerate the active collection.
 pub trait IStyleDocument {
     fn GetDirtyTraverser(&self) -> StyleDirtyTraverser<'_>;
+    fn DirtyFlags(&self, index: usize) -> &StyleDirtyFlags;
+    fn RecordScrollbarFontDependency(&mut self, index: usize);
+    /// These two updates touch element-local state during a shared matching
+    /// pass. Hosts without native pickers or display locks have no such state.
+    fn RecordPickerAppearance(&self, _select: usize, _is_base: bool) {}
+    fn UpdateDisplayLock(
+        &self,
+        _index: usize,
+        _visibility: style_values::EContentVisibility,
+        _has_scroller: bool,
+    ) -> bool {
+        false
+    }
     fn InvalidateStyle(&mut self, cause: StyleInvalidationScope);
     fn SetUserActionTargets(
         &mut self,
@@ -145,6 +166,8 @@ pub enum StyleRelation<'a> {
     /// without these elements return an empty edge.
     CorrespondingSVGElement,
     VTTOriginatingElement,
+    FocusedElements,
+    SVGInstances,
     ActiveModalDialog,
     FullscreenElement,
     InterestInvoker,
@@ -158,6 +181,7 @@ pub enum StyleRelation<'a> {
     ActiveOption,
     OptionOwnerDataList,
     OptionOwnerSelect,
+    SelectPartOwner,
     SelectSlottedButton,
     SearchCancelButtonHost,
     TextControlEditingViewportHost,
@@ -168,20 +192,57 @@ pub enum StyleRelation<'a> {
     MenuItemInvokedSubmenu,
 }
 
-/// Singular edges and ordinary children require no allocation.
+/// Read sparse registries in place. Only an explicit request for a
+/// contiguous slice materializes IDs. Ordinary edges stay slice-sized.
+pub struct IndexedStyleNodes<'a> {
+    document: &'a Document,
+    materialized: std::cell::OnceCell<Box<[usize]>>,
+}
+
+impl<'a> IndexedStyleNodes<'a> {
+    fn new(document: &'a Document) -> Self {
+        Self {
+            document,
+            materialized: Default::default(),
+        }
+    }
+}
+
 pub enum StyleNodes<'a> {
     Single(Option<usize>),
     Children(&'a [usize]),
     Owned(Vec<usize>),
+    Focused(IndexedStyleNodes<'a>),
+    SVGInstances(IndexedStyleNodes<'a>),
 }
 
 impl<'a> StyleNodes<'a> {
+    pub fn Iter(&self) -> impl Iterator<Item = usize> + '_ {
+        let (slice, focused, svg) = match self {
+            Self::Focused(nodes) => (&[][..], Some(nodes.document), None),
+            Self::SVGInstances(nodes) => (&[][..], None, Some(nodes.document)),
+            _ => (self.AsSlice(), None, None),
+        };
+        slice
+            .iter()
+            .copied()
+            .chain(
+                focused
+                    .into_iter()
+                    .flat_map(Document::FocusedUserActionElements),
+            )
+            .chain(svg.into_iter().flat_map(Document::SVGInstanceElements))
+    }
+
     #[inline]
     pub fn AsSlice(&self) -> &[usize] {
         match self {
             Self::Single(node) => node.as_slice(),
             Self::Children(nodes) => nodes,
             Self::Owned(nodes) => nodes,
+            Self::Focused(nodes) | Self::SVGInstances(nodes) => {
+                nodes.materialized.get_or_init(|| self.Iter().collect())
+            }
         }
     }
 
@@ -191,19 +252,45 @@ impl<'a> StyleNodes<'a> {
             Self::Owned(nodes) => nodes,
             Self::Single(node) => node.into_iter().collect(),
             Self::Children(nodes) => nodes.to_vec(),
+            Self::Focused(_) | Self::SVGInstances(_) => self.Iter().collect(),
         }
     }
 
     #[inline]
     pub fn First(&self) -> Option<usize> {
-        self.AsSlice().first().copied()
+        match self {
+            Self::Focused(nodes) => nodes.document.FocusedUserActionElements().next(),
+            Self::SVGInstances(nodes) => nodes.document.SVGInstanceElements().next(),
+            _ => self.AsSlice().first().copied(),
+        }
     }
 }
 
 mod node;
-pub use node::{StyleNode, StyleNodeFlags, StyleNodeState, StyleNodeView};
+pub use node::{StyleNode, StyleNodeData, StyleNodeFlags, StyleNodeState, StyleNodeView};
 
 impl IStyleDocument for Document {
+    fn RecordPickerAppearance(&self, select: usize, is_base: bool) {
+        Document::RecordPickerAppearance(self, select, is_base)
+    }
+    fn UpdateDisplayLock(
+        &self,
+        index: usize,
+        visibility: style_values::EContentVisibility,
+        has_scroller: bool,
+    ) -> bool {
+        self.UpdateDisplayLockForStyle(index, visibility, has_scroller)
+    }
+
+    #[inline]
+    fn DirtyFlags(&self, index: usize) -> &StyleDirtyFlags {
+        &self.Node(index).style_flags
+    }
+
+    fn RecordScrollbarFontDependency(&mut self, index: usize) {
+        self.SetScrollbarPseudoElementStylesDependOnFontMetrics(index, true);
+    }
+
     #[inline]
     fn GetDirtyTraverser(&self) -> StyleDirtyTraverser<'_> {
         self.StyleState().DirtyTraverser(self)
@@ -279,6 +366,13 @@ impl IStyleDocument for Document {
             AssignedSlot => self.AssignedSlot(index),
             CorrespondingSVGElement => self.CorrespondingSVGElement(index),
             VTTOriginatingElement => self.VTTOriginatingElementForStyle(),
+            FocusedElements if index == self.Root() => {
+                return StyleNodes::Focused(IndexedStyleNodes::new(self))
+            }
+            SVGInstances if index == self.Root() => {
+                return StyleNodes::SVGInstances(IndexedStyleNodes::new(self))
+            }
+            FocusedElements | SVGInstances => None,
             ActiveModalDialog => self.ActiveModalDialog(),
             FullscreenElement => self.FullscreenElement(),
             InterestInvoker => self
@@ -317,6 +411,7 @@ impl IStyleDocument for Document {
             ActiveOption => self.ActiveOption(index),
             OptionOwnerDataList => self.OptionOwnerDataList(index),
             OptionOwnerSelect => self.OptionOwnerSelect(index),
+            SelectPartOwner => self.SelectUAPart(index).map(|(owner, _)| owner),
             SelectSlottedButton => self.SelectSlottedButton(index),
             SearchCancelButtonHost => self.SearchCancelButtonHost(index),
             TextControlEditingViewportHost => self.TextControlEditingViewportHost(index),
@@ -400,6 +495,26 @@ mod context;
 pub use context::StyleDocumentContext;
 
 impl IStyleDocument for crate::DOM {
+    fn RecordPickerAppearance(&self, select: usize, is_base: bool) {
+        Document::RecordPickerAppearance(self.GetDocument(), select, is_base)
+    }
+    fn UpdateDisplayLock(
+        &self,
+        index: usize,
+        visibility: style_values::EContentVisibility,
+        has_scroller: bool,
+    ) -> bool {
+        self.GetDocument()
+            .UpdateDisplayLockForStyle(index, visibility, has_scroller)
+    }
+
+    fn DirtyFlags(&self, index: usize) -> &StyleDirtyFlags {
+        self.GetDocument().DirtyFlags(index)
+    }
+    fn RecordScrollbarFontDependency(&mut self, index: usize) {
+        self.GetDocumentMut().RecordScrollbarFontDependency(index)
+    }
+
     fn GetDirtyTraverser(&self) -> StyleDirtyTraverser<'_> {
         self.GetDocument().GetDirtyTraverser()
     }

@@ -342,7 +342,7 @@ impl DocumentStyleEngine {
             changed
         };
         if changed {
-            for node in owner.Query(owner.Root()).FocusedElements() {
+            for node in owner.Traverse(owner.Root(), StyleRelation::FocusedElements).Iter() {
                 let id = owner.Query(node).node.Id();
                 self.RecordUserActionChange(owner, id, PseudoType::kPseudoFocus);
                 self.RecordUserActionChange(

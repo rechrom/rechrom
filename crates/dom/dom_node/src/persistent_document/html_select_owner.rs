@@ -18,6 +18,19 @@ pub struct DOMSelectSourceFeatures {
     pub select_autofill_popover_preview: bool,
     pub select_remove_overflow_hidden: bool,
 }
+impl DOMSelectSourceFeatures {
+    // HTMLSelectElement::SupportsBaseAppearanceInternal cc:2324-2337.
+    pub fn SupportsSelectAppearance(&self, appearance: foundation::AppearanceValue, multiple_menu_list: bool) -> bool {
+        use foundation::AppearanceValue;
+        match appearance {
+            AppearanceValue::kBaseSelect => (),
+            AppearanceValue::kBase if self.appearance_base => (),
+            _ => return false,
+        }
+        self.customizable_select_multiple_popup || !multiple_menu_list
+    }
+}
+
 impl Default for DOMSelectSourceFeatures {
     fn default() -> Self {
         Self {

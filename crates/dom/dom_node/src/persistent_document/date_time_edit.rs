@@ -457,49 +457,8 @@ fn LayoutFormat(
     }
 }
 
-/// DateTimeEditElement::CustomStyleForLayoutObject (cc:545-576): the edit
-/// element's width is the sum of each field's MaximumWidth and each literal's
-/// text width. The candidates of a field are its texts at its widest:
-/// DateTimeNumericFieldElement::MaximumWidth (placeholder, FormatValue of the
-/// maximum) and DateTimeSymbolicFieldElement::MaximumWidth (empty value and
-/// every symbol); DateTimeFieldElement::MaximumWidth adds the 2px padding.
-struct DateTimeEditWidths {
-    candidates: HashMap<u64, Vec<Vec<u16>>>,
-}
-impl super::DateTimeEditCustomStyle for DateTimeEditWidths {
-    fn CustomStyleForLayoutObject<'a>(
-        &self,
-        original: &layout_style::style::computed_style::ComputedStyle,
-        children: &mut dyn Iterator<Item = super::date_time_custom_style::DateTimeStyleChild<'a>>,
-        metrics: &dyn super::DateTimeCustomStyleTextMetrics,
-        device_pixel_ratio: f32,
-    ) -> Result<foundation::Persistent<layout_style::style::computed_style::ComputedStyle>, super::DateTimeCustomStyleError>
-    {
-        let mut width = 0f32;
-        for child in children {
-            match self.candidates.get(&child.NodeId()) {
-                Some(texts) => {
-                    let mut widest = 0f32;
-                    for text in texts {
-                        widest = widest.max(metrics.TextWidth(text, original)?);
-                    }
-                    width += widest + 2.0 * device_pixel_ratio;
-                }
-                None => width += metrics.TextWidth(&child.TextContent(), original)?,
-            }
-        }
-        let mut builder =
-            layout_style::style::computed_style::ComputedStyleBuilder::from_style(original);
-        if original.IsHorizontalWritingMode() {
-            builder.SetWidth(&foundation::Length::Fixed(width.ceil()));
-        } else {
-            builder.SetHeight(&foundation::Length::Fixed(width.ceil()));
-        }
-        builder.SetCustomStyleCallbackDependsOnFont();
-        Ok(foundation::Persistent::from_ptr(builder.TakeStyle().cast_mut()))
-    }
-}
-
+// DateTimeNumericFieldElement and DateTimeSymbolicFieldElement::MaximumWidth.
+// Store the widest possible strings alongside the native fields.
 fn WidthCandidates(locale: &DateTimeEditLocale, kind: FieldKind) -> Vec<Vec<u16>> {
     let texts: Vec<String> = match kind {
         FieldKind::SymbolicMonth(_) | FieldKind::AMPM => {
@@ -739,8 +698,11 @@ impl PersistentDocument {
             .collect();
         let edit_id = self.arena[nodes.edit].id;
         let wrapper_id = self.arena[nodes.wrapper].id;
-        self.date_time_custom_styles.remove(&edit_id);
-        self.RegisterDateTimeEditCustomStyle(edit_id, wrapper_id, Rc::new(DateTimeEditWidths { candidates }));
+        self.date_time_custom_styles.insert(edit_id, DateTimeStyleData {
+            wrapper_node: wrapper_id,
+            candidates,
+        });
+        self.InvalidateNodeStyle(nodes.edit);
     }
 
     // DateTimeFieldElement::UpdateVisibleValue: the text and the ARIA value.

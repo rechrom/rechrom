@@ -23,19 +23,23 @@ pub fn SupportsBaseAppearance(
         return false;
     }
 
-    if let Some((select, dom::persistent_document::DOMSelectUAPartKind::Picker)) =
-        view.SelectUAPart()
-    {
-        return document.Query(select).SelectSupportsBaseAppearance(appearance);
-    }
-    if node.IsHTMLElement("select") {
-        return view.SelectSupportsBaseAppearance(appearance);
+    let features = document.Query(document.Root()).DocumentInfo().settings.select_source_features;
+    let select = if view.SelectPartKind() == Some(dom::persistent_document::DOMSelectUAPartKind::Picker) {
+        document.Traverse(element, StyleRelation::SelectPartOwner).First().map(|id| document.Query(id))
+    } else if node.IsHTMLElement("select") {
+        Some(view)
+    } else {
+        None
+    };
+    if let Some(select) = select {
+        return features.SupportsSelectAppearance(appearance,
+            select.Has(dom::style_document::StyleNodeState::MenuList) && select.SelectIsMultiple());
     }
     if node.IsHTMLElement("datalist") {
-        return view.DataListSupportsBaseAppearance(appearance);
+        return view.IsDataList() && features.customizable_combobox && appearance == AppearanceValue::kBase;
     }
 
-    if appearance != AppearanceValue::kBase || !document.Query(document.Root()).DocumentInfo().settings.select_source_features.appearance_base {
+    if appearance != AppearanceValue::kBase || !features.appearance_base {
         return false;
     }
     if node.IsHTMLElement("button")
