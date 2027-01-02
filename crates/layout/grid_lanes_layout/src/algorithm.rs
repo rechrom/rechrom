@@ -2,7 +2,7 @@
 //! The grid axis uses shared tracks. The other axis stacks items at the
 //! current open end of each span.
 use crate::{
-    alignment,
+    alignment::{self, StackingAxis},
     baselines::Baselines,
     fragmentation::{FragmentPlacement, GridLanesBreakTokenData},
     gaps::GridLanesGapAccumulator,
@@ -38,7 +38,7 @@ use layout_base::{
     logical_box_fragment::LogicalBoxFragment,
     physical_box_fragment::PhysicalBoxFragment,
 };
-use layout_geometry::geometry::{box_strut::BoxStrut, logical_offset::LogicalOffset};
+
 use layout_style::style::grid_enums::GridTrackSizingDirection::{kForColumns, kForRows};
 use std::ptr::null;
 
@@ -127,13 +127,27 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
         let sized = SizeTracks(base, &mut items, SizingConstraint::kLayout);
         let tracks = &sized.tracks;
         let columns = tracks.Direction() == kForColumns;
-        let mut children = Vec::with_capacity(items.Size() as usize);
-        let positions = PlaceItems(
-            base,
-            &mut items,
-            tracks,
-            PlacementPhase::Layout(&mut children),
-        );
+        let stack = StackingAxis::new(base, tracks);
+        let count = items.DirectItems().len();
+        let mut fragments = fragmented.then(|| FragmentPlacement::new(count, tracks.Direction()));
+        let mut gaps = None;
+        let positions = if let Some(placement) = &mut fragments {
+            PlacementPhase::Fragment(base, placement).Place(&mut items, tracks, &stack)
+        } else {
+            gaps = base
+                .Style()
+                .HasGapRule()
+                .then(|| GridLanesGapAccumulator::new(count));
+            let mut baselines = Baselines::new(base.Style(), tracks);
+            let positions = PlacementPhase::Layout {
+                base,
+                baselines: &mut baselines,
+                gaps: gaps.as_mut(),
+            }
+            .Place(&mut items, tracks, &stack);
+            baselines.Publish(&mut base.container_builder_);
+            positions
+        };
         let edges = *base.BorderScrollbarPadding();
         let stacking_size = positions.Size();
         let mut content = if columns {
@@ -153,41 +167,9 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
             content + edges.BlockSum(),
             None,
         );
-        let inline_content = base.ChildAvailableSize().inline_size;
-        let stack_space = if !columns {
-            inline_content
-        } else if base.ChildAvailableSize().block_size == kIndefiniteSize {
-            content
-        } else {
-            base.ChildAvailableSize().block_size
-        };
-        let reverse = base.Style().IsReverseGridLanesFillDirection();
-        let child_offset = |child: &Child| {
-            let stack = if reverse {
-                stack_space - child.start - child.outer_size
-            } else {
-                child.start
-            };
-            if columns {
-                LogicalOffset::new(
-                    child.grid,
-                    edges.block_start + stack + child.margins.block_start,
-                )
-            } else {
-                LogicalOffset::new(
-                    edges.inline_start + stack + child.margins.inline_start,
-                    child.grid,
-                )
-            }
-        };
-        // Lines 1595-1649. Only per-fragment child layouts belong on the
-        // builder. Save the unfragmented positions for the break token.
-        if fragmented {
-            let mut placement = FragmentPlacement::new(children.len(), tracks.Direction());
-            for (item, child) in items.DirectItems().zip(&children) {
-                placement.Record(item, child.nested, child_offset(child));
-            }
-            alignment::Apply(
+        let stack_space = stack.Extent(content);
+        if let Some(mut placement) = fragments {
+            stack.Align(
                 base,
                 &positions,
                 &items,
@@ -206,33 +188,12 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
             base.container_builder_.InlineSize(),
             kIndefiniteSize,
         );
-        let mut gaps = base
-            .Style()
-            .HasGapRule()
-            .then(|| GridLanesGapAccumulator::new(children.len()));
-        let mut baselines = Baselines::new(base.Style(), tracks);
-        let direction = base.GetConstraintSpace().GetWritingDirection();
-        let builder = &mut base.container_builder_;
-        for (index, child) in children.into_iter().enumerate() {
-            let item = items.AtConst(index as u32);
-            if let Some(gaps) = &mut gaps {
-                gaps.Record(*item.Span(tracks.Direction()), child.start);
-            }
-            let offset = child_offset(&child);
-            let result = unsafe { &*child.result };
-            let physical = unsafe { &*To::<PhysicalBoxFragment>(result.GetPhysicalFragment()) };
-            baselines.Accumulate(
-                item,
-                &LogicalBoxFragment::new(direction, physical),
-                offset.block_offset,
-                child.start,
-            );
-            builder.AddResult(result, offset, Some(child.margins), None, null());
-        }
-        baselines.Publish(builder);
-        let translation = alignment::Apply(base, &positions, &items, tracks, stack_space, None);
+        // Alignment can move a stack by its baseline even with auto height.
+        // Give the builder its resolved size before moving any children.
+        base.container_builder_.SetFragmentsTotalBlockSize(block);
+        let translation = stack.Align(base, &positions, &items, tracks, stack_space, None);
         let geometry = GridLanesGeometry::new(sized);
-        geometry.SetFragmentGeometry(base, block, intrinsic, stacking_size);
+        geometry.SetFragmentGeometry(base, intrinsic, stacking_size);
         if let Some(gaps) = gaps {
             gaps.Finalize(
                 base,
@@ -310,18 +271,16 @@ fn Positions(base: &Base, tracks: &GridLayoutTrackCollection, alignment: bool) -
     positions
 }
 
-struct Child {
-    nested: bool,
-    result: *const LayoutResult,
-    margins: BoxStrut,
-    grid: LayoutUnit,
-    start: LayoutUnit,
-    outer_size: LayoutUnit,
-}
-
+// Only final, unfragmented placement may append child results. Fragment
+// collection retains offsets and spans, never pointers to measured results.
 enum PlacementPhase<'a> {
-    CollectBaselines(&'a mut GridTrackBaselines),
-    Layout(&'a mut Vec<Child>),
+    CollectBaselines(&'a Base, &'a mut GridTrackBaselines),
+    Fragment(&'a Base, &'a mut FragmentPlacement),
+    Layout {
+        base: &'a mut Base,
+        baselines: &'a mut Baselines,
+        gaps: Option<&'a mut GridLanesGapAccumulator>,
+    },
 }
 
 // Lines 2917-2977. The pass retains the assigned spans, never its running
@@ -333,92 +292,126 @@ pub(super) fn CollectTrackBaselines(
 ) -> GridTrackBaselines {
     let mut baselines = GridTrackBaselines::default();
     baselines.Reset(tracks.GetSetCount());
-    PlaceItems(
-        base,
+    PlacementPhase::CollectBaselines(base, &mut baselines).Place(
         items,
         tracks,
-        PlacementPhase::CollectBaselines(&mut baselines),
+        &StackingAxis::new(base, tracks),
     );
     baselines
 }
 
-// Lines 1209-1392,1465-1594. Both phases place every in-flow item,
-// including dense packing, before using its final track indices.
-fn PlaceItems(
-    base: &Base,
-    items: &mut GridItems,
-    tracks: &LaneTracks,
-    mut phase: PlacementPhase<'_>,
-) -> RunningPositions {
-    let axis = tracks.Direction();
-    let alignment = matches!(phase, PlacementPhase::Layout(_)) && items.HasStackingAxisAlignment();
-    let mut positions = Positions(base, tracks, alignment);
-    for index in 0..items.Size() {
-        let item = items.At(index);
-        // Lines 1265-1276. Subgrid placement belongs to the final pass.
-        if item.IsSubgrid() && matches!(phase, PlacementPhase::CollectBaselines(_)) {
-            continue;
+impl PlacementPhase<'_> {
+    fn Base(&self) -> &Base {
+        match self {
+            Self::CollectBaselines(base, _) | Self::Fragment(base, _) => base,
+            Self::Layout { base, .. } => base,
         }
-        let (span, start) = positions.Resolve(*item.Span(axis));
-        item.resolved_position.SetSpan(&span, axis);
-        let (space, size) =
-            crate::space::ForPlacement(base, item, tracks, LayoutResultCacheSlot::kLayout);
-        let result = item.node.Layout(&space, null(), null(), null());
-        let parent = base.GetConstraintSpace();
-        let margins = ComputeMarginsFor(&space, item.node.Style(), parent);
-        let physical = unsafe { &*To::<PhysicalBoxFragment>((*result).GetPhysicalFragment()) };
-        let fragment = LogicalBoxFragment::new(parent.GetWritingDirection(), physical);
-        let (grid_size, before, after, outer_size) = if axis == kForColumns {
-            (
-                fragment.InlineSize(),
-                margins.inline_start,
-                margins.inline_end,
-                fragment.BlockSize() + margins.BlockSum(),
-            )
-        } else {
-            (
-                fragment.BlockSize(),
-                margins.block_start,
-                margins.block_end,
-                fragment.InlineSize() + margins.InlineSum(),
-            )
-        };
-        let (start, nested) = positions.Place(index, item, tracks, start, outer_size);
-        let children = match &mut phase {
-            PlacementPhase::CollectBaselines(data) => {
-                if item.IsBaselineAligned(axis) {
-                    let direction = item.BaselineWritingDirection(axis);
-                    let margins = ComputeMarginsForDirection(&space, item.node.Style(), direction);
-                    let extra = item.GetExtraMarginForBaseline(axis, &margins, tracks);
-                    data.StoreItemBaseline(
-                        item,
-                        axis,
-                        &LogicalBoxFragment::new(direction, physical),
-                        extra,
-                    );
-                }
+    }
+
+    // Lines 1209-1392,1465-1662. All phases resolve dense placement
+    // before using the final track indices.
+    fn Place(
+        mut self,
+        items: &mut GridItems,
+        tracks: &LaneTracks,
+        stack: &StackingAxis,
+    ) -> RunningPositions {
+        let axis = tracks.Direction();
+        let collect = matches!(self, Self::CollectBaselines(..));
+        let mut positions = Positions(
+            self.Base(),
+            tracks,
+            !collect && items.HasStackingAxisAlignment(),
+        );
+        for index in 0..items.Size() {
+            let item = items.At(index);
+            // Lines 1265-1276. Subgrid placement belongs to the final pass.
+            if item.IsSubgrid() && collect {
                 continue;
             }
-            PlacementPhase::Layout(children) => children,
-        };
-        let grid = tracks.GetSetOffset(item.SetIndices(axis).begin)
-            + AlignmentOffset(
-                size,
-                grid_size,
-                before,
-                after,
-                item.ComputeBaselineOffset(tracks.Baselines(), &fragment, axis, size),
-                item.Alignment(axis),
-                item.IsOverflowSafe(axis),
-            );
-        children.push(Child {
-            nested,
-            result,
-            margins,
-            grid,
-            start,
-            outer_size,
-        });
+            let base = self.Base();
+            let (span, start) = positions.Resolve(*item.Span(axis));
+            item.resolved_position.SetSpan(&span, axis);
+            let (space, size) =
+                crate::space::ForPlacement(base, item, tracks, LayoutResultCacheSlot::kLayout);
+            let result = unsafe { &*item.node.Layout(&space, null(), null(), null()) };
+            let parent = base.GetConstraintSpace();
+            let margins = ComputeMarginsFor(&space, item.node.Style(), parent);
+            let physical = unsafe { &*To::<PhysicalBoxFragment>(result.GetPhysicalFragment()) };
+            let fragment = LogicalBoxFragment::new(parent.GetWritingDirection(), physical);
+            let (grid_size, before, after, outer_size) = if axis == kForColumns {
+                (
+                    fragment.InlineSize(),
+                    margins.inline_start,
+                    margins.inline_end,
+                    fragment.BlockSize() + margins.BlockSum(),
+                )
+            } else {
+                (
+                    fragment.BlockSize(),
+                    margins.block_start,
+                    margins.block_end,
+                    fragment.InlineSize() + margins.InlineSum(),
+                )
+            };
+            let (start, nested) = positions.Place(index, item, tracks, start, outer_size);
+            let offset = || {
+                let grid = tracks.GetSetOffset(item.SetIndices(axis).begin)
+                    + AlignmentOffset(
+                        size,
+                        grid_size,
+                        before,
+                        after,
+                        item.ComputeBaselineOffset(tracks.Baselines(), &fragment, axis, size),
+                        item.Alignment(axis),
+                        item.IsOverflowSafe(axis),
+                    );
+                stack.Offset(grid, start, outer_size, &margins)
+            };
+            match &mut self {
+                Self::CollectBaselines(_, data) => {
+                    if item.IsBaselineAligned(axis) {
+                        let direction = item.BaselineWritingDirection(axis);
+                        let margins =
+                            ComputeMarginsForDirection(&space, item.node.Style(), direction);
+                        let extra = item.GetExtraMarginForBaseline(axis, &margins, tracks);
+                        data.StoreItemBaseline(
+                            item,
+                            axis,
+                            &LogicalBoxFragment::new(direction, physical),
+                            extra,
+                        );
+                    }
+                }
+                Self::Fragment(_, placement) => {
+                    // Lines 1599-1624. Save the item-specific part now. The
+                    // common extent is added once, before the first fragment.
+                    let mut offset = offset();
+                    if stack.DefersReversal() {
+                        stack.Reverse(
+                            &mut offset,
+                            fragment.BlockSize(),
+                            &margins,
+                            LayoutUnit::default(),
+                        );
+                    }
+                    placement.Record(item, nested, offset);
+                }
+                Self::Layout {
+                    base,
+                    baselines,
+                    gaps,
+                } => {
+                    if let Some(gaps) = gaps {
+                        gaps.Record(*item.Span(axis), start);
+                    }
+                    let offset = offset();
+                    base.container_builder_
+                        .AddResult(result, offset, Some(margins), None, null());
+                    baselines.Accumulate(item, &fragment, offset.block_offset, start);
+                }
+            }
+        }
+        positions
     }
-    positions
 }

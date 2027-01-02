@@ -1121,6 +1121,57 @@ fn grid_lanes_aligns_first_and_last_line_baselines_in_the_same_track() {
 }
 
 #[test]
+fn grid_lanes_defers_reverse_fill_until_after_baseline_collection() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = host_page(
+            &context,
+            layout::LayoutOptions {
+                grid: None,
+                grid_lanes: Some(Arc::new(GridLanesLayoutEngine)),
+                ..Default::default()
+            },
+        );
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{display:flex;margin:0;align-items:baseline;font-size:0;line-height:0}
+            #lanes{width:100px;grid-template-columns:80px;gap:4px}
+            i{display:inline-block;width:7px;height:9px}</style>
+            <div id="lanes"><div id="a" style="height:21px"><i></i></div>
+            <div style="height:37px"><i style="height:15px"></i></div></div>
+            <div id="peer"><i style="height:19px"></i></div>"#,
+        ).unwrap();
+
+        // Auto height exports the 9px baseline before reflecting the first
+        // child. A definite height reflects it during placement instead.
+        for (style, top, first, peer) in [
+            ("height:auto", 10., 51., 0.),
+            ("height:98px", 0., 77., 67.),
+            ("align-content:baseline", 1., 51., 0.),
+        ] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: id(&page.state, "lanes"),
+                name: "style".into(),
+                value: style.into(),
+                ..Default::default()
+            })
+            .unwrap();
+            enable_grid_lanes(&mut page, |builder| {
+                builder.SetGridLanesDirectionOwned(GridLanesDirection::new(
+                    GridLanesOrientation::kColumn,
+                    true,
+                    false,
+                ));
+            });
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(rect(&page, "lanes")[1], top, "{style}");
+            assert_eq!(rect(&page, "a")[1], first, "{style}");
+            assert_eq!(rect(&page, "peer")[1], peer, "{style}");
+        }
+    });
+}
+
+#[test]
 fn grid_lanes_baselines_follow_the_packed_span_after_resize() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);

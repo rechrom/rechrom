@@ -266,8 +266,9 @@ fn LayoutFragment(
         base.container_builder_.InlineSize(),
         kIndefiniteSize,
     );
+    base.container_builder_.SetFragmentsTotalBlockSize(block);
     plan.geometry
-        .SetFragmentGeometry(base, block, intrinsic, stacking_size);
+        .SetFragmentGeometry(base, intrinsic, stacking_size);
     FinishFragmentation(&mut base.container_builder_);
     plan.geometry.FinishPlacement(base, block, &mut positioned);
     let builder = &mut base.container_builder_;

@@ -743,6 +743,76 @@ missing zero baseline and moves the item to x = 0. The trace describes
 the Rust calculation. The Chromium comparison observes rectangles and
 pixels.
 
+#### Container baselines during reverse fill
+
+The track baseline table determines alignment *inside* a track. The
+first and last baselines reported to a parent Flex or Grid come from
+placed children. In
+[`PlacementPhase::Place`](../../../crates/layout/grid_lanes_layout/src/algorithm.rs),
+each pass resolves a span, measures the item and checks dense openings.
+The recipient of the result depends on the pass.
+
+| Pass | Result | Lifetime |
+|---|---|---|
+| Track baseline collection | Update the shared track table and resolved spans. | Measure and Layout can both request this pass. |
+| Ordinary final placement | Append directly to the fragment builder and accumulate the container baselines. Record spans and starts if gap rules need them. | The builder owns the links and the accumulator publishes once. |
+| Placement before fragmentation | Save each span and logical offset. | The break token keeps the completed placement. A continuation lays out only its current children. |
+
+This removes the intermediate vector that held a raw layout result
+pointer and placement data for every item. The baseline and fragment
+collection variants borrow the base immutably. Only ordinary final
+placement has a mutable borrow of the builder during this loop.
+
+In the pinned Blink `grid_lanes_layout_algorithm.cc`, lines 441–446
+and 1442–1486 determine when the stacking extent is definite.
+[`StackingAxis`](../../../crates/layout/grid_lanes_layout/src/alignment.rs)
+reflects rows and definite columns immediately. For an indefinite
+column stack, lines 692–710 and 742–825 publish the baselines first.
+The builder reflects individual child links, including relative
+positioning, while only the common content translation moves the
+baselines. The translation can be nonzero even when free space is zero.
+The unfragmented builder receives its resolved block size before this
+move. See `box_fragment_builder.cc` lines 396–448.
+
+Reversal converts from border to content coordinates and preserves
+the physical margins (`logical_fragment_link.cc` lines 12–35 and
+`length_utils.cc` lines 1984–2002). In fragment collection the item
+contributes its part with a zero container extent. Once placement ends,
+the shared extent is added to the saved offsets before the first
+fragment. See `grid_lanes_layout_algorithm.cc` lines 1599–1662.
+Resumption uses those final offsets without reflecting a second time.
+
+The [Page regression](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/lanes.rs)
+uses a 9 px first baseline and a 19 px peer baseline. With automatic
+height the stack starts 10 px below the peer. With a definite 98 px
+height the 21 px first item starts at 77 px and the peer at 67 px.
+Returning to automatic height with `align-content: baseline` moves the
+whole stack by 9 px. The parent then places the container at 1 px.
+
+The Linux Page host at `71e921a82` aborted on three baseline translations
+and differed from Chromium 156.0.8078.79 in 73 of the other 171 frames
+(324 rectangles and 243,143 pixels). With the change all 174 frames and
+1,118 rectangles matched. The first three groups used new external
+captures. The last two used the previous Chromium reference images.
+Both native builds used the same Page inputs at 320 by 200, scale 1,
+with hidden scrollbars. Each frame compares all four color channels.
+
+| Group | Pages | Frames | Rectangles | Matching images before | Matching images after |
+|---|---:|---:|---:|---:|---:|
+| Flex and Grid, first and last baseline | 12 | 24 | 120 | 8 | 24 |
+| Writing modes, sizing, relative positioning, packing and subgrid | 50 | 66 | 332 | 6 | 66 |
+| Change the column height and restore it | 8 | 24 | 120 | 24 | 24 |
+| Content alignment and stretch controls | 16 | 24 | 90 | 24 | 24 |
+| Gap rules across column changes | 8 | 36 | 456 | 36 | 36 |
+
+The five Linux clients retained six Layout methods. Stripped library
+sizes in bytes were 10,348,744 for the external registry, 15,910,056
+for the minimal host and 18,870,952 for the default host, all unchanged.
+Adding Grid Lanes yielded 16,528,520 and 19,194,136 bytes respectively,
+down 2,624 and 2,656. The minimal client with Grid Lanes omitted
+ordinary Grid. These measurements cover test dependencies. The earlier
+missing baseline on a reversed inherited axis remains open.
+
 #### Resolved track lists
 
 Blink's `computed_style_utils.cc:2121-2259` asks the layout container

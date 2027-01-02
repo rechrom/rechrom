@@ -1313,7 +1313,14 @@ When an item requests baseline alignment, Grid Lanes places ordinary
 in-flow items on the sized tracks to collect baselines. It skips subgrid
 containers and [measures their contributing descendants](grid_lanes_layout/src/contributions.rs)
 separately. Final placement retains the assigned spans, starts with fresh
-running positions and publishes the container's own baselines separately.
+running positions and streams children directly into the fragment
+builder. For `fill-reverse` with an indefinite column height,
+`StackingAxis` reflects the child links after the container publishes
+its first and last baselines. Only a translation of the entire stack
+moves those baselines. Fragment collection records spans and offsets
+instead. The initial pass completes the reversal once, before the
+[break token](grid_lanes_layout/src/fragmentation.rs) carries those
+offsets to later fragments.
 
 The box asks its selected `IFlexLayoutEngine` or `IGridLanesLayoutEngine`
 for `OverflowSides(&ComputedStyle)`. Return `layout::registry::LogicalBoxSides`

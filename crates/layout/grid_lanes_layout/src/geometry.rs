@@ -67,7 +67,6 @@ impl GridLanesGeometry {
     pub fn SetFragmentGeometry(
         &self,
         base: &mut Base,
-        block: LayoutUnit,
         intrinsic: LayoutUnit,
         stacking_size: LayoutUnit,
     ) {
@@ -90,7 +89,6 @@ impl GridLanesGeometry {
             base.container_builder_.SetInflowBounds(bounds);
         }
         let builder = &mut base.container_builder_;
-        builder.SetFragmentsTotalBlockSize(block);
         builder.SetIntrinsicBlockSize(intrinsic);
         builder.SetMayHaveDescendantAboveBlockStart(false);
     }
