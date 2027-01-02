@@ -437,6 +437,29 @@ impl ContainerKey {
         }
     }
 
+    /// SVGImageForContainer::Create (svg_image_for_container.h:65-86)
+    /// and SVGImage::DrawInfo (svg_image.cc:267-281). The SVG root uses
+    /// the fractional container, while LocalFrameView uses its rounded
+    /// viewport. Two different roots can share the same frame dimensions.
+    pub fn FromTargetSize(
+        target_size: (f32, f32),
+        zoom: f32,
+        device_pixel_ratio: f64,
+    ) -> Self {
+        let inverse_zoom = 1.0_f32 / zoom;
+        let width = target_size.0 * inverse_zoom;
+        let height = target_size.1 * inverse_zoom;
+        let rounded = |v: f32| v.round().max(0.0) as i32 as u32;
+        let mut key = Self::new(
+            rounded(width),
+            rounded(height),
+            f64::from(zoom),
+            device_pixel_ratio,
+        );
+        key.unrounded_size_bits = Some([f64::from(width).to_bits(), f64::from(height).to_bits()]);
+        key
+    }
+
     pub fn unrounded_size(&self) -> (f64, f64) {
         self.unrounded_size_bits
             .map_or((f64::from(self.width), f64::from(self.height)), |bits| {
@@ -1254,6 +1277,19 @@ pub trait DocumentImageDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn svg_container_identity_preserves_subpixel_layout_size() {
+        let first = ContainerKey::FromTargetSize((93.0, 106.0), 1.0, 2.0);
+        let second = ContainerKey::FromTargetSize((93.0, 106.390625), 1.0, 2.0);
+        assert_eq!((first.width, first.height), (second.width, second.height));
+        assert_ne!(first, second);
+        assert_eq!(second.unrounded_size(), (93.0, 106.390625));
+        let zoomed = ContainerKey::FromTargetSize((186.0, 212.78125), 2.0, 2.0);
+        assert_eq!(zoomed.unrounded_size(), second.unrounded_size());
+        assert_eq!((zoomed.width, zoomed.height), (93, 106));
+        assert_ne!(second, zoomed);
+    }
 
     #[test]
     fn document_record_downcast_reaches_the_erased_payload() {

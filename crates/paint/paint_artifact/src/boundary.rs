@@ -70,13 +70,9 @@ pub fn ResolveDocumentImageContainerKey(
     let image_resource::PaintImageContent::Document(content) = &image.content else {
         return None;
     };
-    let zoom = effective_zoom.max(f64::MIN_POSITIVE);
-    let width = (target_size.width / zoom).round().max(1.0) as u32;
-    let height = (target_size.height / zoom).round().max(1.0) as u32;
-    let mut key = image_resource::ContainerKey::new(
-        width,
-        height,
-        zoom,
+    let mut key = image_resource::ContainerKey::FromTargetSize(
+        (target_size.width as f32, target_size.height as f32),
+        effective_zoom as f32,
         resources.map_or(1.0, |resources| resources.device_pixel_ratio),
     );
     // StyleFetchedImage::GetImage / StyleEngine::ResolveColorSchemeForEmbedding:

@@ -41,27 +41,21 @@ impl SVGImageContainerUse {
                 "invalid SVGImageForContainer source geometry",
             ));
         }
-        let inverse_zoom = 1.0_f32 / zoom;
-        let width = target_size.0 * inverse_zoom;
-        let height = target_size.1 * inverse_zoom;
-        let rounded = |v: f32| v.round().max(0.0) as i32 as u32;
+        // SVGImage's non-ordinary Page uses EmptyChromeClient screen scale 1.
+        let mut container = ContainerKey::FromTargetSize(target_size, zoom, 1.0);
+        let (width, height) = container.unrounded_size();
         if !width.is_finite() || !height.is_finite() {
             return Err(io::Error::other(
                 "SVG image container exceeds float geometry",
             ));
         }
-        // SVGImage's non-ordinary Page has the native EmptyChromeClient screen
-        // scale 1; DrawInfo zoom belongs only to the outer image operation.
-        let mut container =
-            ContainerKey::new(rounded(width), rounded(height), f64::from(zoom), 1.0);
-        container.unrounded_size_bits =
-            Some([f64::from(width).to_bits(), f64::from(height).to_bits()]);
+        let rounded = |v: f32| v.round().max(0.0) as i32 as u32;
         container.view_specification = view_fragment.to_owned();
         container.preferred_color_scheme = preferred_color_scheme;
         container.preferred_color_scheme_is_explicit = true;
         Ok(Self {
             container,
-            image_size: (rounded(width * zoom), rounded(height * zoom)),
+            image_size: (rounded(width as f32 * zoom), rounded(height as f32 * zoom)),
         })
     }
 }

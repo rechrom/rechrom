@@ -150,11 +150,11 @@ impl super::lifecycle::PageLifecycle<'_> {
                     .find(|image| image.id == id)
                     .filter(|image| image.IsDocumentImage())
                 {
-                    let zoom = f64::from(node.EffectiveZoom()).max(f64::MIN_POSITIVE);
-                    let width = (replaced.0 / zoom).round().max(1.0) as u32;
-                    let height = (replaced.1 / zoom).round().max(1.0) as u32;
-                    let mut key =
-                        image_resource::ContainerKey::new(width, height, zoom, device_pixel_ratio);
+                    let mut key = image_resource::ContainerKey::FromTargetSize(
+                        (replaced.0 as f32, replaced.1 as f32),
+                        node.EffectiveZoom(),
+                        device_pixel_ratio,
+                    );
                     // StyleEngine::ResolveColorSchemeForEmbedding reads the
                     // embedding element's computed color-scheme.
                     key.preferred_color_scheme =
