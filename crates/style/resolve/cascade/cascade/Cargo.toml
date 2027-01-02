@@ -16,7 +16,7 @@ style_sheets = { path = "../../../style_sheets" }
 style_values = { path = "../../../../base/style_values" }
 cssom = { path = "../../../../dom/cssom" }
 dom = { package = "dom_node", path = "../../../../dom/dom_node" }
-font_engine = { path = "../../../../text/font_engine" }
+font_contracts = { path = "../../../../text/font_contracts" }
 foundation = { path = "../../../../base/foundation" }
 gfx = { path = "../../../../base/gfx" }
 layout_style = { path = "../../../../layout/layout_style" }

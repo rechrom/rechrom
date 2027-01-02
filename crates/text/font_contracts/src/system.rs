@@ -61,7 +61,7 @@ impl SystemFontSettings {
     /// SetStatusFontMetrics (font_cache_skia_win.cc:134-153): the stored
     /// heights pass through EnsureMinimumFontHeightIfNeeded. FontEngine calls
     /// this once when it applies the embedding's settings.
-    pub(crate) fn SetFontMetrics(mut self) -> Self {
+    pub fn SetFontMetrics(mut self) -> Self {
         self.menu_font.height = self.EnsureMinimumFontHeightIfNeeded(self.menu_font.height);
         self.small_caption_font.height =
             self.EnsureMinimumFontHeightIfNeeded(self.small_caption_font.height);

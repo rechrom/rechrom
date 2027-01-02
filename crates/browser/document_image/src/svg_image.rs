@@ -525,7 +525,7 @@ impl SVGImageDecoder {
         let source = Rc::downgrade(&document);
         let mut isolated = IsolatedSVGDocument {
             style_engine: Box::new(style::StyleEngine::new(
-                source, style_inputs.clone(), self.style_components.clone(),
+                source, style_inputs.clone(), self.style_components.clone(), None, None,
             )),
             style_inputs,
             document,

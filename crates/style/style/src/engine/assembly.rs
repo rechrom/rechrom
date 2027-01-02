@@ -2,13 +2,11 @@
 //! Instances selected by the embedder. Only the algorithms are shared across
 //! frames. Pending changes and retained style data belong to each Document.
 use super::*;
-use font_engine::embedder::StyleFontComponents;
 
 /// Use named fields to supply every instance without constructing defaults.
 /// Matching is shared by resolution, invalidation and rule-only queries.
 #[derive(Clone)]
 pub struct StyleComponents {
-    pub fonts: StyleFontComponents,
     pub style_sheets: Rc<dyn IStyleSheetEngine>,
     pub invalidation: Rc<dyn IStyleInvalidationEngine>,
     pub recalc: Rc<dyn IStyleRecalcEngine>,
@@ -20,7 +18,6 @@ pub struct StyleComponents {
 impl Default for StyleComponents {
     fn default() -> Self {
         Self {
-            fonts: StyleFontComponents::default(),
             style_sheets: Rc::new(StyleSheetEngine::default()),
             invalidation: Rc::new(StyleInvalidationEngine::default()),
             recalc: Rc::new(StyleRecalcEngine),

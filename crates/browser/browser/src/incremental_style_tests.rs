@@ -63,7 +63,7 @@ fn update_with_environment(
     heap.DeferCollection();
     // The Document's one StyleEngine, kept across its updates: a new engine
     // has no active sheets or RuleSets and recalculates every element.
-    let (engine, inputs) = crate::page::lifecycle::test_support::FixtureStyleEngine(owner, |_| {});
+    let (engine, inputs) = crate::page::lifecycle::test_support::FixtureStyleEngine(owner, || None);
     inputs.SetMedia(environment.clone());
     let mut engine = engine.borrow_mut();
     engine.RecalcStyleForDocument(owner).expect("style update");

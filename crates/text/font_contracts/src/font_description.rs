@@ -20,7 +20,7 @@ use super::font_smoothing_mode::FontSmoothingMode;
 use super::font_variant_alternates::FontVariantAlternates;
 use super::font_variant_emoji::FontVariantEmoji;
 use super::font_width_variant::FontWidthVariant;
-use super::opentype::font_settings::{FontFeatureSettings, FontVariationSettings};
+use super::font_settings::{FontFeatureSettings, FontVariationSettings};
 use super::resolved_font_features::ResolvedFontFeatures;
 use super::text_rendering_mode::TextRenderingMode;
 use super::typesetting_features::{kCaps, kKerning, kLigatures, TypesettingFeatures};
@@ -521,8 +521,8 @@ impl FontDescription {
     }
 
     // cpp: font_engine/fonts/font_description.h:261-263
-    pub fn GetTextSpacingTrim(&self) -> super::shaping::text_spacing_trim::TextSpacingTrim {
-        use super::shaping::text_spacing_trim::TextSpacingTrim;
+    pub fn GetTextSpacingTrim(&self) -> super::text_spacing_trim::TextSpacingTrim {
+        use super::text_spacing_trim::TextSpacingTrim;
         match self.fields_.get(TEXT_SPACING_TRIM, 2) {
             0 => TextSpacingTrim::kNormal,
             1 => TextSpacingTrim::kSpaceAll,
@@ -534,7 +534,7 @@ impl FontDescription {
     // cpp: platform/fonts/font_description.h:401-403
     pub fn SetTextSpacingTrim(
         &mut self,
-        value: super::shaping::text_spacing_trim::TextSpacingTrim,
+        value: super::text_spacing_trim::TextSpacingTrim,
     ) {
         self.fields_.set(TEXT_SPACING_TRIM, 2, value as u64);
     }

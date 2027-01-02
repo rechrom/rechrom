@@ -4,5 +4,4 @@
 #![allow(non_snake_case)]
 
 pub mod element;
-pub mod font_builder;
 pub mod layout_theme;

@@ -1415,7 +1415,7 @@ impl ComputedStyle {
 
     // cpp: layoutng_style/style/computed_style.h:796-798
     pub fn GetFontSizeStyle(&self) -> FontSizeStyle<'_> {
-        FontSizeStyle::new(self.GetFont(), self.LineHeight(), self.EffectiveZoom())
+        FontSizeStyle::new(unsafe { self.GetFont().as_ref() }, self.LineHeight(), self.EffectiveZoom())
     }
 
     // cpp: layoutng_style/style/computed_style.h:801-803
@@ -4654,6 +4654,19 @@ impl ComputedStyleBuilder {
         self.Floating() != EFloat::kNone
     }
 
+    /// Before Layout binds faces, stage only the CSS description. FontBuilder
+    /// compares language override and palette identity separately from value
+    /// equality (font_builder.cc:577-582, font_description.cc:154).
+    pub fn StageFontDescription(&mut self, description: &FontDescription) {
+        let current = self.GetFontDescription();
+        if current != description
+            || current.FontLanguageOverride() != description.FontLanguageOverride()
+            || current.GetFontPalette() != description.GetFontPalette()
+        {
+            self.SetFont(Member::from_ptr(MakeGarbageCollected(Font::new(description.clone()))));
+        }
+    }
+
     // cpp: layoutng_style/style/computed_style.h:3241-3246
     pub fn SetFontDescription(&mut self, description: &FontDescription) {
         let font = unsafe { &*self.GetFont() };
@@ -4677,7 +4690,7 @@ impl ComputedStyleBuilder {
 
     // cpp: layoutng_style/style/computed_style.h:3254-3256
     pub fn GetFontSizeStyle(&self) -> FontSizeStyle<'_> {
-        FontSizeStyle::new(self.GetFont(), self.LineHeight(), self.EffectiveZoom())
+        FontSizeStyle::new(unsafe { self.GetFont().as_ref() }, self.LineHeight(), self.EffectiveZoom())
     }
 
     // cpp: layoutng_style/style/computed_style.h:3259-3261

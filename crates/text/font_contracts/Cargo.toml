@@ -1,0 +1,8 @@
+[package]
+name = "font_contracts"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+foundation = { path = "../../base/foundation" }
+text_break = { path = "../text_break" }

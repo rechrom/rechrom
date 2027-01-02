@@ -37,13 +37,18 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
         // This private document admits no URL/resource effects (no system
         // font query outbox). Its already decoded emergency face supplies
         // ordinary shaping without I/O.
+        let cache = Rc::new(std::cell::OnceCell::from(fonts.clone()));
         let environment = Arc::new(FrameEnvironment {
             font_queries: None,
             font_engine: Some(fonts),
             ..environment
         });
         let inputs = Rc::new(StyleEnvironment::default());
-        let style = style::StyleEngine::new(document.clone(), inputs.clone(), Default::default());
+        let style = style::StyleEngine::new(
+            document.clone(), inputs.clone(), Default::default(),
+            Some(Rc::new(crate::FontMetricsEngine::new(cache.clone()))),
+            Some(Rc::new(crate::TextMeasurementEngine::new(cache))),
+        );
         Box::new(StagingLifecycle {
             document,
             style: Rc::new(RefCell::new(style)),
@@ -114,9 +119,6 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
                 // The staging Page's default Settings (no pointer devices).
                 style::media_queries::web_preferences::PointerDeviceSettings::default(),
             );
-            if let Some(fonts) = &self.environment.font_engine {
-                self.inputs.SetFontEngine(fonts.clone());
-            }
             self.inputs.SetFrameMedia(&facts);
             let mut media =
                 style::media_queries::media_values_cached::MediaValuesCachedData::FromFrame(&facts);

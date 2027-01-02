@@ -1,0 +1,66 @@
+//! Font values and the document-facing measurement interfaces.
+//! No face selection, shaping backend, cache or resource service.
+#![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
+
+use description::{FontDescription, FontMetrics};
+use std::sync::Arc;
+use system::SystemFontSettings;
+use text_break::layout_locale::LayoutLocale;
+
+pub mod description;
+pub mod font_baseline;
+pub mod font_description;
+pub mod font_family;
+pub mod font_features;
+pub mod font_height;
+pub mod font_metrics;
+pub mod font_optical_sizing;
+pub mod font_orientation;
+pub mod font_palette;
+pub mod font_selection_types;
+pub mod font_settings;
+pub mod font_size_adjust;
+pub mod font_smoothing_mode;
+pub mod font_variant_alternates;
+pub mod font_variant_east_asian;
+pub mod font_variant_emoji;
+pub mod font_variant_numeric;
+pub mod font_vertical_position_type;
+pub mod font_width_variant;
+pub mod resolved_font_features;
+pub mod system;
+pub mod text_rendering_mode;
+pub mod text_spacing_trim;
+pub mod typesetting_features;
+
+/// A pending answer is retried after the provider admits new faces.
+pub enum StyleFontResult<T> {
+    Ready(T),
+    Pending,
+    Unavailable,
+}
+
+pub trait IFontMetricsEngine {
+    fn GetMetrics(&self, description: &FontDescription) -> StyleFontResult<FontMetrics>;
+
+    fn MathScriptScales(
+        &self,
+        _description: &FontDescription,
+    ) -> StyleFontResult<Option<(f32, f32)>> {
+        StyleFontResult::Ready(None)
+    }
+
+    fn SystemFontSettings(&self) -> Option<Arc<SystemFontSettings>> {
+        None
+    }
+}
+
+/// core/layout/text_utils.cc:14-24. Borrow the original UTF-16 text.
+pub trait ITextMeasurementEngine {
+    fn TextWidth(
+        &self,
+        description: &FontDescription,
+        text: &[u16],
+        directional_override: bool,
+    ) -> StyleFontResult<f32>;
+}

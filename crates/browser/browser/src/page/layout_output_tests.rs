@@ -137,7 +137,6 @@ fn preview_paints_without_installing_input_on_document_replacement() {
 
         let matching = Rc::new(engine_lifecycle::FixtureMatching::default());
         let components = crate::StyleComponents {
-            fonts: Default::default(),
             style_sheets: Rc::new(crate::StyleSheetEngine::default()),
             invalidation: Rc::new(crate::StyleInvalidationEngine::default()),
             recalc: Rc::new(crate::StyleRecalcEngine),
@@ -426,7 +425,7 @@ fn initial_engines_are_the_supplied_instances_and_commits_replace_them() {
         assert!(std::ptr::addr_eq(first.Style(), style.as_ref()));
         assert!(std::ptr::addr_eq(first.Layout(), layout.as_ref()));
         assert!(std::ptr::addr_eq(first.animation.borrow().as_ref(), initial));
-        assert!(style.borrow().Query().FontEngine().is_some());
+        assert!(first.FontEngine().is_some());
         for title in ["first", "second"] {
             let previous = page.MainDocument();
             page.state.MainFrame().ApplyAnimationTick(AnimationTick {
@@ -442,6 +441,7 @@ fn initial_engines_are_the_supplied_instances_and_commits_replace_them() {
             assert!(!Rc::ptr_eq(previous.layout.as_ref().unwrap(), current.layout.as_ref().unwrap()));
             assert!(current.Style().borrow().Query().BelongsTo(current.document.borrow().GetDocument()));
             assert!(previous.Style().borrow().Query().IsDetached());
+            assert!(previous.FontEngine().is_none());
             assert!(matches!(previous.Style().borrow_mut().RecalcStyle(), Err(style::DocumentStyleError::DetachedDocument)));
         }
     });

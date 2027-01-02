@@ -266,6 +266,13 @@ pub fn PropagateStyleToViewport(
         builder.SetScrollPaddingLeft(style.ScrollPaddingLeft());
     }
 
-    builder.UpdateFontOrientation();
+    // Blink style_resolver.cc:3698. Propagate the description before Layout
+    // binds a face, just as for the initial document style.
+    let orientation = builder.ComputeFontOrientation();
+    if builder.GetFontDescription().Orientation() != orientation {
+        let mut description = builder.GetFontDescription().clone();
+        description.SetOrientation(orientation);
+        builder.StageFontDescription(&description);
+    }
     TakeBuilderStyle(builder)
 }

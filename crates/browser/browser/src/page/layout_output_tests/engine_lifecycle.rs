@@ -13,7 +13,7 @@ use paint::{
     EditingPaintState, PaintLifecycleObserver, PaintUpdateInput, PaintUpdateResult,
     ScrollCullRectAdmission,
 };
-use style::{mutation::StyleChangeSet, embedder::{IStyleDocumentObserver, StyleEnvironment}, DocumentStyleError};
+use style::{mutation::StyleChangeSet, embedder::IStyleDocumentObserver, DocumentStyleError};
 use document::engine::IDocumentEngine as _;
 
 /// ImageTimeline starts at (0, 0), while PageAnimator uses the host's
@@ -176,16 +176,28 @@ impl ILayoutEngine for Traced<layout::LayoutEngine> {
     }
 }
 
-fn traced_style(owner: &Rc<RefCell<DOM>>, components: crate::StyleComponents, calls: Rc<Calls>) -> crate::StyleInstances {
-    let inputs = Rc::new(StyleEnvironment::default());
-    let source = Rc::downgrade(owner);
-    let style = crate::StyleEngine::new(source, inputs.clone(), components.clone());
-    (Rc::new(RefCell::new(Traced(style, calls.clone()))), Rc::new(move |owner, inputs| {
-        calls.documents.set(calls.documents.get() + 1);
+fn traced_style(
+    owner: &Rc<RefCell<DOM>>,
+    components: crate::StyleComponents,
+    calls: Rc<Calls>,
+    fonts: impl Fn(&crate::StyleBindings) -> (
+        Option<Rc<dyn crate::IFontMetricsEngine>>,
+        Option<Rc<dyn crate::ITextMeasurementEngine>>,
+    ) + 'static,
+) -> crate::StyleInstances {
+    let first = Cell::new(true);
+    crate::assemble_style(owner, Rc::new(move |owner, bindings| {
+        if !first.replace(false) {
+            calls.documents.set(calls.documents.get() + 1);
+        }
+        let (metrics, measurement) = fonts(bindings);
         let source = Rc::downgrade(owner);
-        let style = crate::StyleEngine::new(source, inputs, components.clone());
+        let style = crate::StyleEngine::new(
+            source, bindings.environment.clone(), components.clone(),
+            metrics, measurement,
+        );
         Rc::new(RefCell::new(Traced(style, calls.clone())))
-    }), inputs)
+    }))
 }
 
 impl AsMut<dyn style::queries::StyleQueries> for Traced<style::StyleEngine> {
@@ -964,7 +976,6 @@ fn injected_engines_drive_updates_after_navigation() {
         let style = traced_style(
             document.arena(),
             crate::StyleComponents {
-                fonts: Default::default(),
                 style_sheets: Rc::new(crate::StyleSheetEngine::new(sheets.clone(), sync.clone())),
                 invalidation: invalidation.clone(),
                 recalc: recalc.clone(),
@@ -973,6 +984,10 @@ fn injected_engines_drive_updates_after_navigation() {
                 matching: matching.clone(),
             },
             css.clone(),
+            |bindings| (
+                Some(Rc::new(crate::FontMetricsEngine::new(bindings.fonts.clone()))),
+                Some(Rc::new(crate::TextMeasurementEngine::new(bindings.fonts.clone()))),
+            ),
         );
         let registry = std::sync::Arc::new(crate::CreateLayoutRegistry());
         let layout = layout::LayoutEngine::new_in(registry.clone(), Default::default());
@@ -1184,51 +1199,39 @@ fn injected_engines_drive_updates_after_navigation() {
 /// Otherwise the first navigation silently restores native text measurement.
 #[test]
 fn style_font_components_survive_document_replacement() {
-    use font_engine::{
-        description::{FontDescription, FontMetrics},
-        shaping::StyleTextMeasurement,
-        FontCompute, FontEngine, FontError,
-    };
+    use font_engine::description::{FontDescription, FontMetrics};
+    use crate::StyleFontResult;
 
-    struct Metrics(Cell<usize>);
+    struct Metrics(Rc<Cell<usize>>, crate::FontMetricsEngine);
     impl crate::IFontMetricsEngine for Metrics {
-        fn GetMetrics(
-            &self,
-            cache: &mut FontEngine,
-            description: &FontDescription,
-        ) -> FontCompute<FontMetrics> {
-            // Only override the CSS length probe. The native control still
-            // exercises real font selection and any resulting retries.
+        fn GetMetrics(&self, description: &FontDescription) -> StyleFontResult<FontMetrics> {
             if description.ComputedSize() == 37.0 {
                 self.0.set(self.0.get() + 1);
                 let mut metrics = FontMetrics::default();
                 metrics.SetZeroWidth(13.0);
                 metrics.SetXHeight(11.0);
-                return FontCompute::Ready(metrics);
+                return StyleFontResult::Ready(metrics);
             }
-            crate::IFontMetricsEngine::GetMetrics(&crate::FontMetricsEngine, cache, description)
+            self.1.GetMetrics(description)
         }
     }
 
-    struct Width(Cell<usize>);
+    struct Width(Rc<Cell<usize>>, crate::TextMeasurementEngine);
     impl crate::ITextMeasurementEngine for Width {
         fn TextWidth(
             &self,
-            cache: &mut FontEngine,
             description: &FontDescription,
             text: &[u16],
             directional_override: bool,
-        ) -> Result<StyleTextMeasurement, FontError> {
+        ) -> StyleFontResult<f32> {
             assert!(!text.is_empty());
             self.0.set(self.0.get() + 1);
-            crate::ITextMeasurementEngine::TextWidth(
-                &crate::TextMeasurementEngine, cache, description, text, directional_override,
-            )
+            self.1.TextWidth(description, text, directional_override)
         }
     }
 
     crate::test_thread::run(|| {
-        for (metrics, enabled) in [(false, false), (true, false), (true, true)] {
+        for (metrics, enabled) in [(false, false), (true, false), (false, true), (true, true)] {
             let services = crate::FontServices::new(
                 crate::FontComponents {
                     typefaces: if enabled {
@@ -1238,7 +1241,7 @@ fn style_font_components_survive_document_replacement() {
                     } else {
                         None
                     },
-                    matching: metrics.then(|| std::sync::Arc::new(crate::FontMatchingEngine) as _),
+                    matching: (metrics || enabled).then(|| std::sync::Arc::new(crate::FontMatchingEngine) as _),
                     shaping: enabled.then(|| std::sync::Arc::new(crate::FontShapingEngine) as _),
                     raster: None,
                     outlines: None,
@@ -1246,28 +1249,30 @@ fn style_font_components_survive_document_replacement() {
                 None,
             );
             let context = crate::BrowserContext::new(None, crate::ContextOptions::new(services.into()));
-            let widths = Rc::new(Width(Cell::new(0)));
-            let glyphs = Rc::new(Metrics(Cell::new(0)));
+            let widths = Rc::new(Cell::new(0));
+            let glyphs = Rc::new(Cell::new(0));
             let mut rendering = navigation_engines();
-            let fonts = crate::StyleFontComponents {
-                metrics: if metrics { Some(glyphs.clone()) } else { None },
-                measurement: if enabled { Some(widths.clone()) } else { None },
-            };
             let invalidation = Rc::new(ObservedInvalidation::default());
             let calls = Rc::new(Calls::default());
-            let mut components = crate::StyleComponents {
-                fonts,
-                ..Default::default()
-            };
+            let mut components = crate::StyleComponents::default();
             if enabled {
                 components.invalidation = invalidation.clone();
             }
-            let style = traced_style(rendering.initial.document.arena(), components, calls.clone());
+            let style = traced_style(rendering.initial.document.arena(), components, calls.clone(), {
+                let glyphs = glyphs.clone();
+                let widths = widths.clone();
+                move |bindings| (
+                    metrics.then(|| Rc::new(Metrics(glyphs.clone(),
+                        crate::FontMetricsEngine::new(bindings.fonts.clone()))) as _),
+                    enabled.then(|| Rc::new(Width(widths.clone(),
+                        crate::TextMeasurementEngine::new(bindings.fonts.clone()))) as _),
+                )
+            });
             rendering.initial.SetTestStyle(style);
             let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
             for kind in ["date", "time"] {
-                widths.0.set(0);
-                glyphs.0.set(0);
+                widths.set(0);
+                glyphs.set(0);
                 page.ParseDocumentSource(&format!(
                     "<!doctype html><input type={kind}>\
                      <div id=units style='font-size:37px;width:2ch;height:3ex'></div>"
@@ -1279,7 +1284,7 @@ fn style_font_components_survive_document_replacement() {
                 let tree = owner.GetDocument();
                 let unit_style = tree.ResolvedStyleFor(tree.FindNodeById(units).unwrap())
                     .unwrap().ComputedStyle().unwrap();
-                assert_eq!(glyphs.0.get() > 0, metrics);
+                assert_eq!(glyphs.get() > 0, metrics);
                 if metrics {
                     assert_eq!(unit_style.Width().Pixels(), 26.0);
                     assert_eq!(unit_style.Height().Pixels(), 33.0);
@@ -1295,7 +1300,7 @@ fn style_font_components_survive_document_replacement() {
                     .unwrap()
                     .ComputedStyle()
                     .unwrap();
-                assert_eq!(widths.0.get() > 0, enabled);
+                assert_eq!(widths.get() > 0, enabled);
                 assert_eq!(style.CustomStyleCallbackDependsOnFont(), enabled);
                 if enabled {
                     // Every pass, including a retry after a font miss, uses

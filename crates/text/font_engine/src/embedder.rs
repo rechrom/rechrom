@@ -10,10 +10,8 @@ pub use crate::engine::components::{
     IFontMatchingEngine, IFontShapingEngine, Utf16Glyph, Utf16Run,
 };
 pub use crate::engine::defaults::{FontMatchingEngine, FontShapingEngine};
-pub use crate::engine::style::{
-    FontMetricsEngine, IFontMetricsEngine, ITextMeasurementEngine, StyleFontComponents,
-    TextMeasurementEngine,
-};
+pub use crate::engine::style::{FontMetricsEngine, TextMeasurementEngine};
+pub use font_contracts::{IFontMetricsEngine, ITextMeasurementEngine, StyleFontResult};
 
 /// The glyph backend the engine samples metrics through. Browser and Raster
 /// implement it through `FontComponents::raster`.

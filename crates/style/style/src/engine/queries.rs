@@ -109,11 +109,6 @@ pub trait StyleQueries {
     // is reparsed at focus/activation time.
     fn UsesWindowInactiveSelector(&self) -> bool;
 
-    /// StyleEngine::GetFontSelector (style_engine.h): the FontCache the
-    /// Document's CSSFontSelector was created over (the Page's FontEngine,
-    /// css_font_selector.cc). None for an engine built without a selector.
-    fn FontEngine(&self) -> Option<&font_engine::FontEngineHandle>;
-
     /// Whether any active sheet carries an @container rule (the
     /// RuleFeatureSet container-query metadata StyleEngine consults before
     /// UpdateStyleAndLayoutTreeForContainer).
@@ -283,15 +278,6 @@ impl StyleQueries for DocumentStyleEngine {
             .ActiveRules()
             .RuleSets()
             .any(|rules| rules.Features().uses_window_inactive_selector)
-    }
-    #[inline]
-    fn FontEngine(&self) -> Option<&font_engine::FontEngineHandle> {
-        if self.detached {
-            return None;
-        }
-        self.font_selector
-            .FontEngine()
-            .or_else(|| self.inputs.FontEngine())
     }
     #[inline]
     fn HasContainerQueries(&self) -> bool {

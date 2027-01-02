@@ -464,7 +464,7 @@ pub(crate) fn LayoutValue(
         // longhands_custom.cc:10221-10228; css_value_id_mappings.h
         // (TextSpacingTrim).
         P::kTextSpacingTrim => {
-            use font_engine::shaping::TextSpacingTrim as T;
+            use font_contracts::description::TextSpacingTrim as T;
             Ident(match style.GetFontDescription().GetTextSpacingTrim() {
                 T::kNormal => V::kNormal,
                 T::kSpaceAll => V::kSpaceAll,

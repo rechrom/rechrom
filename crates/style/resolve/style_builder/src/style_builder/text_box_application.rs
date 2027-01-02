@@ -2,7 +2,7 @@
 //! Chromium text box, fitting, spacing and intentionally empty legacy Apply*.
 #![allow(non_snake_case)]
 use super::*;
-use font_engine::shaping::TextSpacingTrim;
+use font_contracts::description::TextSpacingTrim;
 use style_values::{ETextAutospace, ETextBoxTrim};
 use layout_style::style::{
     text_box_edge::{TextBoxEdge, TextBoxEdgeType as Edge},
@@ -266,7 +266,7 @@ pub(super) fn ApplyInternal(
             };
             let mut d = b.GetFontDescription().clone();
             d.SetTextSpacingTrim(trim);
-            StageFontDescription(b, &d);
+            b.StageFontDescription(&d);
         }
         // style_builder_converter.cc:4244-4292. List order is type/target/limit.
         kTextFit => {

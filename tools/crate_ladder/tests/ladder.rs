@@ -64,6 +64,7 @@ const ROOTS: &[(&str, Root)] = &[
     // third_party/blink/renderer/platform/{fonts,image-decoders,graphics}
     // sit below core; their Rust packages are services every document
     // engine and value root may name.
+    ("font_contracts", Root::Platform),
     ("font_engine", Root::Platform),
     // third_party/blink/renderer/platform/text: break iterators, bidi,
     // character properties, hyphenation, LayoutLocale. platform/fonts
@@ -2391,8 +2392,12 @@ fn style_three_doors() {
     for name in STYLE_ORDER {
         assert!(style_engine.contains(name), "{name} is not a Style package in ENGINES");
     }
+    let font_backend = normalize(&root().join("crates/text/font_engine"));
     for manifest in &style_manifests {
         let (name, deps) = manifest_path_deps(manifest);
+        if production_path_deps(manifest.parent().unwrap()).1.contains(&font_backend) {
+            violations.push(format!("{name} -> font_engine: inject services through font_contracts"));
+        }
         let rank = STYLE_ORDER.iter().position(|other| *other == name).unwrap();
         for to in deps.iter().filter_map(|dep| packages.get(dep)) {
             // Only the local composition root selects a collector or
@@ -3961,17 +3966,19 @@ fn link_symbols(file: &Path) -> (Vec<(usize, String)>, Vec<usize>) {
 ///     only inside `crates/text/font_engine`;
 /// (d) `font_engine` and `text_break` are Platform roots; `text_break`
 ///     (platform/text, below platform/fonts) names only Base roots and
-///     `font_engine` names Base roots and `text_break`.
+///     `font_contracts` adds only `text_break`. The implementation may also name `font_contracts`.
 #[test]
 fn font_engine_three_doors() {
     let font_dir = normalize(&root().join("crates/text/font_engine"));
+    let contracts_dir = normalize(&root().join("crates/text/font_contracts"));
     let text_break_dir = normalize(&root().join("crates/text/text_break"));
     let tiers = tiers();
     let mut violations = Vec::new();
 
-    // (d) Tiers and production edges of the two platform roots.
+    // (d) Contracts stay below the font implementation.
     for (name, dir, allowed) in [
-        (FONT_FACADE, &font_dir, &["text_break"][..]),
+        (FONT_FACADE, &font_dir, &["text_break", "font_contracts"][..]),
+        ("font_contracts", &contracts_dir, &["text_break"][..]),
         ("text_break", &text_break_dir, &[][..]),
     ] {
         if tiers.get(name) != Some(&Tier::Root(Root::Platform)) {
@@ -3982,7 +3989,7 @@ fn font_engine_three_doors() {
             let ok = allowed.contains(&to.as_str()) || tiers.get(to.as_str()) == Some(&Tier::Root(Root::Base));
             if !ok {
                 violations.push(format!(
-                    "{name} -> {to}: text_break names only Base roots; font_engine names Base roots and text_break"
+                    "{name} -> {to}: expected a Base root or one of {allowed:?}"
                 ));
             }
         }
@@ -3991,7 +3998,7 @@ fn font_engine_three_doors() {
     // (b) Inside: no link-time exports or imports.
     let mut exported = BTreeSet::new();
     let mut platform_modules = BTreeSet::new();
-    for dir in [&font_dir, &text_break_dir] {
+    for dir in [&font_dir, &contracts_dir, &text_break_dir] {
         let mut files = Vec::new();
         all_rust_files(dir, &mut files);
         for file in files {

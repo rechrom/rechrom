@@ -1,104 +1,105 @@
-//! Borrowed computations over the same FontCache. CSS font-relative units
-//! need primary metrics. Only callers measuring actual text need the bidi
-//! and shaping path in PlainTextPainter.
-use super::{
-    FontCompute, FontDescription, FontEngine, FontError, FontMetrics, StyleTextMeasurement,
-};
-use std::rc::Rc;
+//! Document-scoped font services. Only the adapters know how to borrow the
+//! cache and enqueue misses. Consumers never receive cache or request handles.
+use super::{FontCompute, FontDescription, FontEngine, FontEngineHandle, FontMetrics};
+use crate::system::SystemFontSettings;
+use std::{cell::OnceCell, rc::Rc, sync::Arc};
 
-/// Style's font computations. The document keeps its own cache binding and
-/// pending flag. These instances can be shared across document replacements.
-#[derive(Clone)]
-pub struct StyleFontComponents {
-    /// Omit for description-only CSS. Font-dependent lengths then use
-    /// the existing unresolved-font fallback until a face is available.
-    pub metrics: Option<Rc<dyn IFontMetricsEngine>>,
-    pub measurement: Option<Rc<dyn ITextMeasurementEngine>>,
+use font_contracts::{IFontMetricsEngine, ITextMeasurementEngine, StyleFontResult};
+
+/// A Page creates its initial engines before the frame supplies its catalog.
+/// The slot is filled once and is never reused for another document.
+pub struct FontMetricsEngine {
+    cache: Rc<OnceCell<FontEngineHandle>>,
 }
 
-impl Default for StyleFontComponents {
-    fn default() -> Self {
-        Self {
-            metrics: Some(Rc::new(FontMetricsEngine)),
-            measurement: Some(Rc::new(TextMeasurementEngine)),
-        }
+impl FontMetricsEngine {
+    pub fn new(cache: Rc<OnceCell<FontEngineHandle>>) -> Self {
+        Self { cache }
+    }
+
+    fn Lookup<T>(
+        &self,
+        query: impl FnOnce(&mut FontEngine) -> FontCompute<T>,
+    ) -> StyleFontResult<T> {
+        let Some(cache) = self.cache.get() else {
+            return StyleFontResult::Unavailable;
+        };
+        cache.with_mut(|engine| match query(engine) {
+            FontCompute::Ready(value) => StyleFontResult::Ready(value),
+            FontCompute::Pending(pending) => {
+                engine.QueueSystemQueries(&pending);
+                StyleFontResult::Pending
+            }
+            FontCompute::Error(_) => StyleFontResult::Unavailable,
+        })
     }
 }
-
-/// A pure lookup. CSSFontSelector queues misses for the Page to resolve.
-pub trait IFontMetricsEngine {
-    fn GetMetrics(
-        &self,
-        cache: &mut FontEngine,
-        description: &FontDescription,
-    ) -> FontCompute<FontMetrics>;
-
-    /// OpenType MATH script and scriptscript scale factors for the primary
-    /// font. Description-only hosts use the CSS fallback.
-    fn MathScriptScales(
-        &self,
-        _cache: &mut FontEngine,
-        _description: &FontDescription,
-    ) -> FontCompute<Option<(f32, f32)>> {
-        FontCompute::Ready(None)
-    }
-}
-
-pub struct FontMetricsEngine;
 
 impl IFontMetricsEngine for FontMetricsEngine {
-    fn GetMetrics(
-        &self,
-        cache: &mut FontEngine,
-        description: &FontDescription,
-    ) -> FontCompute<FontMetrics> {
-        cache.GetMetrics(description, cache.Query().ContextVersion())
+    fn GetMetrics(&self, description: &FontDescription) -> StyleFontResult<FontMetrics> {
+        self.Lookup(|cache| cache.GetMetrics(description, cache.ContextVersion()))
+    }
+
+    fn SystemFontSettings(&self) -> Option<Arc<SystemFontSettings>> {
+        self.cache
+            .get()?
+            .with_mut(|cache| Some(cache.SystemFontSettings().clone()))
     }
 
     // Blink core/css/resolver/style_builder_converter.cc:858-885.
     fn MathScriptScales(
         &self,
-        cache: &mut FontEngine,
         description: &FontDescription,
-    ) -> FontCompute<Option<(f32, f32)>> {
+    ) -> StyleFontResult<Option<(f32, f32)>> {
         use crate::shaping::{MathConstants, OpenTypeMathSupport};
-        cache.PrimaryMetric(description, cache.ContextVersion(), |data| {
-            let face = data.PlatformData().GetHarfBuzzFace();
-            if !OpenTypeMathSupport::HasMathData(face) {
-                return None;
-            }
-            let value = |key| OpenTypeMathSupport::MathConstant(face, key).unwrap_or_default();
-            Some((
-                value(MathConstants::kScriptPercentScaleDown),
-                value(MathConstants::kScriptScriptPercentScaleDown),
-            ))
+        self.Lookup(|cache| {
+            cache.PrimaryMetric(description, cache.ContextVersion(), |data| {
+                let face = data.PlatformData().GetHarfBuzzFace();
+                if !OpenTypeMathSupport::HasMathData(face) {
+                    return None;
+                }
+                let value = |key| OpenTypeMathSupport::MathConstant(face, key).unwrap_or_default();
+                Some((
+                    value(MathConstants::kScriptPercentScaleDown),
+                    value(MathConstants::kScriptScriptPercentScaleDown),
+                ))
+            })
         })
     }
 }
 
-/// core/layout/text_utils.cc:14-24. The text is borrowed for this call.
-/// Return outstanding requests even when a fallback supplied a width.
-pub trait ITextMeasurementEngine {
-    fn TextWidth(
-        &self,
-        cache: &mut FontEngine,
-        description: &FontDescription,
-        text: &[u16],
-        directional_override: bool,
-    ) -> Result<StyleTextMeasurement, FontError>;
+pub struct TextMeasurementEngine {
+    cache: Rc<OnceCell<FontEngineHandle>>,
 }
 
-pub struct TextMeasurementEngine;
+impl TextMeasurementEngine {
+    pub fn new(cache: Rc<OnceCell<FontEngineHandle>>) -> Self {
+        Self { cache }
+    }
+}
 
 impl ITextMeasurementEngine for TextMeasurementEngine {
     fn TextWidth(
         &self,
-        cache: &mut FontEngine,
         description: &FontDescription,
         text: &[u16],
         directional_override: bool,
-    ) -> Result<StyleTextMeasurement, FontError> {
+    ) -> StyleFontResult<f32> {
+        let Some(cache) = self.cache.get() else {
+            return StyleFontResult::Unavailable;
+        };
         let direction = crate::plain_text_painter::PlainTextPainter::BaseDirection(text);
-        cache.MeasureTextForStyle(description, text, direction, directional_override)
+        cache.with_mut(|engine| {
+            let Ok(measurement) =
+                engine.MeasureTextForStyle(description, text, direction, directional_override)
+            else {
+                return StyleFontResult::Unavailable;
+            };
+            engine.QueueSystemQueries(&measurement.pending);
+            match measurement.width {
+                Some(width) => StyleFontResult::Ready(width),
+                None => StyleFontResult::Pending,
+            }
+        })
     }
 }

@@ -16,6 +16,12 @@ pub trait StyleEngineTesting {
         inputs: std::rc::Rc<crate::embedder::StyleEnvironment>,
         components: crate::embedder::StyleComponents,
     ) -> Self where Self: Sized;
+    fn for_document_with_fonts(
+        owner: &dom::style_document::StyleDocument,
+        inputs: std::rc::Rc<crate::embedder::StyleEnvironment>,
+        metrics: std::rc::Rc<dyn crate::embedder::IFontMetricsEngine>,
+        measurement: std::rc::Rc<dyn crate::embedder::ITextMeasurementEngine>,
+    ) -> Self where Self: Sized;
     fn RecalcStyleForDocument(
         &mut self,
         document: &mut dom::style_document::StyleDocument,
@@ -61,6 +67,14 @@ impl StyleEngineTesting for DocumentStyleEngine {
         components: crate::embedder::StyleComponents,
     ) -> Self {
         Self::for_document(owner, inputs, components)
+    }
+    fn for_document_with_fonts(
+        owner: &dom::style_document::StyleDocument,
+        inputs: std::rc::Rc<crate::embedder::StyleEnvironment>,
+        metrics: std::rc::Rc<dyn crate::embedder::IFontMetricsEngine>,
+        measurement: std::rc::Rc<dyn crate::embedder::ITextMeasurementEngine>,
+    ) -> Self {
+        Self::build(owner, inputs, Default::default(), Some(metrics), Some(measurement))
     }
     fn RecalcStyleForDocument(
         &mut self,

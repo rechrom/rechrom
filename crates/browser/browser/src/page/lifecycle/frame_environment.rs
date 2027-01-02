@@ -118,21 +118,17 @@ impl PageState {
     /// A screen or settings update must preserve that same binding.
     pub(crate) fn EnvironmentForDocument(&self, doc: &DocumentEngines) -> Arc<FrameEnvironment> {
         let page = self.FrameEnvironment();
-        let Some(style) = &doc.style else { return page };
-        let style = style.borrow();
-        let Some(engine) = style.Query().FontEngine() else {
-            return page;
-        };
+        let Some(engine) = doc.FontEngine() else { return page };
         if page
             .font_engine
             .as_ref()
-            .is_some_and(|current| current.ptr_eq(engine))
+            .is_some_and(|current| current.ptr_eq(&engine))
         {
             return page;
         }
         Arc::new(FrameEnvironment {
-            font_engine: Some(engine.clone()),
             font_queries: engine.with_mut(|engine| engine.Query().QueryCollector()),
+            font_engine: Some(engine),
             ..(*page).clone()
         })
     }
@@ -260,13 +256,6 @@ impl LocalFrame {
             page.settings.forced_colors.get(),
             page.settings.pointer_device.get(),
         )
-    }
-}
-
-impl DocumentEngines {
-    /// The FontEngine attached to this Document's CSSFontSelector.
-    pub(crate) fn FontEngine(&self) -> Option<font_engine::FontEngineHandle> {
-        self.style.as_ref()?.borrow().Query().FontEngine().cloned()
     }
 }
 

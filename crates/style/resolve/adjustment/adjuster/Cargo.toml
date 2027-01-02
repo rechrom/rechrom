@@ -11,4 +11,4 @@ dom = { package = "dom_node", path = "../../../../dom/dom_node" }
 foundation = { path = "../../../../base/foundation" }
 layout_style = { path = "../../../../layout/layout_style" }
 style_values = { path = "../../../../base/style_values" }
-font_engine = { path = "../../../../text/font_engine" }
+font_contracts = { path = "../../../../text/font_contracts" }

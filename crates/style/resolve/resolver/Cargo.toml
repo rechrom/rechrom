@@ -22,7 +22,7 @@ cssom = { path = "../../../dom/cssom" }
 # The node tree below Layout (`dom_node`), named `dom` in source; Style no
 # longer sits above Layout through the LayoutTreeBuilder host.
 dom = { package = "dom_node", path = "../../../dom/dom_node" }
-font_engine = { path = "../../../text/font_engine" }
+font_contracts = { path = "../../../text/font_contracts" }
 text_break = { path = "../../../text/text_break" }
 foundation = { path = "../../../base/foundation" }
 layout_style = { path = "../../../layout/layout_style" }

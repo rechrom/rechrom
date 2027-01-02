@@ -3,9 +3,7 @@
 //! the consuming engine acknowledges a revision, after a successful pass.
 use super::*;
 use crate::media_queries::FrameMediaFacts;
-use font_engine::FontEngineHandle;
 use layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics;
-use std::cell::OnceCell;
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StyleEnvironmentDirty {
@@ -39,7 +37,6 @@ pub trait IStyleEnvironment {
         Option<MenuListNativeThemeMetrics>,
         Option<style_values::NativeSystemColors>,
     );
-    fn FontEngine(&self) -> Option<&FontEngineHandle>;
     fn Interaction(&self) -> UserInteractionState;
     fn PageFocus(&self) -> (bool, bool);
     fn Containers(&self) -> Rc<[(u64, f64, f64)]>;
@@ -52,7 +49,6 @@ pub struct StyleEnvironment {
     media: RefCell<Rc<MediaValuesCachedData>>,
     metrics: Cell<Option<MenuListNativeThemeMetrics>>,
     colors: Cell<Option<style_values::NativeSystemColors>>,
-    fonts: OnceCell<FontEngineHandle>,
     interaction: Cell<UserInteractionState>,
     focus: Cell<Option<(bool, bool)>>,
     containers: RefCell<Rc<[(u64, f64, f64)]>>,
@@ -88,12 +84,6 @@ impl StyleEnvironment {
         let theme = self.metrics.replace(Some(metrics)) != Some(metrics);
         let changed = (theme || colors) && self.Mark(|d| d.theme = true);
         self.SetMedia(MediaValuesCachedData::FromFrame(facts)) || changed
-    }
-
-    pub fn SetFontEngine(&self, engine: FontEngineHandle) {
-        if self.fonts.set(engine).is_ok() {
-            self.FontsChanged();
-        }
     }
 
     pub fn FontsChanged(&self) {
@@ -141,9 +131,6 @@ impl IStyleEnvironment for StyleEnvironment {
         Option<style_values::NativeSystemColors>,
     ) {
         (self.metrics.get(), self.colors.get())
-    }
-    fn FontEngine(&self) -> Option<&FontEngineHandle> {
-        self.fonts.get()
     }
     fn Interaction(&self) -> UserInteractionState {
         self.interaction.get()
@@ -193,11 +180,6 @@ impl DocumentStyleEngine {
             }
         }
         if dirty.fonts {
-            if self.font_selector.FontEngine().is_none() {
-                if let Some(fonts) = self.inputs.FontEngine().cloned() {
-                    self.AttachFontEngine(fonts);
-                }
-            }
             document.GetDirtyTraverser().TakeFontUpdate();
             self.resolver_state.InvalidateMatchedPropertiesCache();
             document.InvalidateStyle(StyleInvalidationScope::FontMetrics);

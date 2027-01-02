@@ -149,7 +149,7 @@ fn ResolveSystemFontLonghand(
     property: CSSPropertyID,
     system_font: CSSValueID,
     document: &dom::style_document::StyleDocument,
-    settings: &font_engine::system::SystemFontSettings,
+    settings: &font_contracts::system::SystemFontSettings,
 ) -> Result<ValueRef, ()> {
     {
         use CSSPropertyID::*;
@@ -220,7 +220,7 @@ fn DefaultFontSize(document: &dom::style_document::StyleDocument) -> f32 {
 // (FontMutation::SystemSettingsChanged) and read back through the font engine.
 fn SystemFontMetrics(
     system_font: CSSValueID,
-    settings: &font_engine::system::SystemFontSettings,
+    settings: &font_contracts::system::SystemFontSettings,
 ) -> Option<(&str, i32)> {
     let metrics = match system_font {
         CSSValueID::kSmallCaption => (settings.SmallCaptionFontFamily(), settings.SmallCaptionFontHeight()),
@@ -234,7 +234,7 @@ fn SystemFontMetrics(
 // layout_theme_font_provider_win.cc:43-75 and layout_theme_font_provider_default.cc:34-56.
 fn SystemFontFamily(
     system_font: CSSValueID,
-    settings: &font_engine::system::SystemFontSettings,
+    settings: &font_contracts::system::SystemFontSettings,
 ) -> std::string::String {
     SystemFontMetrics(system_font, settings)
         .map_or_else(DefaultGUIFont, |(name, _)| name.to_owned())
@@ -243,7 +243,7 @@ fn SystemFontFamily(
 fn SystemFontSize(
     system_font: CSSValueID,
     document: &dom::style_document::StyleDocument,
-    settings: &font_engine::system::SystemFontSettings,
+    settings: &font_contracts::system::SystemFontSettings,
 ) -> f32 {
     if let Some((_, height)) = SystemFontMetrics(system_font, settings) {
         return height as f32;

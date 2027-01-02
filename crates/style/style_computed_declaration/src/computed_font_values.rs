@@ -2,7 +2,7 @@
 //! longhands_custom.cc:4432-4487,4587-4700,4754-4830.
 use style_parser::css_value::ValueRef;
 use crate::css_values::{self as values, Value};
-use font_engine::description::{
+use font_contracts::description::{
     EastAsianForm, EastAsianWidth, FontSizeAdjust, FontSynthesisSmallCaps, FontSynthesisStyle,
     FontSynthesisWeight, FontVariantEmoji, FontVariantPosition, Kerning, FontSizeAdjustMetric as Metric, NumericFigure,
     NumericFraction, NumericSpacing, OpticalSizing, Ordinal, SlashedZero,

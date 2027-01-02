@@ -9,26 +9,42 @@ use ::layout::{lifecycle::ILayoutEngine, LayoutEngine, LayoutRegistry};
 use ::style::{embedder::StyleComponents, queries::IStyleEngine, StyleEngine};
 use document::engine::IDocumentEngine;
 use style::embedder::StyleEnvironment;
+use font_engine::{embedder::{FontMetricsEngine, TextMeasurementEngine}, FontEngineHandle};
 use document::{DocumentComponents, DocumentEngine};
 use dom::DOM;
 use memory_allocator::MemoryAllocator;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-/// Keep the selected algorithms across commits without borrowing a retired
-/// engine. The initial instance and every replacement own distinct state.
-pub type StyleInstances = (
-    Rc<RefCell<dyn IStyleEngine>>,
-    Rc<dyn Fn(&Rc<RefCell<DOM>>, Rc<StyleEnvironment>) -> Rc<RefCell<dyn IStyleEngine>>>,
-    Rc<StyleEnvironment>,
-);
+/// Assembly inputs for exactly one Document. The frame supplies its cache
+/// when attaching the document, before the first style pass.
+#[derive(Default)]
+pub struct StyleBindings {
+    pub environment: Rc<StyleEnvironment>,
+    pub fonts: Rc<std::cell::OnceCell<FontEngineHandle>>,
+}
+
+pub type CreateStyle =
+    Rc<dyn Fn(&Rc<RefCell<DOM>>, &StyleBindings) -> Rc<RefCell<dyn IStyleEngine>>>;
+
+pub type StyleInstances = (Rc<RefCell<dyn IStyleEngine>>, CreateStyle, StyleBindings);
+
+/// Use the same constructor for the initial document and subsequent commits.
+pub fn assemble_style(owner: &Rc<RefCell<DOM>>, create: CreateStyle) -> StyleInstances {
+    let bindings = StyleBindings::default();
+    (create(owner, &bindings), create, bindings)
+}
 
 pub fn style_instances(owner: &Rc<RefCell<DOM>>, components: StyleComponents) -> StyleInstances {
-    let create = move |owner: &Rc<RefCell<DOM>>, inputs: Rc<StyleEnvironment>| -> Rc<RefCell<dyn IStyleEngine>> {
+    assemble_style(owner, Rc::new(move |owner, bindings| {
         let source = Rc::downgrade(owner);
-        Rc::new(RefCell::new(StyleEngine::new(source, inputs, components.clone())))
-    };
-    let inputs = Rc::new(StyleEnvironment::default());
-    (create(owner, inputs.clone()), Rc::new(create), inputs)
+        Rc::new(RefCell::new(StyleEngine::new(
+            source,
+            bindings.environment.clone(),
+            components.clone(),
+            Some(Rc::new(FontMetricsEngine::new(bindings.fonts.clone()))),
+            Some(Rc::new(TextMeasurementEngine::new(bindings.fonts.clone()))),
+        )))
+    }))
 }
 
 /// Initial live instance and the assembly code for later documents.
