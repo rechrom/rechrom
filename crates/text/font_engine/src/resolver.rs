@@ -20,6 +20,7 @@ use crate::{
     FontVariation, LayoutLocale, ResolvedFontFeatures,
     SharedFontFamily, SimpleFontData,
 };
+use font_contracts::matching::EqualFamilyName;
 use foundation::{AtomicString, MakeGarbageCollected, Persistent};
 use foundation::{Length};
 
@@ -206,17 +207,6 @@ impl<'a> FontRequest<'a> {
 /// the CSS list. Keep this internal generic separate from an explicit serif
 /// request: the configured script preferences can differ.
 pub(crate) const STANDARD_FONT_FAMILY: &str = "-webkit-standard";
-
-// CSS family matching uses Unicode default case folding, like the Style-owned
-// feature-values registry. Keep the common ASCII comparison allocation-free.
-pub fn EqualFamilyName(left: &str, right: &str) -> bool {
-    if left.is_ascii() && right.is_ascii() {
-        return left.eq_ignore_ascii_case(right);
-    }
-    // String's char* constructor is Latin-1; the host boundary here is UTF-8.
-    foundation::String::FromUtf8(left.as_bytes()).FoldCase()
-        == foundation::String::FromUtf8(right.as_bytes()).FoldCase()
-}
 
 /// FontFaceCache::SegmentedFacesByFamily (core/css/font_face_cache.h:141-171,
 /// font_face_cache.cc:55-64,194-214). Both catalog owners replace their
@@ -1151,39 +1141,6 @@ impl FontResolver {
     }
 }
 
-// cpp: platform/fonts/font_selection_algorithm.cc:98-135, WeightDistance.
-// Inside a range the distance is zero. Outside it the directional search
-// compares the near endpoint, using the same ordering as a single weight.
-pub fn FontWeightRangeRank(range: FontSelectionRange, requested: f64) -> (u8, f64) {
-    let request = FontSelectionValue::from_double(requested);
-    FontWeightRank(range.clampToRange(request).ToFloat() as f64, request.ToFloat() as f64)
-}
-
-// Blink FontSelectionAlgorithm / CSS Fonts weight matching is directional.
-// Above 500, prefer a heavier face before searching lighter weights; between
-// 400 and 500, first search upward through 500, then downward, then above 500.
-pub fn FontWeightRank(candidate: f64, requested: f64) -> (u8, f64) {
-    if requested < 400.0 {
-        if candidate <= requested {
-            (0, requested - candidate)
-        } else {
-            (1, candidate - requested)
-        }
-    } else if requested <= 500.0 {
-        if candidate >= requested && candidate <= 500.0 {
-            (0, candidate - requested)
-        } else if candidate < requested {
-            (1, requested - candidate)
-        } else {
-            (2, candidate - requested)
-        }
-    } else if candidate >= requested {
-        (0, candidate - requested)
-    } else {
-        (1, requested - candidate)
-    }
-}
-
 // CSSFontSelector resolves named alternates for the requested CSS family,
 // before selecting an actual web/system face. Retain that identity across
 // aliases and unicode-range segmentation. Character/platform fallback has no
@@ -1771,12 +1728,6 @@ mod tests {
             &[feature(b"ss02", 1), feature(b"hist", 1)]
         );
         assert!(queries.Drain().is_empty());
-        assert!(EqualFamilyName("ﬃ", "FFI"));
-        assert!(EqualFamilyName("𐐀", "𐐨"));
-        assert!(
-            !EqualFamilyName("İ", "i"),
-            "default case folding does not use Turkish locale rules"
-        );
     }
 
     #[test]
@@ -2130,14 +2081,6 @@ mod tests {
             unsafe { &*second }.GetFontDescription().FeatureSettings(),
             description.FeatureSettings()
         );
-    }
-
-    #[test]
-    fn matching_uses_css_directional_weight_before_catalog_order() {
-        assert!(FontWeightRank(500.0, 400.0) < FontWeightRank(300.0, 400.0));
-        assert!(FontWeightRank(500.0, 450.0) < FontWeightRank(400.0, 450.0));
-        assert!(FontWeightRank(800.0, 600.0) < FontWeightRank(500.0, 600.0));
-        assert!(FontWeightRank(200.0, 300.0) < FontWeightRank(400.0, 300.0));
     }
 
     #[test]

@@ -465,29 +465,31 @@ impl FontFaceSet {
     /// FontSelectionAlgorithm slope, then weight rank the font engine's
     /// FontFaceCache uses). Empty when the family has no face.
     pub fn SegmentedFontFace(&self, family: &str, weight: f64, italic: bool) -> Vec<Rc<FontFace>> {
-        use font_engine::system::{EqualFamilyName, FontWeightRangeRank};
-        let candidates: Vec<Rc<FontFace>> = self
-            .Snapshot()
-            .into_iter()
-            .filter(|face| EqualFamilyName(&face.Family().Utf8(), family))
-            .collect();
-        let rank = |face: &Rc<FontFace>| {
-            let (order, distance) = FontWeightRangeRank(face.SelectionWeight(), weight);
-            (face.SelectionItalic() != italic, order, distance)
-        };
-        let Some(best) = candidates.iter().min_by(|a, b| {
-            rank(*a)
-                .partial_cmp(&rank(*b))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        }) else {
-            return Vec::new();
-        };
-        let key = (best.SelectionWeight(), best.SelectionItalic());
-        candidates
-            .iter()
-            .filter(|face| (face.SelectionWeight(), face.SelectionItalic()) == key)
-            .cloned()
-            .collect()
+        use font_contracts::matching::{EqualAtomicFamilyName, FontSelectionAlgorithm};
+        let selection = FontSelectionAlgorithm::new(weight, italic);
+        let css = self.css_connected.borrow();
+        let script = self.non_css_connected.borrow();
+        let mut best = None;
+        let mut matches = Vec::new();
+        // Only descriptor reads occur while the lists are borrowed. Preserve
+        // the first winning group on ties, including overlapping weight ranges.
+        for face in css.faces.iter().chain(&script.faces) {
+            if !EqualAtomicFamilyName(&face.family.borrow(), family) {
+                continue;
+            }
+            let key = (face.SelectionWeight(), face.SelectionItalic());
+            let rank = selection.RankRange(key.0, key.1);
+            match best {
+                Some((_, winner)) if key == winner => {}
+                Some((previous, _)) if rank >= previous => continue,
+                _ => {
+                    best = Some((rank, key));
+                    matches.clear();
+                }
+            }
+            matches.push(Rc::clone(face));
+        }
+        matches
     }
     /// CSSSegmentedFontFace::Match (css_segmented_font_face.cc:180-187):
     /// append the faces of `segmented` whose unicode ranges intersect `text`.
@@ -764,8 +766,8 @@ impl FontFace {
     /// cpp: third_party/blink/renderer/core/css/font_face.cc:666-675,860-929
     /// FontFace::GetFontSelectionCapabilities. An omitted or auto weight
     /// matches as normal but leaves the design range to the variable font.
-    pub fn SelectionWeight(&self) -> font_engine::description::FontSelectionRange {
-        use font_engine::description::{
+    pub fn SelectionWeight(&self) -> font_contracts::description::FontSelectionRange {
+        use font_contracts::description::{
             FontSelectionRange, FontSelectionValue, RangeType, kBoldWeightValue, kNormalWeightValue,
         };
         use style_parser::css_value::CSSValuePayload as V;
@@ -962,5 +964,49 @@ impl LoadFontCallback for LoadFontPromiseResolver {
                     .expect("source failed FontFace has an error"),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use style_parser::css_parser_context::{SecureContextMode, StrictCSSParserContext};
+
+    #[test]
+    fn segmented_faces_preserve_first_winning_range_and_css_order() {
+        let _heap = foundation::LayoutHeapScope::new();
+        let context = Rc::new(FontLoadingDocument::default());
+        let set = context.FontFaceSet();
+        let parser = StrictCSSParserContext(SecureContextMode::kSecureContext);
+        let make = |name: &str, weight: &str| {
+            let face = FontFace::new(
+                &context,
+                AtomicString::FromUtf8(name.as_bytes()),
+                weborigin::content_security_policy::CSPWorld::Main,
+            );
+            face.SetDescriptorFromString(D::FontWeight, &BlinkString::from(weight), &parser)
+                .unwrap();
+            face
+        };
+        let script = make("FFI", "400 500");
+        assert!(set.Add(script.clone()));
+        set.AddCSSConnected(make("FFI", "300"));
+        let css = make("ﬃ", "400 500");
+        set.AddCSSConnected(css.clone());
+        // This range also contains 450, but belongs to a different group.
+        set.AddCSSConnected(make("ffi", "425 475"));
+        let italic = make("ffi", "700");
+        italic.SetDescriptorFromString(D::FontStyle, &BlinkString::from("italic"), &parser)
+            .unwrap();
+        set.AddCSSConnected(italic.clone());
+
+        let matches = set.SegmentedFontFace("ffi", 450., false);
+        assert_eq!(matches.len(), 2);
+        assert!(Rc::ptr_eq(&matches[0], &css));
+        assert!(Rc::ptr_eq(&matches[1], &script));
+        let slanted = set.SegmentedFontFace("FFI", 450., true);
+        assert_eq!(slanted.len(), 1);
+        assert!(Rc::ptr_eq(&slanted[0], &italic));
+        assert!(set.SegmentedFontFace("missing", 450., false).is_empty());
     }
 }

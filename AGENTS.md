@@ -2522,7 +2522,10 @@ host. No GPU playback backend exists yet.
   `SystemFontProvider` and completed outside compute; `font_engine` makes no
   OS calls. Style may announce the final FontDescription as a pure cache miss;
   Page completes it before Layout. The `font_contracts` package owns the
-  descriptions, metrics, settings and two interfaces Style consumes. Production
+  descriptions, metrics, settings and two interfaces Style consumes.
+  DOM FontFaceSet and FontEngine share CSS family and weight matching
+  through `font_contracts::matching`. Each retains its own candidate lists
+  and handles unicode ranges after selecting a style and weight group. Production
   Style crates depend on those contracts. The browser creates adapters over
   the same per-document font cache used by Layout. Adapters queue misses.
   Each CSSFontSelector tracks whether style consumed a provisional result.

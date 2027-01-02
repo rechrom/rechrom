@@ -28,7 +28,7 @@ browser_tracing = { path = "../../base/tracing" }
 cssom = { path = "../cssom" }
 
 css_parser = { path = "../css_parser", features = ["tokenizer", "color_parser"] }
-font_engine = { path = "../../text/font_engine" }
+font_contracts = { path = "../../text/font_contracts" }
 text_break = { path = "../../text/text_break" }
 foundation = { path = "../../base/foundation" }
 image_resource = { path = "../../base/image_resource" }
