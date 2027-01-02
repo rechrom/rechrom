@@ -19,17 +19,9 @@ impl LayoutObject {
         if self.IsLayoutReplaced() {
             return false;
         }
-        // SVG containers use LayoutBox storage at the immutable fragment
-        // boundary, but correspond to LayoutSVGModelObject in Chromium.
-        // A viewport clip must not turn that storage into a CSS scroll owner.
-        if self.IsSVGContainer() && !self.IsSVGForeignObject() {
-            return false;
-        }
-        // LayoutSVGImage and LayoutSVGShape are LayoutSVGModelObjects in
-        // Chromium (layout_svg_image.h, layout_svg_shape.h), never a
-        // LayoutBox, so svg.css's `image { overflow: hidden }` cannot make
-        // them scroll containers either.
-        if self.IsSVGImage() || self.IsSVGShape() {
+        // Neither an SVG viewport clip nor svg.css's image overflow
+        // creates a CSS scroll owner (layout_object.h:1578-1588).
+        if self.RuntimeClass().IsSVGModelObject() {
             return false;
         }
         // The LayoutView is always the viewport scroll owner, including when

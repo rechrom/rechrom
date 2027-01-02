@@ -866,43 +866,10 @@ pub extern "Rust" fn DispatchLayoutObjectIsEligibleForPaintOrLayoutContainment(
         );
     }
 
-    matches!(
-        class(object),
-        LayoutObjectClass::Box
-            | LayoutObjectClass::Block
-            | LayoutObjectClass::GridLanes
-            | LayoutObjectClass::MathMLBlock
-            | LayoutObjectClass::FlexibleBox
-            | LayoutObjectClass::Grid
-            | LayoutObjectClass::BlockFlow
-            | LayoutObjectClass::MathMLBlockFlow
-            | LayoutObjectClass::ListItem
-            | LayoutObjectClass::OutsideListMarker
-            | LayoutObjectClass::TextCombine
-            | LayoutObjectClass::TextControlSingleLine
-            | LayoutObjectClass::TextControlMultiLine
-            | LayoutObjectClass::TextControlInnerEditor
-            | LayoutObjectClass::Fieldset
-            | LayoutObjectClass::TableCell
-            | LayoutObjectClass::TableCaption
-            | LayoutObjectClass::SvgGroup
-            | LayoutObjectClass::SvgViewportContainer
-            | LayoutObjectClass::SvgHiddenContainer
-            | LayoutObjectClass::SvgResourceMasker
-            | LayoutObjectClass::SvgResourceLinearGradient
-            | LayoutObjectClass::SvgResourceRadialGradient
-            | LayoutObjectClass::SvgResourcePattern
-            | LayoutObjectClass::SvgResourceFilter
-            | LayoutObjectClass::SvgResourceMarker
-            | LayoutObjectClass::SvgResourceClipper
-            | LayoutObjectClass::SvgForeignObject
-            | LayoutObjectClass::SvgShape
-            | LayoutObjectClass::SvgImage
-            | LayoutObjectClass::SvgText
-            | LayoutObjectClass::Replaced
-            | LayoutObjectClass::SvgRoot
-            | LayoutObjectClass::View
-    )
+    // LayoutObject::IsEligibleForPaintOrLayoutContainment vs LayoutBox
+    // (layout_object.h:644-647, layout_box.h:1149-1152).
+    let kind = class(object);
+    is_box_class(kind) && !kind.IsSVGModelObject()
 }
 
 // cpp: layoutng/internal/layout_block_flow.cc:147-151
@@ -1393,7 +1360,8 @@ pub extern "Rust" fn LayoutObjectIsEligibleForSizeContainmentProvider(
         return class(object) == LayoutObjectClass::TableCaption;
     }
 
-    is_box_class(class(object))
+    let kind = class(object);
+    is_box_class(kind) && !kind.IsSVGModelObject()
 }
 
 // cpp: layoutng/internal/layout_box.h:718-721
@@ -2652,23 +2620,15 @@ pub extern "Rust" fn DispatchLayoutObjectRespectsCSSOverflow(object: &LayoutObje
         | LayoutObjectClass::TextControlSingleLine
         | LayoutObjectClass::TextControlMultiLine
         | LayoutObjectClass::TextControlInnerEditor
-        | LayoutObjectClass::SvgGroup
-        | LayoutObjectClass::SvgViewportContainer
-        | LayoutObjectClass::SvgHiddenContainer
-        | LayoutObjectClass::SvgResourceMasker
-        | LayoutObjectClass::SvgResourceLinearGradient
-        | LayoutObjectClass::SvgResourceRadialGradient
-        | LayoutObjectClass::SvgResourcePattern
-        | LayoutObjectClass::SvgResourceFilter
-        | LayoutObjectClass::SvgResourceMarker
-        | LayoutObjectClass::SvgResourceClipper
         | LayoutObjectClass::SvgForeignObject
-        | LayoutObjectClass::SvgShape
-        | LayoutObjectClass::SvgImage
         | LayoutObjectClass::SvgText
         | LayoutObjectClass::View => {
             unsafe { &*(object as *const LayoutObject as *const LayoutBlock) }.RespectsCSSOverflow()
         }
+        // layout_object.h:606-609. A nested SVG viewport supplies its
+        // own clip through SVGLayoutSupport (paint_property_tree_builder.cc:
+        // 2935-2940), independent of CSS box overflow.
+        kind if kind.IsSVGModelObject() => object.RespectsCSSOverflowBase(),
         LayoutObjectClass::Box => object.RespectsCSSOverflowBase(),
         other => panic!("RespectsCSSOverflow is not registered for {other:?}"),
     }

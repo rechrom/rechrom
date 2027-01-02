@@ -229,8 +229,9 @@ iframe { width:120px; height:100px; border:4px solid }
 <script>
 document.addEventListener('click', () => document.getElementById('clip').style.height = '120px');
 </script>"""
-# One external SVG at different container sizes, for both the replaced
-# image and the style image paths in each child Document.
+# One external SVG at different container sizes in each child Document.
+# The SVG image element resolves 100% against its 28px viewport. The
+# 2:1 viewBox leaves one row of whitespace at each edge, exactly once.
 MARK = """<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40" viewBox="0 0 80 40">
 <rect width="80" height="40" fill="#157846"/></svg>"""
 CHILD = """<!doctype html>
@@ -240,6 +241,9 @@ CHILD = """<!doctype html>
 <img style="position:absolute;left:40px;top:44px;height:20px" src="/mark.svg">
 <div style="position:absolute;left:40px;top:72px;width:64px;height:20px;
             background:url(/mark.svg) no-repeat 0 0 / 32px 16px"></div>
+<svg style="position:absolute;left:76px;top:72px" width="28" height="16">
+  <image href="/mark.svg" width="100%" height="100%"/>
+</svg>
 <script>
 new IntersectionObserver(([entry]) => {
   const root = entry.rootBounds;

@@ -43,6 +43,7 @@ pub mod property_node_geometry;
 pub mod stroke_data;
 pub mod styled_stroke_data;
 pub mod svg_filter_geometry;
+pub mod svg_image_geometry;
 pub mod viewport;
 pub mod wavy_geometry;
 

@@ -524,6 +524,28 @@ pub enum LayoutObjectClass {
 }
 
 impl LayoutObjectClass {
+    /// These objects share LayoutBlockFlow storage for the fragment ABI.
+    /// In Blink they inherit LayoutObject through LayoutSVGModelObject,
+    /// unlike the SVG root, foreignObject and text (layout_svg_model_object.h:44,
+    /// layout_svg_container.h:36, layout_svg_shape.h:52, layout_svg_image.h:35).
+    pub fn IsSVGModelObject(self) -> bool {
+        matches!(
+            self,
+            Self::SvgGroup
+                | Self::SvgViewportContainer
+                | Self::SvgHiddenContainer
+                | Self::SvgResourceMasker
+                | Self::SvgResourceLinearGradient
+                | Self::SvgResourceRadialGradient
+                | Self::SvgResourcePattern
+                | Self::SvgResourceFilter
+                | Self::SvgResourceMarker
+                | Self::SvgResourceClipper
+                | Self::SvgShape
+                | Self::SvgImage
+        )
+    }
+
     /// LayoutSVGResourceContainer::IsSVGPaintServer over the most-derived
     /// class (core/layout/svg/layout_svg_resource_container.h:65-71).
     pub fn IsSVGPaintServer(self) -> bool {

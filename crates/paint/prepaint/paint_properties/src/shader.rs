@@ -109,70 +109,34 @@ fn ResolvePatternImage(
     {
         panic!("pattern image resource is invalid");
     }
-    // LayoutSVGImage configures an SVG document image from the authored
-    // image viewport. preserveAspectRatio may inset the sampled pixels inside
-    // that viewport, but it does not change the nested document's viewport.
-    let container_width = image.destination_width;
-    let container_height = image.destination_height;
-    // SVGImagePainter::ComputeImageViewportSize (svg_image_painter.cc:
-    // 143-172). For preserveAspectRatio=none an empty concrete size
-    // produces no draw. Otherwise the viewport is the source container.
-    if image.preserve_none && (resource.width == 0 || resource.height == 0) {
-        return false;
-    }
-    let zoom = resources.layout_zoom_factor.max(f64::MIN_POSITIVE);
-    image.document_container_key = paint_artifact::ResolveDocumentImageContainerKey(
+    let data = paint_input_types::layout_input::SvgImagePaintData {
+        resource_id: Some(image.resource_id),
+        bounds_offset: image.destination_offset,
+        bounds_width: image.destination_width,
+        bounds_height: image.destination_height,
+        preserve_none: image.preserve_none,
+        slice: image.slice,
+        align_x: image.align_x,
+        align_y: image.align_y,
+    };
+    let Some(geometry) = paint_artifact::svg_image_geometry::SVGImageGeometry::Resolve(
+        &data,
         resource,
-        Size {
-            width: container_width * zoom,
-            height: container_height * zoom,
-        },
-        zoom,
+        Default::default(),
+        resources.layout_zoom_factor.max(f64::MIN_POSITIVE),
         Some(resources),
         (!image.color_scheme_flags_is_normal).then_some(u8::from(image.used_dark_color_scheme)),
-    );
-    let (intrinsic_width, intrinsic_height) =
-        resource.SourceSizeForContainer(image.document_container_key.as_ref());
-    image.source_offset = Offset::default();
-    image.source_width = intrinsic_width;
-    image.source_height = intrinsic_height;
-    if !image.preserve_none {
-        let scale_x = image.destination_width / intrinsic_width;
-        let scale_y = image.destination_height / intrinsic_height;
-        if image.slice {
-            let scale = scale_x.max(scale_y);
-            let source_width = image.destination_width / scale;
-            let source_height = image.destination_height / scale;
-            image.source_offset.x = match image.align_x {
-                -1 => 0.0,
-                1 => intrinsic_width - source_width,
-                _ => (intrinsic_width - source_width) * 0.5,
-            };
-            image.source_offset.y = match image.align_y {
-                -1 => 0.0,
-                1 => intrinsic_height - source_height,
-                _ => (intrinsic_height - source_height) * 0.5,
-            };
-            image.source_width = source_width;
-            image.source_height = source_height;
-        } else {
-            let scale = scale_x.min(scale_y);
-            let fitted_width = intrinsic_width * scale;
-            let fitted_height = intrinsic_height * scale;
-            image.destination_offset.x += match image.align_x {
-                -1 => 0.0,
-                1 => image.destination_width - fitted_width,
-                _ => (image.destination_width - fitted_width) * 0.5,
-            };
-            image.destination_offset.y += match image.align_y {
-                -1 => 0.0,
-                1 => image.destination_height - fitted_height,
-                _ => (image.destination_height - fitted_height) * 0.5,
-            };
-            image.destination_width = fitted_width;
-            image.destination_height = fitted_height;
-        }
-    }
+    ) else {
+        return false;
+    };
+    let source = geometry.RecordSource(resource);
+    image.source_offset = Offset { x: source.x, y: source.y };
+    image.source_width = source.width;
+    image.source_height = source.height;
+    image.destination_offset = Offset { x: geometry.destination.x, y: geometry.destination.y };
+    image.destination_width = geometry.destination.width;
+    image.destination_height = geometry.destination.height;
+    image.document_container_key = geometry.container;
     true
 }
 
