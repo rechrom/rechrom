@@ -20,6 +20,8 @@ pub struct DateTimeRequest<'a> {
     /// ICU MM and dd field widths, independent of each other and the year.
     pub two_digit_month: bool,
     pub two_digit_day: bool,
+    /// ICU hh, HH, kk or KK. The locale selects the hour cycle.
+    pub two_digit_hour: bool,
     /// Include a short or long localized offset when requested.
     pub long_offset: Option<bool>,
 }
@@ -138,7 +140,7 @@ impl DateTimeProvider for IcuDateTimeProvider {
             .ok()?;
             flatten(&formatter.format(&input), datetime_field).ok()
         };
-        if !request.two_digit_month && !request.two_digit_day {
+        if !request.two_digit_month && !request.two_digit_day && !request.two_digit_hour {
             return render(builder);
         }
         // ICU4X alignment covers all numeric fields. When only a subset
@@ -147,7 +149,7 @@ impl DateTimeProvider for IcuDateTimeProvider {
         let mut column = builder.clone();
         column.alignment = Some(Alignment::Column);
         let padded = render(column)?;
-        if request.precision == 0
+        if (request.precision == 0 || request.two_digit_hour)
             && (!fields.contains('m') || request.two_digit_month)
             && (!fields.contains('d') || request.two_digit_day)
         {
@@ -157,6 +159,7 @@ impl DateTimeProvider for IcuDateTimeProvider {
         for (kind, value) in &mut parts {
             if (*kind == "month" && request.two_digit_month)
                 || (*kind == "day" && request.two_digit_day)
+                || (*kind == "hour" && request.two_digit_hour)
             {
                 value.clone_from(&padded.iter().find(|(field, _)| field == kind)?.1);
             }

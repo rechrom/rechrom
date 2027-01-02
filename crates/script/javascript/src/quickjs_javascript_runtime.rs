@@ -5341,7 +5341,7 @@ mod tests {
     }
 
     #[test]
-    fn intl_date_preserves_independent_month_and_day_widths() {
+    fn intl_date_preserves_independent_field_widths() {
         let mut runtime = QuickJsJavaScriptRuntime::new();
         let realm = runtime.CreateRealm(Rc::new(RefCell::new(EmptyHost)));
         let result = runtime.Evaluate(&realm, r#"
@@ -5358,6 +5358,21 @@ mod tests {
         assert_eq!(
             result.value.Implementation::<JsValue>().unwrap().as_string().unwrap().to_string_lossy(),
             r#"[["1/9/2026","1","9"],["1/09/2026","1","09"],["01/9/2026","01","9"],["01/09/2026","01","09"]]"#
+        );
+        let result = runtime.Evaluate(&realm, r#"
+            JSON.stringify(["numeric", "2-digit"].map(hour => {
+                const time = Date.UTC(2026, 0, 9, 1, 9);
+                const f = new Intl.DateTimeFormat("en-US", {
+                    timeZone: "UTC", month: "numeric", day: "2-digit", hour, minute: "2-digit"
+                });
+                const parts = Object.fromEntries(f.formatToParts(time).map(p => [p.type, p.value]));
+                return [parts.month, parts.day, parts.hour, parts.minute];
+            }))
+        "#, "intl-time.js");
+        assert!(result.Succeeded(), "{:?}", result.exception);
+        assert_eq!(
+            result.value.Implementation::<JsValue>().unwrap().as_string().unwrap().to_string_lossy(),
+            r#"[["1","09","1","09"],["1","09","01","09"]]"#
         );
     }
 
