@@ -258,7 +258,7 @@
         const base = unicodeExtension(locale).base;
         let cycle = defaultCycles.get(base);
         if (cycle === undefined) {
-            const parts = service('date', base, 0, 'UTC', '', 0, 1, 0, 0, 1);
+            const parts = service('date', base, 0, 'UTC', '', 0, 1, 0, 0, 0, 0, 1);
             const hour = parts.find(part => part.type === 'hour');
             const midnight = hour ? hour.value.replace(/[^0-9]/g, '') : '00';
             const period = parts.some(part => part.type === 'dayPeriod');
@@ -354,12 +354,17 @@
                 if (fields[key] !== undefined) resolved[key] = fields[key];
             }
         }
+        // V8 js-date-time-format.cc:206-220,2804ff. MM and dd are
+        // independent of the overall length of the date pattern.
+        const twoDigitMonth = fields.month === '2-digit' ? 1 : 0;
+        const twoDigitDay = fields.day === '2-digit' ? 1 : 0;
         const run = (value, parts) => {
             let x = value === undefined ? Date.now() : Number(value);
             // TimeClip.
             if (!Number.isFinite(x) || Math.abs(x) > 8.64e15) throw new RangeError('Invalid time value');
             x = Math.trunc(x) + 0;
-            return service('date', formatterLocale, x, timeZone, letters, length, precision, yearStyle, zoneStyle, parts);
+            return service('date', formatterLocale, x, timeZone, letters, length, precision, yearStyle, zoneStyle,
+                twoDigitMonth, twoDigitDay, parts);
         };
         return {resolved, format: value => run(value, 0), formatToParts: value => run(value, 1), bound: undefined};
     }

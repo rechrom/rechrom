@@ -128,6 +128,8 @@ fn format_date(
             length: number(args, 5) as u8,
             precision: number(args, 6) as u8,
             year_style: number(args, 7) as u8,
+            two_digit_month: number(args, 9) != 0.0,
+            two_digit_day: number(args, 10) != 0.0,
             long_offset: (style != 0).then_some(style % 2 == 0),
         })
         .ok_or_else(|| ctx.range_error("Unsupported date format"))?;
@@ -286,7 +288,7 @@ fn service(intl: &IntlProvider, ctx: &mut Context, args: &[Value]) -> JsResult<V
         }
         "date" => {
             let parts = format_date(intl, &tag, args, ctx)?;
-            (parts, want_parts(9))
+            (parts, want_parts(11))
         }
         "relative" => {
             let parts = intl

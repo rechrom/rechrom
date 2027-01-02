@@ -5341,6 +5341,27 @@ mod tests {
     }
 
     #[test]
+    fn intl_date_preserves_independent_month_and_day_widths() {
+        let mut runtime = QuickJsJavaScriptRuntime::new();
+        let realm = runtime.CreateRealm(Rc::new(RefCell::new(EmptyHost)));
+        let result = runtime.Evaluate(&realm, r#"
+            const date = Date.UTC(2026, 0, 9);
+            JSON.stringify(["numeric", "2-digit"].flatMap(month =>
+                ["numeric", "2-digit"].map(day => {
+                    const f = new Intl.DateTimeFormat("en-US",
+                        { timeZone: "UTC", year: "numeric", month, day });
+                    const fields = Object.fromEntries(f.formatToParts(date).map(p => [p.type, p.value]));
+                    return [f.format(date), fields.month, fields.day];
+                })))
+        "#, "intl-date.js");
+        assert!(result.Succeeded(), "{:?}", result.exception);
+        assert_eq!(
+            result.value.Implementation::<JsValue>().unwrap().as_string().unwrap().to_string_lossy(),
+            r#"[["1/9/2026","1","9"],["1/09/2026","1","09"],["01/9/2026","01","9"],["01/09/2026","01","09"]]"#
+        );
+    }
+
+    #[test]
     fn intl_names_and_dictionary_are_independent_of_transition_rules() {
         use icu::intl::IntlProvider;
         let evaluate = |provider| {

@@ -17,6 +17,9 @@ pub struct DateTimeRequest<'a> {
     pub precision: u8,
     /// Full, auto or with era (0..=2).
     pub year_style: u8,
+    /// ICU MM and dd field widths, independent of each other and the year.
+    pub two_digit_month: bool,
+    pub two_digit_day: bool,
     /// Include a short or long localized offset when requested.
     pub long_offset: Option<bool>,
 }
@@ -49,7 +52,7 @@ impl DateTimeProvider for IcuDateTimeProvider {
         use icu_datetime::{
             fieldsets::builder::{DateFields, FieldSetBuilder, ZoneStyle},
             input::{UtcOffset, ZonedDateTime},
-            options::{Length, SubsecondDigits, TimePrecision, YearStyle},
+            options::{Alignment, Length, SubsecondDigits, TimePrecision, YearStyle},
             DateTimeFormatter,
         };
         let locale = request.locale.parse::<Locale>().ok()?;
@@ -126,14 +129,39 @@ impl DateTimeProvider for IcuDateTimeProvider {
         if builder.date_fields.is_some() || builder.time_precision.is_some() {
             builder.length = Some(length);
         }
-        let fields = builder.build_composite().ok()?;
-        let formatter = DateTimeFormatter::try_new_unstable(
-            &super::offset_data::OffsetData,
-            locale.into(),
-            fields,
-        )
-        .ok()?;
-        flatten(&formatter.format(&input), datetime_field).ok()
+        let render = |builder: FieldSetBuilder| {
+            let formatter = DateTimeFormatter::try_new_unstable(
+                &super::offset_data::OffsetData,
+                locale.clone().into(),
+                builder.build_composite().ok()?,
+            )
+            .ok()?;
+            flatten(&formatter.format(&input), datetime_field).ok()
+        };
+        if !request.two_digit_month && !request.two_digit_day {
+            return render(builder);
+        }
+        // ICU4X alignment covers all numeric fields. When only a subset
+        // needs two digits, use ICU's localized column values for just
+        // those fields and keep the surrounding pattern (including time).
+        let mut column = builder.clone();
+        column.alignment = Some(Alignment::Column);
+        let padded = render(column)?;
+        if request.precision == 0
+            && (!fields.contains('m') || request.two_digit_month)
+            && (!fields.contains('d') || request.two_digit_day)
+        {
+            return Some(padded);
+        }
+        let mut parts = render(builder)?;
+        for (kind, value) in &mut parts {
+            if (*kind == "month" && request.two_digit_month)
+                || (*kind == "day" && request.two_digit_day)
+            {
+                value.clone_from(&padded.iter().find(|(field, _)| field == kind)?.1);
+            }
+        }
+        Some(parts)
     }
 }
 

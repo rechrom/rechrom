@@ -105,6 +105,8 @@ extern "C" {
         zone: u8,
         out: *mut u8,
         cap: usize,
+        two_digit_month: u8,
+        two_digit_day: u8,
     ) -> usize;
     fn relative(
         tag: *const u8,
@@ -389,6 +391,8 @@ impl DateTimeProvider for WebIntl {
                 zone,
                 out,
                 cap,
+                r.two_digit_month.into(),
+                r.two_digit_day.into(),
             )
         })?)
     }

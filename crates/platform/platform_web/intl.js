@@ -139,7 +139,7 @@ export function intlImports(memory) {
         return Math.sign(cmp.compare(read(a, al), read(b, bl)));
       } catch { return 2; }
     },
-    date(p, n, ms, offset, f, fn, length, precision, year, zone, out, cap) {
+    date(p, n, ms, offset, f, fn, length, precision, year, zone, out, cap, twoDigitMonth, twoDigitDay) {
       return write(out, cap, () => {
         const locale = tag(p, n), fields = read(f, fn);
         // Use the offset supplied by the engine, including historical offsets
@@ -147,8 +147,8 @@ export function intlImports(memory) {
         const options = {timeZone: 'UTC'};
         if (fields.includes('y')) options.year = year === 1 ? '2-digit' : 'numeric';
         if (year === 2) options.era = 'short';
-        if (fields.includes('m')) options.month = ['numeric', 'short', 'long'][length];
-        if (fields.includes('d')) options.day = 'numeric';
+        if (fields.includes('m')) options.month = twoDigitMonth ? '2-digit' : ['numeric', 'short', 'long'][length];
+        if (fields.includes('d')) options.day = twoDigitDay ? '2-digit' : 'numeric';
         if (fields.includes('e')) options.weekday = length === 2 ? 'long' : 'short';
         if (precision >= 1) options.hour = 'numeric';
         if (precision >= 2) options.minute = '2-digit';
