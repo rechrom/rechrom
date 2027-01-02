@@ -18,7 +18,7 @@
 // Recursive checkpoints restore the source's vector size and flags. Rc retains
 // sets while the queue is traversed; tracing and platform scaffolding are omitted.
 // The traversal walks the live dom::style_document::StyleDocument (node = arena index); the Node
-// style bits it reads and writes are Node bits on dom (Document::SetNeedsStyleRecalc, ...).
+// style bits it reads and writes are stored on the borrowed nodes.
 
 use dom::style_document::{StyleNodeState, StyleRelation};
 use dom::persistent_document::StyleChangeType;
@@ -100,7 +100,7 @@ impl SiblingData {
             }
             if let Some(descendants) = set.SiblingDescendants() {
                 if descendants.borrow().WholeSubtreeInvalid() {
-                    document.SetNeedsStyleRecalc(element, StyleChangeType::SubtreeStyleChange);
+                    document.GetDirtyTraverser().SetNeedsStyleRecalc(element, StyleChangeType::SubtreeStyleChange);
                     return true;
                 }
                 if !descendants.borrow().IsEmpty() {
@@ -131,10 +131,11 @@ impl<'a> StyleInvalidator<'a> {
         trace.set("has_root", root_element.is_some() as u8 as f64);
         let document_node = document.Root();
         let mut siblings = SiblingData::default();
-        if document.NeedsStyleInvalidation(document_node) {
+        let document_flags = document.Query(document_node).node;
+        if document_flags.NeedsStyleInvalidation() {
             debug_assert!(root_element == document.DocumentElement());
             self.PushInvalidationSetsForContainerNode(document_node, &mut siblings, document);
-            document.ClearNeedsStyleInvalidation(document_node);
+            document_flags.ClearNeedsStyleInvalidation();
             debug_assert!(siblings.IsEmpty());
         }
         if let Some(root) = root_element {
@@ -148,11 +149,11 @@ impl<'a> StyleInvalidator<'a> {
             }
             let mut ancestor = Some(root);
             while let Some(node) = ancestor {
-                document.ClearChildNeedsStyleInvalidation(node);
+                document.Query(node).node.ClearChildNeedsStyleInvalidation();
                 ancestor = ParentOrShadowHostNode(document, node);
             }
         }
-        document.ClearChildNeedsStyleInvalidation(document_node);
+        document_flags.ClearChildNeedsStyleInvalidation();
         self.pending_invalidation_map_.clear();
         self.pending_nth_sets_.clear();
     }
@@ -256,7 +257,7 @@ impl<'a> StyleInvalidator<'a> {
                 siblings.PushInvalidationSet(set);
             }
         }
-        if document.GetStyleChangeType(node) == StyleChangeType::SubtreeStyleChange {
+        if document.Query(node).node.GetStyleChangeType() == StyleChangeType::SubtreeStyleChange {
             return;
         }
         for set in &descendant_sets {
@@ -295,22 +296,23 @@ impl<'a> StyleInvalidator<'a> {
         let Some(root) = document.Traverse(element, StyleRelation::ShadowRoot).First() else {
             return;
         };
+        let flags = document.Query(root).node;
         if !self.TreeBoundaryCrossing()
-            && !document.ChildNeedsStyleInvalidation(root)
-            && !document.NeedsStyleInvalidation(root)
+            && !flags.ChildNeedsStyleInvalidation()
+            && !flags.NeedsStyleInvalidation()
         {
             return;
         }
         let checkpoint = self.Checkpoint();
         let mut siblings = SiblingData::default();
-        if !self.WholeSubtreeInvalid() && document.NeedsStyleInvalidation(root) {
+        if !self.WholeSubtreeInvalid() && flags.NeedsStyleInvalidation() {
             debug_assert!(siblings.IsEmpty());
             self.PushInvalidationSetsForContainerNode(root, &mut siblings, document);
         }
         self.PushNthSiblingInvalidationSets(&mut siblings);
         self.InvalidateElementChildren(root, &mut siblings, document);
-        document.ClearChildNeedsStyleInvalidation(root);
-        document.ClearNeedsStyleInvalidation(root);
+        flags.ClearChildNeedsStyleInvalidation();
+        flags.ClearNeedsStyleInvalidation();
         self.Restore(checkpoint);
     }
 
@@ -349,45 +351,47 @@ impl<'a> StyleInvalidator<'a> {
         siblings: &mut SiblingData,
         document: &StyleDocument,
     ) {
+        let view = document.Query(element);
+        let flags = view.node;
         siblings.Advance();
         let checkpoint = self.Checkpoint();
         if !self.WholeSubtreeInvalid() {
-            if document.GetStyleChangeType(element) == StyleChangeType::SubtreeStyleChange {
+            if flags.GetStyleChangeType() == StyleChangeType::SubtreeStyleChange {
                 self.SetWholeSubtreeInvalid();
             } else if self.CheckInvalidationSetsAgainstElement(element, siblings, document) {
-                document.SetNeedsStyleRecalc(element, StyleChangeType::LocalStyleChange);
+                document.GetDirtyTraverser().SetNeedsStyleRecalc(element, StyleChangeType::LocalStyleChange);
             }
-            if document.NeedsStyleInvalidation(element) {
+            if flags.NeedsStyleInvalidation() {
                 self.PushInvalidationSetsForContainerNode(element, siblings, document);
             }
-            if document.Query(element).Has(StyleNodeState::Slot) && self.InvalidatesSlotted() {
+            if view.Has(StyleNodeState::Slot) && self.InvalidatesSlotted() {
                 self.InvalidateSlotDistributedElements(element, document);
             }
         }
         if (!self.WholeSubtreeInvalid()
             && self.HasInvalidationSets()
             && HasComputedStyle(document, element))
-            || document.ChildNeedsStyleInvalidation(element)
+            || flags.ChildNeedsStyleInvalidation()
         {
             self.InvalidateChildren(element, document);
         } else {
             self.ClearPendingNthSiblingInvalidationSets();
         }
-        document.ClearChildNeedsStyleInvalidation(element);
-        document.ClearNeedsStyleInvalidation(element);
+        flags.ClearChildNeedsStyleInvalidation();
+        flags.ClearNeedsStyleInvalidation();
         self.Restore(checkpoint);
     }
 
     // cpp: style_invalidator.cc:331-347
     fn InvalidateSlotDistributedElements(&self, slot: usize, document: &StyleDocument) {
         for &node in document.Traverse(slot, StyleRelation::FlattenedAssignedNodes).AsSlice() {
-            if document.GetStyleChangeType(node) != StyleChangeType::NoStyleChange
+            if document.Query(node).node.GetStyleChangeType() != StyleChangeType::NoStyleChange
                 || !IsElementNode(document, node)
             {
                 continue;
             }
             if self.MatchesCurrentInvalidationSetsAsSlotted(node, document) {
-                document.SetNeedsStyleRecalc(node, StyleChangeType::LocalStyleChange);
+                document.GetDirtyTraverser().SetNeedsStyleRecalc(node, StyleChangeType::LocalStyleChange);
             }
         }
     }

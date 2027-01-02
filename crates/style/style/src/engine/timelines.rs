@@ -127,7 +127,7 @@ impl NamedTimelines {
     // the closest inclusive scope for its name. Only visit sparse source
     // and user sets on a definition change or a tree mutation.
     pub(super) fn UpdateAttachments(&mut self, document: &StyleDocument, marked: &mut Vec<usize>) {
-        let version = document.DomTreeVersion();
+        let version = document.StyleCacheKeys().tree_version;
         if !self.dirty && version == self.tree_version {
             return;
         }

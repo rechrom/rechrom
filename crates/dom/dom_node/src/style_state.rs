@@ -236,7 +236,17 @@ pub trait ICounterStyleResolver {
     ) -> Option<foundation::Persistent<layout_style::style::counter_style::CounterStyle>>;
 }
 
+/// Supplied after a successful resolver pass. No-work commits preserve the
+/// previous counter maps and all pending layout reattachment requests.
+pub struct StyleDependencies {
+    pub counters: Option<std::rc::Rc<dyn ICounterStyleResolver>>,
+    pub reattach: HashSet<u64>,
+}
+
 pub struct StyleState {
+    // Touched indices only. The actual bits belong to each DOMNode, including
+    // detached nodes supplied by standalone style documents.
+    pub(crate) style_flag_nodes: std::cell::RefCell<Vec<usize>>,
     pub counter_styles: Option<std::rc::Rc<dyn ICounterStyleResolver>>,
     pub sheet_revision: u64,
     /// LinkStyle request lifetime. Disconnecting an owner invalidates its
@@ -320,7 +330,7 @@ pub struct StyleState {
     /// StyleEngine consumes it at its next Update: the MatchedPropertiesCache
     /// is invalidated (style_engine.cc:1378-1380) because cached styles hold
     /// font-relative lengths resolved against the old fonts.
-    pub fonts_need_update: bool,
+    pub(crate) fonts_need_update: std::cell::Cell<bool>,
 }
 
 impl Default for StyleState {
@@ -347,6 +357,7 @@ impl StyleState {
 
     pub(crate) fn new_in(owner: MemoryAllocator) -> Self {
         Self {
+            style_flag_nodes: Default::default(),
             sheet_revision: 0,
             counter_styles: None,
             environment: None,
@@ -380,17 +391,17 @@ impl StyleState {
             measurement_geometry_revision: 0,
             geometry_input_nodes: HashSet::new_in(owner.clone()),
             editing_input_nodes: OrderedNodeSet::new_in(owner.clone()),
-            fonts_need_update: false,
+            fonts_need_update: Default::default(),
         }
     }
 }
 
-/// Borrow only inputs for the current style pass. Layout work, published
-/// metrics and mutable bookkeeping stay with the host.
+/// Borrow the inputs and sparse scheduling queue for one style pass.
+/// Layout work and published metrics stay with the host.
 #[derive(Clone, Copy)]
 pub struct StyleDirtyTraverser<'a> {
-    state: &'a StyleState,
-    document: &'a dyn crate::style_document::IStyleDocument,
+    pub(crate) state: &'a StyleState,
+    pub(crate) document: &'a dyn crate::style_document::IStyleDocument,
     full: bool,
 }
 
@@ -494,7 +505,11 @@ impl<'a> StyleDirtyTraverser<'a> {
     }
     #[inline]
     pub fn FontsNeedUpdate(self) -> bool {
-        self.state.fonts_need_update
+        self.state.fonts_need_update.get()
+    }
+    #[inline]
+    pub fn TakeFontUpdate(self) -> bool {
+        self.state.fonts_need_update.replace(false)
     }
     #[inline]
     pub fn SheetRevision(self) -> u64 {
@@ -566,7 +581,16 @@ impl StyleState {
         self.inserted_style_subtrees.clear();
     }
 
-    pub fn FinishStyleUpdate(&mut self, stats: StyleUpdateStats, impact: StyleUpdateImpact) {
+    pub(crate) fn FinishStyleUpdate(
+        &mut self,
+        stats: StyleUpdateStats,
+        impact: StyleUpdateImpact,
+        dependencies: Option<StyleDependencies>,
+    ) {
+        if let Some(dependencies) = dependencies {
+            self.counter_styles = dependencies.counters;
+            self.layout_reattach_nodes.extend(dependencies.reattach);
+        }
         self.stats = stats;
         if impact.layout {
             self.measurement_geometry_revision = self.measurement_geometry_revision.wrapping_add(1);

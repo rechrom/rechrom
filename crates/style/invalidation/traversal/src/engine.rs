@@ -92,7 +92,7 @@ impl<'a> InvalidationTraversalContext<'a> {
             .StyleIndex(self.document)
             .filter(|&i| ConnectedElement(self.document, i))
         {
-            self.document.SetNeedsStyleRecalc(index, change);
+            self.document.GetDirtyTraverser().SetNeedsStyleRecalc(index, change);
         }
     }
 }

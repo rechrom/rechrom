@@ -198,7 +198,7 @@ impl DocumentStyleEngine {
                     self.AttachFontEngine(fonts);
                 }
             }
-            document.ConsumeFontUpdate();
+            document.GetDirtyTraverser().TakeFontUpdate();
             self.resolver_state.InvalidateMatchedPropertiesCache();
             document.InvalidateStylesForFontMetrics();
         }

@@ -49,7 +49,7 @@ impl DOM {
     /// MatchedPropertiesCache at its next Update.
     pub fn FontsNeedUpdate(&mut self) -> foundation::LifecycleInvalidation {
         let document = self.GetDocumentMut();
-        document.StyleStateMut().fonts_need_update = true;
+        document.StyleState().fonts_need_update.set(true);
         document.InvalidateStylesForFontMetrics();
         self.InvalidateLayoutGeometry();
         foundation::LifecycleInvalidation::STYLE | foundation::LifecycleInvalidation::LAYOUT

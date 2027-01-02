@@ -325,3 +325,5 @@ fn live_state(doc: &Document, i: usize, state: StyleNodeState) -> bool {
         UserInvalid => doc.MatchesUserValidityPseudoClass(i, false),
     }
 }
+
+mod invalidation;

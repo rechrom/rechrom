@@ -832,6 +832,16 @@ impl DOMNode {
         self.is_finished_parsing_children
     }
 
+    #[inline]
+    pub(crate) fn SelectorFilterRevisions(&self) -> (u64, u64) {
+        (self.selector_identifier_revision, self.selector_subtree_revision)
+    }
+
+    #[inline]
+    pub(crate) fn ResourceInvalidatedStyle(&self) -> Option<&ResolvedNodeStyle> {
+        self.resolved_style.resource_invalidated_style.as_deref()
+    }
+
     pub fn InputType(&self) -> Option<DOMInputType> {
         self
             .IsElement("input", DOMNamespace::kHTML)
@@ -1695,9 +1705,6 @@ pub struct PersistentDocument {
     window_navigation_api: RefCell<Option<Rc<dyn WindowNavigationApiOwner>>>,
     anchor_viewport_tracker: RefCell<Option<Rc<dyn DocumentAnchorViewportOwner>>>,
     vtt_originating_element: Cell<Option<usize>>,
-    // Nodes whose Node::node_flags_ style bits are set by the current
-    // PendingInvalidations -> StyleInvalidator pass (node_style_flags.rs).
-    style_flag_nodes: RefCell<Vec<usize>>,
     vtt_contains_style_block_samples: RefCell<std::collections::VecDeque<bool>>,
     anchor_element_interaction_tracker: RefCell<Option<Rc<dyn std::any::Any>>>,
     // Supplement<Document>::AnnotationAgentContainerImpl. Any erases only the
@@ -2144,7 +2151,6 @@ impl PersistentDocument {
             document_speculation_rules: Default::default(),
             fragment_directive: Rc::new(Default::default()),
             vtt_originating_element: Cell::new(None),
-            style_flag_nodes: RefCell::new(Vec::new()),
             vtt_contains_style_block_samples: RefCell::new(Default::default()),
             anchor_element_interaction_tracker: RefCell::new(None),
             anchor_viewport_tracker: Default::default(),
@@ -2741,14 +2747,6 @@ impl PersistentDocument {
         (self.collection_membership_revision != u64::MAX
             && self.selector_filter_generation != u64::MAX)
             .then(|| (self.RootHandle(), self.selector_filter_generation))
-    }
-
-    pub fn SelectorFilterRevisions(&self, index: usize) -> (u64, u64) {
-        let node = &self.arena[index];
-        (
-            node.selector_identifier_revision,
-            node.selector_subtree_revision,
-        )
     }
 
     pub fn SelectorAttributeRevision(&self, index: usize) -> u64 {
@@ -12162,11 +12160,7 @@ impl PersistentDocument {
     /// against the element's unchanged ComputedStyle, whose StyleFetchedImage
     /// observed the completion in place.
     pub fn ResourceInvalidatedStyleFor(&self, node: usize) -> Option<&ResolvedNodeStyle> {
-        self.arena[node]
-            .resolved_style
-            .resource_invalidated_style
-            .as_ref()
-            .map(std::sync::Arc::as_ref)
+        self.arena[node].ResourceInvalidatedStyle()
     }
     // cpp: element.cc:9414-9416; node_rare_data.h:425-430.
     pub fn SetScrollbarPseudoElementStylesDependOnFontMetrics(&mut self, node: usize, value: bool) {

@@ -10,11 +10,12 @@
 // (style_invalidation) set and clear them through the shared `&Document` they
 // already walk, exactly where Blink does.
 //
-// Invalidation batches are consumed by TakeStyleChanges. Once the final
+// Invalidation batches are consumed by DrainStyleChanges. Once the final
 // targets are known, the same node byte carries the local and ancestor flags
 // through RecalcStyle, independently of the next invalidation batch.
 
 use super::PersistentDocument;
+use crate::style_document::IStyleDocument;
 
 /// cpp: node.h:114-134 StyleChangeType (kNoStyleChange .. kSubtreeStyleChange),
 /// ordered as the invalidation scheduler compares it.
@@ -84,99 +85,94 @@ impl StyleChangeType {
     }
 }
 
-impl PersistentDocument {
-    fn NodeStyleFlags(&self, node: usize) -> u8 {
-        self.arena[node].style_flags.get()
-    }
-    fn SetNodeStyleFlags(&self, node: usize, flags: u8) {
-        let cell = &self.arena[node].style_flags;
-        if cell.get() & !RECALC_MASK == 0 && flags & !RECALC_MASK != 0 {
-            self.style_flag_nodes.borrow_mut().push(node);
-        }
-        cell.set(flags);
+impl super::DOMNode {
+    #[inline]
+    pub(crate) fn StyleChangeType(&self) -> StyleChangeType {
+        StyleChangeType::FromFlags(self.style_flags.get())
     }
 
-    // cpp: node.h:644-646 Node::GetStyleChangeType
-    pub fn GetStyleChangeType(&self, node: usize) -> StyleChangeType {
-        StyleChangeType::FromFlags(self.NodeStyleFlags(node))
+    #[inline]
+    pub(crate) fn NeedsStyleInvalidation(&self) -> bool {
+        self.style_flags.get() & NEEDS_STYLE_INVALIDATION != 0
     }
-    // cpp: node.h:641-643 Node::NeedsStyleRecalc
+
+    #[inline]
+    pub(crate) fn ChildNeedsStyleInvalidation(&self) -> bool {
+        self.style_flags.get() & CHILD_NEEDS_STYLE_INVALIDATION != 0
+    }
+
+    #[inline]
+    pub(crate) fn ClearNeedsStyleInvalidation(&self) {
+        self.style_flags
+            .set(self.style_flags.get() & !NEEDS_STYLE_INVALIDATION);
+    }
+
+    #[inline]
+    pub(crate) fn ClearChildNeedsStyleInvalidation(&self) {
+        self.style_flags
+            .set(self.style_flags.get() & !CHILD_NEEDS_STYLE_INVALIDATION);
+    }
+
+    #[inline]
+    pub(crate) fn TakeStyleChange(&self) -> StyleChangeType {
+        StyleChangeType::FromFlags(
+            self.style_flags
+                .replace(self.style_flags.get() & RECALC_MASK),
+        )
+    }
+
+    #[inline]
+    pub(crate) fn MarkInvalidation(
+        &self,
+        state: &crate::style_state::StyleState,
+        index: usize,
+        descendant: bool,
+    ) {
+        let flag = if descendant {
+            CHILD_NEEDS_STYLE_INVALIDATION
+        } else {
+            NEEDS_STYLE_INVALIDATION
+        };
+        self.SetNodeStyleFlags(state, index, self.style_flags.get() | flag);
+    }
+
+    #[inline]
+    pub(crate) fn RequestRecalc(
+        &self,
+        state: &crate::style_state::StyleState,
+        index: usize,
+        change: StyleChangeType,
+    ) {
+        let flags = self.style_flags.get();
+        if change > StyleChangeType::FromFlags(flags) {
+            self.SetNodeStyleFlags(state, index, (flags & !STYLE_CHANGE_MASK) | change as u8);
+        }
+    }
+
+    #[inline]
+    fn SetNodeStyleFlags(&self, state: &crate::style_state::StyleState, index: usize, flags: u8) {
+        if self.style_flags.get() & !RECALC_MASK == 0 && flags & !RECALC_MASK != 0 {
+            state.style_flag_nodes.borrow_mut().push(index);
+        }
+        self.style_flags.set(flags);
+    }
+}
+
+// DOM callers and injected style documents share the same node bits.
+impl PersistentDocument {
+    pub fn GetStyleChangeType(&self, node: usize) -> StyleChangeType {
+        self.arena[node].StyleChangeType()
+    }
     pub fn NeedsStyleRecalc(&self, node: usize) -> bool {
         self.GetStyleChangeType(node) != StyleChangeType::NoStyleChange
     }
-    // cpp: node.cc:1687-1720 Node::SetNeedsStyleRecalc: the stored change type only
-    // grows. Ancestor ChildNeedsStyleRecalc marking belongs to the style
-    // engine's recalc, which consumes TakeStyleChanges().
     pub fn SetNeedsStyleRecalc(&self, node: usize, change: StyleChangeType) {
-        let flags = self.NodeStyleFlags(node);
-        if change > StyleChangeType::FromFlags(flags) {
-            self.SetNodeStyleFlags(node, (flags & !STYLE_CHANGE_MASK) | change as u8);
-        }
+        self.GetDirtyTraverser().SetNeedsStyleRecalc(node, change);
     }
-    // cpp: node.h:759-762 Node::NeedsStyleInvalidation
     pub fn NeedsStyleInvalidation(&self, node: usize) -> bool {
-        self.NodeStyleFlags(node) & NEEDS_STYLE_INVALIDATION != 0
+        self.arena[node].NeedsStyleInvalidation()
     }
-    // cpp: node.h:763-765 Node::ClearNeedsStyleInvalidation
-    pub fn ClearNeedsStyleInvalidation(&self, node: usize) {
-        let flags = self.NodeStyleFlags(node);
-        self.SetNodeStyleFlags(node, flags & !NEEDS_STYLE_INVALIDATION);
-    }
-    // cpp: node.h:747-749 Node::ChildNeedsStyleInvalidation
     pub fn ChildNeedsStyleInvalidation(&self, node: usize) -> bool {
-        self.NodeStyleFlags(node) & CHILD_NEEDS_STYLE_INVALIDATION != 0
-    }
-    // cpp: node.h:753-755 Node::ClearChildNeedsStyleInvalidation
-    pub fn ClearChildNeedsStyleInvalidation(&self, node: usize) {
-        let flags = self.NodeStyleFlags(node);
-        self.SetNodeStyleFlags(node, flags & !CHILD_NEEDS_STYLE_INVALIDATION);
-    }
-    // cpp: node.cc:1460-1465 Node::SetNeedsStyleInvalidation
-    pub fn SetNeedsStyleInvalidation(&self, node: usize) {
-        let flags = self.NodeStyleFlags(node);
-        self.SetNodeStyleFlags(node, flags | NEEDS_STYLE_INVALIDATION);
-        self.MarkAncestorsWithChildNeedsStyleInvalidation(node);
-    }
-    // cpp: node.cc:1467-1487 Node::MarkAncestorsWithChildNeedsStyleInvalidation: walk
-    // ParentOrShadowHostNode until an ancestor already carries the bit, and
-    // stop after an ancestor that itself needs invalidation.
-    fn MarkAncestorsWithChildNeedsStyleInvalidation(&self, node: usize) {
-        let mut ancestor = self.ParentOrShadowHostNode(node);
-        while let Some(current) = ancestor {
-            if self.ChildNeedsStyleInvalidation(current) {
-                break;
-            }
-            let flags = self.NodeStyleFlags(current);
-            self.SetNodeStyleFlags(current, flags | CHILD_NEEDS_STYLE_INVALIDATION);
-            if self.NeedsStyleInvalidation(current) {
-                break;
-            }
-            ancestor = self.ParentOrShadowHostNode(current);
-        }
-    }
-    // cpp: node.h:1450-1454 Node::ParentOrShadowHostNode: a ShadowRoot's
-    // parent slot holds its host.
-    fn ParentOrShadowHostNode(&self, node: usize) -> Option<usize> {
-        self.arena[node].parent.or_else(|| self.ShadowHost(node))
-    }
-
-    /// Hands every node an invalidation pass marked with SetNeedsStyleRecalc
-    /// to `visit`, with its change type, and clears invalidation bits of every
-    /// node the pass touched (cpp: Element::ClearNeedsStyleRecalc and
-    /// StyleInvalidator's ClearNeedsStyleInvalidation, see the file comment).
-    pub fn TakeStyleChanges(&self, mut visit: impl FnMut(usize, StyleChangeType)) {
-        let mut nodes = std::mem::take(&mut *self.style_flag_nodes.borrow_mut());
-        for &node in &nodes {
-            let flags = &self.arena[node].style_flags;
-            let change = StyleChangeType::FromFlags(flags.replace(flags.get() & RECALC_MASK));
-            if change != StyleChangeType::NoStyleChange {
-                visit(node, change);
-            }
-        }
-        nodes.clear();
-        let mut slot = self.style_flag_nodes.borrow_mut();
-        if slot.is_empty() {
-            *slot = nodes;
-        }
+        self.arena[node].ChildNeedsStyleInvalidation()
     }
 }

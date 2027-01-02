@@ -652,6 +652,40 @@ fn style_document_distinguishes_dom_children_and_slot_assignment() {
     assert_eq!(document.Traverse(shadow, ShadowHost).First(), Some(host));
 }
 
+// Invalidation schedules a sparse batch. In-flight recalc marks are
+// independent, even when both passes touch the same node.
+fn check_invalidation_batch(tree: &dyn IStyleDocument, parent: usize, child: usize) {
+    use dom::persistent_document::StyleChangeType::{LocalStyleChange, SubtreeStyleChange};
+    let dirty = tree.GetDirtyTraverser();
+    let child_flags = tree.Query(child).node;
+    let parent_flags = tree.Query(parent).node;
+    child_flags.MarkStyleRecalc();
+    dirty.SetNeedsStyleInvalidation(child);
+    assert!(child_flags.NeedsStyleInvalidation());
+    assert!(parent_flags.ChildNeedsStyleInvalidation());
+    dirty.SetNeedsStyleRecalc(child, SubtreeStyleChange);
+    dirty.SetNeedsStyleRecalc(child, LocalStyleChange);
+    dirty.SetNeedsStyleRecalc(parent, LocalStyleChange);
+    let mut batch = dirty.DrainStyleChanges();
+    assert_eq!(batch.next(), Some((child, SubtreeStyleChange)));
+    drop(batch);
+    assert!(child_flags.NeedsStyleRecalc());
+    assert!(!child_flags.NeedsStyleInvalidation());
+    assert!(dirty.DrainStyleChanges().eq([(parent, LocalStyleChange)]));
+    assert!(!parent_flags.ChildNeedsStyleInvalidation());
+    assert!(dirty.DrainStyleChanges().next().is_none());
+    child_flags.ClearStyleRecalcFlags();
+}
+
+#[test]
+fn invalidation_uses_node_flags_and_preserves_unvisited_targets() {
+    let _heap = foundation::LayoutHeapScope::new();
+    let owner = html_parser::html_parser::ParseHTML(
+        "<!doctype html><div id=parent><div id=child></div></div>",
+    );
+    check_invalidation_batch(&owner, node(&owner, "parent"), node(&owner, "child"));
+}
+
 #[test]
 fn standalone_host_recalculates_without_a_browser_document() {
     use crate::embedder::{
@@ -738,6 +772,7 @@ fn standalone_host_recalculates_without_a_browser_document() {
         styles: (0..4).map(|_| None).collect(),
         collections: Cell::new(0),
     };
+    check_invalidation_batch(&tree, 2, 3);
     let sheet = crate::ParseCSSIn(
         "body > div { width: 19px } div:hover { width: 27px }",
         tree.StyleSheetAllocators(),
