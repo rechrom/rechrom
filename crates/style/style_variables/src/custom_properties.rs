@@ -111,6 +111,33 @@ pub fn ComputeRegisteredValue(
             };
             values::numeric(number, unit)
         }
+        // StyleBuilderConverter::ComputeRegisteredPropertyValue
+        // (style_builder_converter.cc:3560-3604). A calculated scalar
+        // is substituted in its canonical unit, including when its
+        // operands need this element's font or viewport.
+        CSSValuePayload::kMathFunctionClass(math) => {
+            use crate::css_value_clamping_utils::CSSValueClampingUtils as Clamp;
+            use style_parser::css_math_expression_node::{CalculationResultCategory as C, MathError};
+            let (unit, clamp): (_, fn(f64) -> f64) = match math.Category() {
+                C::Number => (UnitType::kNumber, Clamp::ClampDouble),
+                C::Angle => (UnitType::kDegrees, Clamp::ClampAngle),
+                C::Time => (UnitType::kSeconds, Clamp::ClampTime),
+                C::Resolution => (UnitType::kDotsPerPixel, Clamp::ClampDouble),
+                // Keep length-percentage expressions on their existing
+                // length path. There is no layout percentage basis here.
+                _ => return Ok(value.clone()),
+            };
+            let mut length_error = None;
+            let mut resolver = |number, unit| {
+                length(number, unit).map_err(|error| {
+                    length_error = Some(error);
+                    MathError::MissingLengthContext
+                })
+            };
+            let number = math.ComputeValue(&mut resolver, None)
+                .map_err(|_| length_error.unwrap_or(VariableResolutionError::Invalid))?;
+            values::numeric(clamp(number), unit)
+        }
         CSSValuePayload::kIdentifierClass(id) if id.0 == CSSValueID::kCurrentcolor => value.clone(),
         CSSValuePayload::kIdentifierClass(id) => {
             values::NamedColor(id.0).map(values::color).ok_or(

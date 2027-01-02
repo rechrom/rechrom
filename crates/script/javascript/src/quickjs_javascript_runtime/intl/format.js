@@ -155,10 +155,31 @@
         if (!new.target) return new NumberFormat(value, settings);
         const opts = options(settings), locale = resolve(value, opts);
         const style = choice(opts, 'style', ['decimal', 'percent', 'currency', 'unit'], 'decimal');
-        if (style !== 'decimal' && style !== 'percent') throw new TypeError('Intl number style is not implemented: ' + style);
+        // V8 96550751177d src/objects/js-number-format.cc:1157-1222,1270-1292.
+        // Validate the three ASCII letters before uppercasing. Read each
+        // option once, even if its getter runs author code.
+        const code = opts.currency;
+        let currency;
+        if (code !== undefined) {
+            const text = `${code}`;
+            if (!/^[A-Za-z]{3}$/.test(text)) throw new RangeError('Invalid currency code: ' + text);
+            currency = text.toUpperCase();
+        } else if (style === 'currency') {
+            throw new TypeError('Currency code is required with currency style.');
+        }
+        const currencyDisplay = choice(opts, 'currencyDisplay', ['code', 'symbol', 'narrowSymbol', 'name'], 'symbol');
+        const currencySign = choice(opts, 'currencySign', ['standard', 'accounting'], 'standard');
+        if (style === 'unit') throw new TypeError('Intl number style is not implemented: ' + style);
         const notation = choice(opts, 'notation', ['standard', 'scientific', 'engineering', 'compact'], 'standard');
         if (notation !== 'standard' && notation !== 'compact') throw new TypeError('Intl notation is not implemented: ' + notation);
-        const digitOptions = numberDigits(opts, 0, style === 'percent' ? 0 : 3, notation);
+        // JSNumberFormat::New, js-number-format.cc:1339-1361.
+        let minimum = 0, maximum = style === 'percent' ? 0 : 3;
+        if (style === 'currency') {
+            const digits = service('currency-digits', currency);
+            if (digits === undefined) throw new TypeError('Intl number style is not implemented: currency');
+            if (notation === 'standard') minimum = maximum = digits;
+        }
+        const digitOptions = numberDigits(opts, minimum, maximum, notation);
         const compactDisplay = choice(opts, 'compactDisplay', ['short', 'long'], 'short');
         const defaultGrouping = notation === 'compact' ? 'min2' : 'auto';
         // GetBooleanOrStringNumberFormatOption(useGrouping).
@@ -172,7 +193,9 @@
             else if (!['min2', 'auto', 'always'].includes(useGrouping)) throw new RangeError('Value ' + useGrouping + ' out of range for Intl.NumberFormat options property useGrouping');
         }
         const signDisplay = choice(opts, 'signDisplay', ['auto', 'never', 'always', 'exceptZero', 'negative'], 'auto');
-        const resolved = {locale, numberingSystem: 'latn', style, minimumIntegerDigits: digitOptions.minimumIntegerDigits};
+        const resolved = {locale, numberingSystem: 'latn', style};
+        if (style === 'currency') Object.assign(resolved, {currency, currencyDisplay, currencySign});
+        resolved.minimumIntegerDigits = digitOptions.minimumIntegerDigits;
         if (digitOptions.minimumFractionDigits !== undefined) {
             resolved.minimumFractionDigits = digitOptions.minimumFractionDigits;
             resolved.maximumFractionDigits = digitOptions.maximumFractionDigits;
@@ -188,7 +211,8 @@
         const run = (n, parts) => service('number', locale, n, style, notation, compactDisplay,
             digitOptions.minimumIntegerDigits, digitOptions.minimumFractionDigits || 0, digitOptions.maximumFractionDigits || 0,
             digitOptions.significant ? digitOptions.minimumSignificantDigits : 0, digitOptions.significant ? digitOptions.maximumSignificantDigits : 0,
-            +!!digitOptions.compactDefault, useGrouping === false ? 'never' : useGrouping, signDisplay, parts);
+            +!!digitOptions.compactDefault, useGrouping === false ? 'never' : useGrouping, signDisplay, parts,
+            currency, currencyDisplay, currencySign);
         const mathematical = value => typeof value === 'bigint' ? Number(value) : Number(value);
         const special = n => {
             const text = service('special-number', locale, String(n));
@@ -196,11 +220,12 @@
         };
         const format = value => {
             const n = mathematical(value);
-            if (!Number.isFinite(n)) return special(n);
+            if (style !== 'currency' && !Number.isFinite(n)) return special(n);
             return run(n, 0);
         };
         const formatToParts = value => {
             const n = mathematical(value);
+            if (style === 'currency') return run(n, 1);
             if (Number.isNaN(n)) return [{type:'nan', value:service('special-number', locale, 'NaN')}];
             if (!Number.isFinite(n)) {
                 const value = service('special-number', locale, String(n));

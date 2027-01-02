@@ -333,7 +333,7 @@ fn production_preloads_continue_input_while_script_blocks_without_mutating_dom()
     struct PreloadHost(Vec<PreloadCandidate>);
     impl HTMLParserHost for PreloadHost {
         fn HandleParserElement(&mut self, _: ParserElementEvent<'_>) {}
-        fn HandlePreloadCandidate(&mut self, candidate: &PreloadCandidate) {
+        fn HandlePreloadCandidate(&mut self, _: &dom::Document, candidate: &PreloadCandidate) {
             self.0.push(candidate.clone());
         }
     }

@@ -131,14 +131,27 @@ impl SkiaFontBackend {
         font.setEmbolden(synthetic_bold);
         font.setSkewX(if synthetic_italic { -0.25 } else { 0.0 });
         self.render_settings.ConfigureFont(&mut font, None);
+        #[cfg(all(target_arch = "wasm32", target_os = "wasi"))]
+        if let Some(subpixel) = self.bytes.subpixel_positioning(self.face_index) {
+            font.setSubpixel(subpixel);
+        }
         font
     }
 }
 
 impl font_engine::embedder::IFontRasterEngine for FontRasterBackendFactory {
-    #[cfg(target_arch = "wasm32")]
-    fn Supports(&self, bytes: &font_engine::embedder::SharedFontBytes) -> bool {
-        bytes.platform_font().is_some()
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+    fn Supports(&self, face: &font_engine::description::FontFace) -> bool {
+        face.bytes.platform_font().is_some()
+    }
+
+    #[cfg(all(target_arch = "wasm32", target_os = "wasi"))]
+    fn Supports(&self, face: &font_engine::description::FontFace) -> bool {
+        // Match create_raster_typeface's retained selection, including
+        // downloaded fonts. Only opaque system fonts have a platform cmap.
+        face.bytes
+            .platform_typeface::<skia::src::core::SkTypeface::SkTypefaceRef>(face.face_index)
+            .is_some()
     }
 
     fn Create(
@@ -179,6 +192,19 @@ impl font_engine::embedder::IFontRasterEngine for FontRasterBackendFactory {
 impl font_engine::embedder::FontBackend for SkiaFontBackend {
     fn MetricPolicy(&self) -> font_engine::embedder::FontMetricPolicy {
         self.render_settings.metric_policy
+    }
+
+    #[cfg(all(target_arch = "wasm32", target_os = "wasi"))]
+    fn UseStrikeAdvances(&self, rendering: font_engine::description::TextRenderingMode) -> bool {
+        // Blink font_platform_data.cc:240-252 disables hinting for
+        // geometricPrecision. The Canvas strike uses the host's default
+        // hinting. Use the file's linear advances for this style only.
+        self.bytes.platform_font().is_some()
+            || rendering != font_engine::description::TextRenderingMode::kGeometricPrecision
+    }
+
+    fn ShouldSubpixelPosition(&self, size: f32, bold: bool, italic: bool) -> bool {
+        self.Font(size, bold, italic).isSubpixel()
     }
 
     fn Metrics(

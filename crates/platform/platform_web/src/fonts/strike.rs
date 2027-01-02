@@ -1,5 +1,5 @@
 //! The Web port of SkTypeface and SkScalerContext (SkTypeface.h:369-440,
-//! SkScalerContext.h:391-455). SkStrike owns the measured bounds and A8 storage.
+//! SkScalerContext.h:391-455). SkStrike owns the measured bounds and A8 or color storage.
 //! No JS object is shared between the layout and raster workers.
 use super::{DataFace, Face, PlatformFont};
 use font_engine::embedder::{FontMetric, OpenTypeVariation, OutlineVerb};
@@ -47,6 +47,8 @@ extern "C" {
         italic: bool,
         scalar: u32,
         out: *mut f32,
+        text: *const u16,
+        count: usize,
     ) -> f32;
     pub(super) fn mask(
         css: *const u8,
@@ -68,6 +70,8 @@ extern "C" {
         stride: usize,
         out: *mut c_void,
         color: bool,
+        text: *const u16,
+        count: usize,
     );
 }
 
@@ -244,7 +248,7 @@ struct Strike {
 }
 
 impl Strike {
-    fn metrics(&self, scalar: u32) -> ([f32; 5], f32) {
+    fn metrics(&self, scalar: u32, text: &[u16]) -> ([f32; 5], f32) {
         let css = &self.face.css;
         let s = &self.face.selection;
         let mut out = [0.; 5];
@@ -262,6 +266,8 @@ impl Strike {
                 s.italic,
                 scalar,
                 out.as_mut_ptr(),
+                text.as_ptr(),
+                text.len(),
             )
         };
         (out, leading)
@@ -300,7 +306,11 @@ impl SkScalerContextVirtual for Strike {
                 result.maskFormat = Format::kARGB32_Format;
             }
         }
-        let ([advance, l, t, r, b], _) = self.metrics(self.face.scalar(g.getGlyphID()));
+        let (scalar, text, emoji) = self.face.glyph_text(g.getGlyphID());
+        if emoji {
+            result.maskFormat = Format::kARGB32_Format;
+        }
+        let ([advance, l, t, r, b], _) = self.metrics(scalar, text.as_deref().unwrap_or_default());
         result.neverRequestPath = true;
         result.advance = self.matrix.mapPoint(SkPoint::make(advance, 0.));
         if r > l && b > t {
@@ -330,13 +340,15 @@ impl SkScalerContextVirtual for Strike {
         let m = &self.matrix;
         let (x, y) = subpixel(g);
         // SkScalerContext.cpp: the caller owns the unfiltered mask buffer
-        // for this synchronous call. The worker writes only A8 rows.
+        // for this synchronous call, including color glyphs.
         unsafe {
             std::ptr::write_bytes(out.cast::<u8>(), 0, g.imageSize());
             if matches!(g.maskFormat(), Format::kA8_Format | Format::kARGB32_Format)
                 && g.imageSize() != 0
                 && self.face.ensure_registered()
             {
+                let (scalar, text, _) = self.face.glyph_text(g.getGlyphID());
+                let text = text.as_deref().unwrap_or_default();
                 mask(
                     css.as_ptr(),
                     css.len(),
@@ -345,7 +357,7 @@ impl SkScalerContextVirtual for Strike {
                     self.size,
                     self.weight,
                     s.italic,
-                    self.face.scalar(g.getGlyphID()),
+                    scalar,
                     m.getScaleX(),
                     m.getSkewY(),
                     m.getSkewX(),
@@ -357,6 +369,8 @@ impl SkScalerContextVirtual for Strike {
                     g.rowBytes(),
                     out,
                     g.maskFormat() == Format::kARGB32_Format,
+                    text.as_ptr(),
+                    text.len(),
                 );
             }
         }
@@ -398,7 +412,7 @@ impl SkScalerContextVirtual for Strike {
                 metric(FontMetric::kHorizontalLineGap),
             )
         } else {
-            self.metrics(0)
+            self.metrics(0, &[])
         };
         *out = SkFontMetrics {
             fFlags: SkFontMetrics::kBoundsInvalid_Flag,

@@ -60,7 +60,7 @@ pub(super) struct LocalFrame {
     pub(super) layout_revision: Cell<u64>,
     /// `layout_revision` when the local root's last UpdateLifecyclePhases read it,
     /// so a rendering update sees layouts a measurement ran in between.
-    pub(super) painted_revision: Cell<u64>,
+    painted_revision: Cell<u64>,
     // LocalFrameView::first_layout_ and lifecycle_updates_throttled_ are
     // distinct from empty layout output and rendering throttling.
     first_layout: Cell<bool>,
@@ -180,7 +180,7 @@ impl LocalFrameView {
     }
 }
 pub(super) struct LocalFramePaint {
-    frame: Rc<LocalFrame>,
+    pub(super) frame: Rc<LocalFrame>,
     pub runtime: DocumentEngines,
     lifecycle: PagePaintLifecycle,
     parent_index: Option<usize>,
@@ -188,6 +188,11 @@ pub(super) struct LocalFramePaint {
     blocking_wheel_targets: Arc<[u64]>,
 }
 impl LocalFrame {
+    pub(super) fn TakeLayoutChangeForPaint(&self) -> bool {
+        let revision = self.layout_revision.get();
+        self.painted_revision.replace(revision) != revision
+    }
+
     /// The non-throttled child LocalFrameViews the local-root Paint walks
     /// (ForAllNonThrottledLocalFrameViews), in tree order, after the
     /// lifecycle laid each one out (LocalFrame::

@@ -27,43 +27,6 @@ pub(super) fn IsLayoutProperty(id: CSSPropertyID) -> bool {
     )
 }
 
-// CSSPrimitiveValue::ComputeNumber / ConvertTo<T> share the existing CSSMath
-// expression resolver. Missing relative-unit context remains typed Unsupported.
-fn Number(
-    id: CSSPropertyID,
-    b: &ComputedStyleBuilder,
-    v: &Value,
-    root: f32,
-    media: &MediaValuesCachedData,
-) -> std::result::Result<f64, LonghandApplicationError> {
-    match v.Payload() {
-        CSSValuePayload::kNumericLiteralClass(n)
-            if matches!(n.GetType(), UnitType::kNumber | UnitType::kInteger) =>
-        {
-            Ok(n.DoubleValue())
-        }
-        CSSValuePayload::kMathFunctionClass(math)
-            if math.Category()
-                == crate::css_math_expression_node::CalculationResultCategory::Number =>
-        {
-            math.ComputeValue(
-                &mut super::MathLengthResolver(
-                    id,
-                    b.GetFontDescription().ComputedSize(),
-                    root,
-                    b.EffectiveZoom(),
-                    media,
-                    Some(super::CurrentComputedLineHeight(b)),
-                    None,
-                ),
-                None,
-            )
-            .map_err(|_| LonghandApplicationError::Unsupported(id))
-        }
-        _ => Err(LonghandApplicationError::InvalidValue(id)),
-    }
-}
-
 fn Pixels(
     id: CSSPropertyID,
     b: &ComputedStyleBuilder,
@@ -248,8 +211,8 @@ pub(super) fn Apply(
                     match item.Payload() {
                         CSSValuePayload::kRatioClass(value) if ratio.is_none() => {
                             ratio = Some(gfx::SizeF::new(
-                                Number(id, b, &value.first, root, media)? as f32,
-                                Number(id, b, &value.second, root, media)? as f32,
+                                ComputeNumber(id, b, &value.first, root, media)? as f32,
+                                ComputeNumber(id, b, &value.second, root, media)? as f32,
                             ));
                         }
                         CSSValuePayload::kIdentifierClass(i)
@@ -283,7 +246,7 @@ pub(super) fn Apply(
                 let number = if inherit {
                     parent.unwrap().ColumnCount()
                 } else {
-                    Number(id, b, v, root, media)?.clamp(0.0, u16::MAX as f64) as u16
+                    ComputeNumber(id, b, v, root, media)?.clamp(0.0, u16::MAX as f64) as u16
                 };
                 b.SetColumnCount(number);
             }
@@ -400,7 +363,7 @@ pub(super) fn Apply(
                     parent.unwrap().Widows()
                 }
             } else {
-                Number(id, b, v, root, media)?.clamp(i16::MIN as f64, i16::MAX as f64) as i16
+                ComputeNumber(id, b, v, root, media)?.clamp(i16::MIN as f64, i16::MAX as f64) as i16
             };
             if id == kOrphans {
                 b.SetOrphans(number);

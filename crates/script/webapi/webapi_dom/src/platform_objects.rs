@@ -38,7 +38,6 @@ use crate::mutation_observer_binding::StaticNodeListFactory;
 use crate::mutation_observers::{
     DOMNativeMutationObservers, MutationRecordOwner, ScriptMutationObserverHost,
 };
-use crate::named_node_map::AttrNodes;
 use crate::observers::ObserverHost;
 use crate::script_wrappers::{
     DOMObjectStore, DatasetObject, NativeDOMObject, NativeOfStore, NativeRange, NativeTokenList,
@@ -165,7 +164,6 @@ pub struct DOMArea<'a, S> {
     pub store: &'a Rc<S>,
     pub emit_mutation: &'a Rc<RefCell<DOMMutationEmitter>>,
     pub mutation_observers: &'a Rc<DOMNativeMutationObservers>,
-    pub attr_nodes: &'a AttrNodes,
     /// Each Document's DOMImplementation ([SameObject] implementation).
     pub dom_implementations: &'a RefCell<foundation::IdMap<u64, Rc<dyn Any>>>,
     /// The document's DOMSelection ([SameObject] getSelection).
@@ -315,7 +313,6 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
                         if let Some(result) = crate::named_node_map::IndexedOrNamedProperty(
                             document,
                             store,
-                            self.attr_nodes,
                             receiver,
                             member,
                         ) {
@@ -325,7 +322,6 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
                     crate::named_node_map::DispatchAttr(
                         document,
                         store,
-                        self.attr_nodes,
                         interface,
                         receiver,
                         operation,
@@ -337,7 +333,6 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
                             crate::named_node_map::AttrNodeMember(
                                 document,
                                 store,
-                                self.attr_nodes,
                                 receiver,
                                 operation,
                                 member,
@@ -395,7 +390,6 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
                 crate::xpath_binding::DispatchXPath(
                     self.document,
                     store,
-                    self.attr_nodes,
                     interface,
                     receiver,
                     operation,
@@ -640,7 +634,7 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
     /// Element::attributesForBindings (element.cc:1773-1782): the
     /// element's one NamedNodeMap wrapper.
     pub fn ElementAttributes(&self, element: u64) -> HostResult {
-        let map = self.attr_nodes.NamedNodeMap(element);
+        let map = self.document.borrow().GetDocument().AttributesForBindings(element);
         value(HostValue::Object(DOMWrapperStore::Wrap(&**self.store, "NamedNodeMap", map)))
     }
 
@@ -652,7 +646,7 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
         element: u64,
         operation: crate::named_node_map::ElementAttrOperation,
     ) -> IDLResult<(Option<HostObjectRef>, Option<dom::dom_mutation::DOMMutation>)> {
-        crate::named_node_map::ElementAttrNode(document, &**self.store, self.attr_nodes, element, operation)
+        crate::named_node_map::ElementAttrNode(document, &**self.store, element, operation)
     }
 
     /// An Attr's Node members (`named_node_map::AttrNodeMember`): `None`
@@ -672,7 +666,6 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
             crate::named_node_map::AttrNodeMember(
                 owner.GetDocument(),
                 &**self.store,
-                self.attr_nodes,
                 receiver,
                 operation,
                 member,

@@ -71,6 +71,7 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
     fn InstallNewDocument(
         &self,
         commit: &LoaderCommitRequest,
+        synchronous_empty: bool,
     ) -> io::Result<Option<loader::LoaderDocumentWindowInstallation>> {
         if !commit.initialize_document {
             return Ok(None);
@@ -78,7 +79,7 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
         let frame = self
             .Frame()
             .ok_or_else(|| io::Error::other("detached LocalFrame commit"))?;
-        let installation = frame.CommitNewDocument(commit)?;
+        let installation = frame.CommitNewDocument(commit, synchronous_empty)?;
         *self.pending_did_clear_window.borrow_mut() =
             frame.DomWindow().map(|window| Rc::downgrade(&window));
         Ok(installation)
@@ -204,8 +205,8 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
         let Some(runtime) = self.Frame().and_then(|frame| frame.CurrentDocument()) else {
             return Ok(LoaderResourceReport::default());
         };
-        let completed = runtime.LoadResources(allowance, false, drain_render_blocking)?;
-        if completed != 0 {
+        let progress = runtime.LoadResources(allowance, false, drain_render_blocking)?;
+        if progress.needs_visual_update {
             // A finished sheet, image or font changes the Document's style or
             // paint (Document::ScheduleVisualUpdate).
             if let Some(frame) = self.Frame() {
@@ -213,7 +214,7 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
             }
         }
         Ok(LoaderResourceReport {
-            completed,
+            completed: progress.completed,
             pending_image_events: runtime.HasPendingImageEvents(),
             pending_load_blocking_images: runtime
                 .Resources()
@@ -490,6 +491,11 @@ impl ScriptLoadClient for FrameScriptLoadClient {
                         .unwrap_or_else(|error| std::panic::panic_any(error))
                 })
                 .unwrap_or_else(|error| std::panic::panic_any(error));
+        }
+    }
+    fn DispatchStyleSheetEvent(&mut self, event: document_resources::LinkStyleEvent) {
+        if let Some((_, runtime)) = self.Owners() {
+            runtime.QueueStyleSheetEvent(event);
         }
     }
     fn DidApplyStyleSheet(&mut self, _: &str) {
@@ -885,7 +891,7 @@ impl LocalFrame {
     /// the parent Document's load event waits for the child
     /// (IncrementLoadEventDelayCount), a pending history restore replaces
     /// the owner's request, and the frame's FrameLoader records the
-    /// provisional navigation for its next task turn.
+    /// navigation, committing an initial empty response synchronously.
     pub(super) fn StartOwnerNavigation(&self, mut navigation: FrameOwnerNavigation) {
         let _frame = browser_tracing::timeline::enter(self.state.Identity(), browser_tracing::timeline::frame().root);
         // FrameLoader::StartNavigation's javascript: branch
@@ -948,6 +954,7 @@ impl LocalFrame {
     pub(super) fn CommitNewDocument(
         self: &Rc<Self>,
         commit: &LoaderCommitRequest,
+        synchronous_empty: bool,
     ) -> io::Result<Option<loader::LoaderDocumentWindowInstallation>> {
         let created = commit
             .document
@@ -996,7 +1003,15 @@ impl LocalFrame {
         let reuse_window = created.ReusesInitialWindow();
         self.InstallPreparedDocument(runtime.clone(), reuse_window);
         self.DidAttachDocument(&runtime);
-        let window = self.InitializeWindow(&runtime, previous_window, disposition)?;
+        // LocalWindowProxy::UpdateDocument (local_window_proxy.cc:537-541).
+        // An uninitialized child proxy needs no script context to parse an
+        // empty response. The first contentDocument / contentWindow access
+        // creates it via EnsureWindowInHost in the caller's running runtime.
+        let window = if synchronous_empty && previous_window.is_none() {
+            None
+        } else {
+            self.InitializeWindow(&runtime, previous_window, disposition)?
+        };
         if let Some(window) = &window {
             runtime.SetWindow(window.clone());
         }

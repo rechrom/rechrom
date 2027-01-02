@@ -645,27 +645,40 @@ impl CSSStyleSheet {
         self.alternate = alternate;
         self.disabled = disabled;
         self.title = title;
+        self.SetMediaQueries(&media);
+    }
+
+    /// LinkStyle::Process (link_style.cc:327-338). Replace just the outer
+    /// condition. Keep nested @media, parsed contents, CSSOM edits and the
+    /// identity of the sheet, including when the rule view is still deferred.
+    pub fn SetMediaQueries(&mut self, media: &str) -> bool {
         let media = media.trim();
-        if media.is_empty() || media.eq_ignore_ascii_case("all") {
-            return;
+        let next = (!media.is_empty() && !media.eq_ignore_ascii_case("all")).then_some(media);
+        if self.owner_media_conditions.first().map(String::as_str) == next {
+            return false;
         }
-        let media = media.to_owned();
-        self.owner_media_conditions.push(media.clone());
-        let outer = media.clone();
-        self.TransformRuleProjection(move |rules| {
-            for rule in rules {
-                rule.media_conditions.insert(0, outer.clone());
-            }
-        });
+        let old_len = self.owner_media_conditions.len();
+        self.owner_media_conditions.clear();
+        self.owner_media_conditions.extend(next.map(str::to_owned));
+        let outer = self.owner_media_conditions.clone();
+        let replace = move |conditions: &mut Vec<String>| {
+            conditions.splice(..old_len, outer.iter().cloned());
+        };
         for face in self.font_faces.iter_mut() {
-            face.media_conditions.insert(0, media.clone());
+            replace(&mut face.media_conditions);
         }
         for keyframes in &mut self.keyframes {
-            keyframes.media_conditions.insert(0, media.clone());
+            replace(&mut keyframes.media_conditions);
         }
         for property in &mut self.property_rules {
-            property.media_conditions.insert(0, media.clone());
+            replace(&mut property.media_conditions);
         }
+        self.TransformRuleProjection(move |rules| {
+            for rule in rules {
+                replace(&mut rule.media_conditions);
+            }
+        });
+        true
     }
 
     // cpp: CSSStyleSheet::CanBeActivated. A title identifies a stylesheet

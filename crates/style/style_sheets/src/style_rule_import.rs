@@ -122,6 +122,14 @@ impl StyleRuleImport {
     pub fn AttachImportedContents(&self, contents: Rc<StyleSheetContents>) {
         *self.style_sheet.borrow_mut() = Some(contents);
     }
+    /// A CSSOM snapshot keeps the same loaded child and its projected
+    /// descriptors. The rule's parent is the new StyleSheetContents.
+    pub(crate) fn RetainLoadedSheet(&self, source: &Self) {
+        if let Some(child) = source.GetStyleSheet() {
+            self.AttachImportedContents(child);
+            self.SetImportedFontFaces(source.imported_font_faces.borrow().clone());
+        }
+    }
     pub fn SetImportedFontFaces(&self, font_faces: cssom::css_style_sheet::FontFaceRules<cssom::CSSFontFaceRule>) {
         *self.imported_font_faces.borrow_mut() = font_faces;
     }

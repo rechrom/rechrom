@@ -20,6 +20,14 @@ pub use webapi_html::text_control_selection::TextControlSelectionHost;
 pub type DOMEventTargetResolver = Rc<
     dyn Fn(HostObjectId) -> Option<interaction::events::EventTargetRef>,
 >;
+/// Resolve the receiver of a native Window operation through the Agent's
+/// live Window registry and the calling Document's access check.
+pub type WindowOperationReceiver = Rc<
+    dyn Fn(
+        &HostValue,
+        &mut dyn JavaScriptHostRuntime,
+    ) -> Option<(JavaScriptRealm, Rc<RefCell<crate::realm_global::WindowJavaScriptBindings>>)>,
+>;
 pub type DOMWindowViewConverter = Rc<
     dyn Fn(
         &HostValue,
@@ -156,6 +164,7 @@ pub struct DOMBindingsHost {
     pub form_validation: Option<interaction::forms::FormValidation>,
     /// Existing LocalFrame Window/proxy bindings supply cross-realm conversion
     /// and projection. No WebAPI-owned Window or Frame identity table is made.
+    pub window_operation_receiver: Option<WindowOperationReceiver>,
     pub convert_window_view: Option<DOMWindowViewConverter>,
     pub project_window_view: Option<DOMWindowViewProjector>,
     /// Original Frame's CSS-to-physical LayoutZoomFactor for drag locations.

@@ -63,6 +63,8 @@ impl IFontOutlineEngine for WebOutlines {
                     request.italic,
                     ch as u32,
                     metrics.as_mut_ptr(),
+                    std::ptr::null(),
+                    0,
                 );
             }
             let [advance, l, t, r, b] = metrics;
@@ -95,6 +97,8 @@ impl IFontOutlineEngine for WebOutlines {
                         w as usize,
                         pixels.as_mut_ptr().cast(),
                         false,
+                        std::ptr::null(),
+                        0,
                     );
                 }
                 for (y, row) in pixels.chunks_exact(w as usize).enumerate() {

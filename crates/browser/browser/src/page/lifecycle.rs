@@ -624,8 +624,7 @@ impl PageLifecycle<'_> {
         // Layout ran since the previous rendering update: in this one, or in
         // a Document::UpdateStyleAndLayout measurement in between.
         let root = self.state.MainFrame();
-        let main_revision = root.layout_revision.get();
-        let main_laid_out = root.painted_revision.replace(main_revision) != main_revision;
+        let main_laid_out = root.TakeLayoutChangeForPaint();
         if defer_caret_for_scroll {
             self.UpdateFramesAppearance(false);
         }
@@ -641,9 +640,14 @@ impl PageLifecycle<'_> {
         {
             self.ReconcileResponsiveAutoSizes()?;
             let _trace = browser_tracing::span("lifecycle", "Page.ConfigureDocumentImageContainers");
-            self.ConfigureDocumentImageContainers()?;
+            self.ConfigureDocumentImageContainers(main)?;
         }
         let child_paint = self.state.PrepareFramesForPaint()?;
+        for child in &child_paint {
+            if child.frame.TakeLayoutChangeForPaint() || self.state.paint_resources_dirty.get() {
+                self.ConfigureDocumentImageContainers(&child.runtime)?;
+            }
+        }
         // PaintArtifactCompositor::DirectlyUpdate* needs a resident artifact
         // and no full paint-property update pending; otherwise
         // LocalFrameView::RemoveAllPendingUpdates (local_frame_view.cc:5527).
@@ -715,7 +719,10 @@ impl PageLifecycle<'_> {
             .DocumentImageContainerRequirements();
         let rerecord = {
             let _trace = browser_tracing::span("lifecycle", "Page.ConfigurePaintDocumentImageContainers");
-            self.ConfigurePaintDocumentImageContainers(requirements)?
+            self.ConfigurePaintDocumentImageContainers(
+                std::iter::once(main).chain(child_paint.iter().map(|child| &child.runtime)),
+                requirements,
+            )?
         };
         if rerecord {
             // Re-record once so every display item names its exact key.

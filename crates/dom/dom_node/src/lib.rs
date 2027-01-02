@@ -121,7 +121,7 @@ pub use opaque_range::DOMOpaqueRangeHandle;
 
 pub mod range_geometry;
 
-pub mod font_preload;
+pub mod link_preload;
 
 mod history_url;
 

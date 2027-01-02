@@ -329,7 +329,12 @@ pub fn Lower(sources: &[Source<'_>]) -> Model {
         // only `undefined`.
         // Web IDL [Exposed=*] (exposed in every global) is not in weedle2's
         // grammar: it parses as an identifier and lowers back to `*`.
-        let text = NormalizeVoid(source.text).replace("Exposed=*", "Exposed=RechromExposedEverywhere");
+        // weedle2 also lacks ObservableArray<T>. Preserve that attribute
+        // type for the exotic object installer, with sequence<T>'s element
+        // conversion and native list representation.
+        let text = NormalizeVoid(source.text)
+            .replace("Exposed=*", "Exposed=RechromExposedEverywhere")
+            .replace("attribute ObservableArray<", "attribute [RechromObservableArray] sequence<");
         let definitions = match weedle::parse(&text) {
             Ok(definitions) => definitions,
             Err(error) => panic!("webidl_codegen: {}: WebIDL parse error: {error:?}", source.file),

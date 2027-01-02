@@ -99,6 +99,11 @@ impl WrapperHooks<dyn ScriptNativeObject> for Hooks {
         listeners.iter().find_map(|(id, stored)| Rc::ptr_eq(stored, &target).then_some(*id))
     }
     fn DidStore(&self, id: u64, object: &dyn ScriptNativeObject) {
+        if let Some(element) = webapi_dom::script_wrappers::AttributeOwner(object) {
+            if let Some(graph) = self.1.upgrade() {
+                graph.AttributeReference(element, id, true);
+            }
+        }
         if let Some(target) = object.EventTarget() {
             self.2.borrow_mut().insert(id, target);
         }

@@ -230,11 +230,14 @@ pub(super) fn Apply(
             } else {
                 let weight = p.map_or(400.0, |p| p.Weight().ToFloat()) as f64;
                 let number = match v.Payload() {
-                    CSSValuePayload::kNumericLiteralClass(n)
-                        if matches!(n.GetType(), UnitType::kNumber | UnitType::kInteger) =>
-                    {
-                        n.DoubleValue().clamp(1.0, 1000.0)
+                    // StyleBuilderConverterBase::ConvertFontWeight
+                    // (style_builder_converter.cc:1143-1158). Resolve a
+                    // numeric primitive before clamping the computed weight.
+                    CSSValuePayload::kNumericLiteralClass(_)
+                    | CSSValuePayload::kMathFunctionClass(_) => {
+                        ComputeNumber(id, b, v, root, media)?.clamp(1.0, 1000.0)
                     }
+                    CSSValuePayload::kPendingSystemFontValueClass(_) => 400.0,
                     CSSValuePayload::kIdentifierClass(i) => match i.0 {
                         kNormal => 400.0,
                         kBold => 700.0,

@@ -73,3 +73,105 @@ test('only glyphs in this shape slice contribute to the used font height', t => 
   assert.deepEqual(height(65), [13, 3]);
   assert.deepEqual(batches, [[65], [66, 67]]);
 });
+
+test('Web strikes measure and paint the same UTF-16 grapheme across workers', t => {
+  const measured = [], painted = [];
+  const saved = globalThis.OffscreenCanvas;
+  globalThis.OffscreenCanvas = class {
+    getContext() { this.canvas = this; return this; }
+    clearRect() {}
+    setTransform() {}
+    resetTransform() {}
+    getImageData() { return { data: new Uint8ClampedArray([24, 64, 128, 255]) }; }
+    measureText(text) {
+      measured.push(text);
+      return { actualBoundingBoxAscent: 12, width: 17 };
+    }
+    fillText(text) { painted.push(text); }
+  };
+  t.after(() => {
+    if (saved === undefined) delete globalThis.OffscreenCanvas;
+    else globalThis.OffscreenCanvas = saved;
+  });
+  const memory = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true });
+  const layout = fontImports(memory, true), raster = fontImports(memory, true);
+  new Uint8Array(memory.buffer).set(new TextEncoder().encode('Arial'));
+  for (const [text, color] of [['हि', false], ['👩‍💻', true], ['❤️', true]]) {
+    const font = [0, 5, 0, 0, 16, 400, 0, text.codePointAt(0)];
+    const units = new Uint16Array(memory.buffer, 128, text.length);
+    for (let i = 0; i < units.length; i++) units[i] = text.charCodeAt(i);
+    layout.measure(...font, 256, 128, units.length);
+    assert.equal(measured.at(-1), text);
+    raster.mask(...font, 1, 0, 0, 1, 0, 0, 1, 1, 4, 512, color, 128, units.length);
+    assert.equal(painted.at(-1), text);
+    assert.deepEqual([...new Uint8Array(memory.buffer, 512, color ? 4 : 1)],
+      color ? [24, 64, 128, 255] : [255]);
+  }
+});
+
+test('a family lookup does not require an emoji face to cover Latin text', t => {
+  const saved = globalThis.OffscreenCanvas;
+  globalThis.OffscreenCanvas = class {
+    getContext() { return this; }
+    getImageData() { return { data: new Uint8ClampedArray(4) }; }
+    measureText(text) {
+      const covered = this.font?.startsWith('48px "Symbols",') && [' ', '👍'].includes(text);
+      const width = covered ? 60 : this.font?.endsWith('monospace') ? 29 : 12;
+      return { width, actualBoundingBoxAscent: 12 };
+    }
+  };
+  t.after(() => {
+    if (saved === undefined) delete globalThis.OffscreenCanvas;
+    else globalThis.OffscreenCanvas = saved;
+  });
+  const memory = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true });
+  new Uint8Array(memory.buffer).set(new TextEncoder().encode('SymbolsMissing'));
+  const api = fontImports(memory, true);
+  assert.equal(api.matches(0, 7, 0), true);
+  assert.equal(api.matches(0, 7, '👍'.codePointAt(0)), true);
+  assert.equal(api.matches(0, 7, 65), false);
+  assert.equal(api.matches(7, 7, 0), false);
+});
+
+test('downloaded strikes require a fractional control to infer pixel snapping', async t => {
+  const { readFile } = await import('node:fs/promises');
+  const font = await readFile(new URL('../../../assets/fonts/Roboto-Regular.ttf', import.meta.url));
+  const memory = new WebAssembly.Memory({ initial: Math.ceil(font.length / 65536) });
+  new Uint8Array(memory.buffer).set(font);
+  let normal = 1, precise = 0.5;
+  const context = {
+    font: '16px system-ui',
+    save() { this.saved = [this.font, this.textRendering]; },
+    restore() { [this.font, this.textRendering] = this.saved; },
+    getImageData: () => ({ data: new Uint8ClampedArray(4) }),
+    measureText(text) {
+      if (text === 'H') return { actualBoundingBoxAscent: 12 };
+      assert.equal(this.font, '2px RechromData1');
+      assert.equal(text, String.fromCodePoint(0xf0002));
+      return { width: this.textRendering === 'auto' ? normal : precise };
+    },
+  };
+  for (const [name, value] of Object.entries({
+    self: { fonts: new Set() },
+    FontFace: class { status = 'loaded'; },
+    OffscreenCanvas: class { getContext() { return context; } },
+  })) {
+    const saved = globalThis[name];
+    globalThis[name] = value;
+    t.after(() => {
+      if (saved === undefined) delete globalThis[name];
+      else globalThis[name] = saved;
+    });
+  }
+  const api = fontImports(memory, true);
+  assert.equal(api.register(1, 0, font.length), 1);
+  assert.equal(api.snaps_advances(1, 3, 0.25), false);
+  context.textRendering = 'optimizeSpeed';
+  assert.equal(api.snaps_advances(1, 3, 0.25), true);
+  assert.equal(context.font, '16px system-ui');
+  assert.equal(context.textRendering, 'optimizeSpeed');
+  normal = 0.5;
+  assert.equal(api.snaps_advances(1, 3, 0.25), false);
+  normal = precise = 1;
+  assert.equal(api.snaps_advances(1, 3, 0.25), false);
+});

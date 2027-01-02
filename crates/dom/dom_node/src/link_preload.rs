@@ -1,16 +1,16 @@
-//! HTMLLinkElement/LinkLoader's shared font and module preload journal. The existing
+//! HTMLLinkElement/LinkLoader's shared preload journal. The existing
 //! insertion/attribute/removal walk records each original source transition;
 //! ResourceFetcher consumes it at the synchronous DOM boundary or parser token.
 use crate::persistent_document::PersistentDocument;
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum FontPreloadReason {
+pub enum LinkPreloadReason {
     Attribute,
     MediaChange,
     Removed,
 }
-pub struct FontPreloadMutation {
+pub struct LinkPreloadMutation {
     pub node: u64,
-    pub reason: FontPreloadReason,
+    pub reason: LinkPreloadReason,
     pub active: bool,
     pub rel: String,
     pub as_: String,
@@ -20,21 +20,28 @@ pub struct FontPreloadMutation {
     pub cross_origin: Option<String>,
     pub referrer_policy: String,
     pub integrity: String,
+    pub nonce: String,
     pub has_body: bool,
 }
+impl LinkPreloadMutation {
+    pub fn IsPreloadAs(&self, destination: &str) -> bool {
+        let has = |token| self.rel.split_ascii_whitespace().any(|r| r.eq_ignore_ascii_case(token));
+        self.active && self.as_.eq_ignore_ascii_case(destination) && has("preload") && !has("expect")
+    }
+}
 impl PersistentDocument {
-    fn LinkPreloads(&self) -> &std::cell::RefCell<std::collections::VecDeque<FontPreloadMutation>> {
+    fn LinkPreloads(&self) -> &std::cell::RefCell<std::collections::VecDeque<LinkPreloadMutation>> {
         &self.document_metadata
             .get(&self.Node(self.Root()).Id())
             .expect("document root has metadata")
             .link_preloads
     }
 
-    pub fn TakeLinkPreloads(&self) -> std::collections::VecDeque<FontPreloadMutation> {
+    pub fn TakeLinkPreloads(&self) -> std::collections::VecDeque<LinkPreloadMutation> {
         self.LinkPreloads().take()
     }
 
-    pub(super) fn FontPreloadAttributeChanged(&self, node: usize, name: &str, namespace: &str) {
+    pub(super) fn LinkAttributeChanged(&mut self, node: usize, name: &str, namespace: &str) {
         if namespace.is_empty()
             && matches!(
                 name,
@@ -50,17 +57,20 @@ impl PersistentDocument {
             )
             && self.IsConnectedToDocument(node)
         {
-            self.RecordFontPreload(
+            if name == "media" && self.Node(node).IsHTMLElement("link") {
+                self.LinkStyleMediaChanged(node);
+            }
+            self.RecordLinkPreload(
                 node,
                 if name == "media" {
-                    FontPreloadReason::MediaChange
+                    LinkPreloadReason::MediaChange
                 } else {
-                    FontPreloadReason::Attribute
+                    LinkPreloadReason::Attribute
                 },
             );
         }
     }
-    pub(super) fn RecordFontPreload(&self, node: usize, reason: FontPreloadReason) {
+    pub(super) fn RecordLinkPreload(&self, node: usize, reason: LinkPreloadReason) {
         let element = self.Node(node);
         if !element.IsHTMLElement("link") {
             return;
@@ -72,7 +82,7 @@ impl PersistentDocument {
         };
         // HTMLLinkElement::ShouldLoadLink cc242-263. The preload branch only
         // loads active documents; disconnected/removal unconditionally aborts.
-        let active = reason != FontPreloadReason::Removed
+        let active = reason != LinkPreloadReason::Removed
             && self.IsActive()
             && self.IsConnectedToDocument(node);
         let href = attribute("href")
@@ -82,7 +92,7 @@ impl PersistentDocument {
         let has_body = self
             .GetRenderBlockingResourceManager()
             .is_some_and(|owner| owner.borrow().DocumentHasBody());
-        self.LinkPreloads().borrow_mut().push_back(FontPreloadMutation {
+        self.LinkPreloads().borrow_mut().push_back(LinkPreloadMutation {
             node: element.Id(),
             reason,
             active,
@@ -94,6 +104,8 @@ impl PersistentDocument {
             cross_origin: attribute("crossorigin"),
             referrer_policy: attribute("referrerpolicy").unwrap_or_default(),
             integrity: attribute("integrity").unwrap_or_default(),
+            nonce: crate::content_security_policy::DocumentContentSecurityPolicy::NonceForElement(element)
+                .unwrap_or_default().to_owned(),
             has_body,
         });
     }

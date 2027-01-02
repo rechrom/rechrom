@@ -86,6 +86,7 @@ impl FontFuncs for BackendAdvances {
 pub struct HarfBuzzFace {
     platform_data_: Member<FontPlatformData>,
     backend_advances_: Option<BackendAdvances>,
+    should_subpixel_position_: bool,
     // The shaper owns the representation and its destructor. Table and
     // math queries can retain this face without linking that representation.
     pub(crate) shaping_font: std::cell::OnceCell<Box<dyn std::any::Any>>,
@@ -96,10 +97,20 @@ pub struct HarfBuzzFace {
 impl HarfBuzzFace {
     pub fn new(platform_data: &FontPlatformData) -> Self {
         // Keep HarfBuzz advances for AAT trak unless sbix requires a strike.
-        let uses_backend_advances = platform_data.Backend().is_some()
-            && (platform_data.MetricPolicy() != crate::fonts::font_backend::FontMetricPolicy::CoreText
-                || !platform_data.RawFont().UsesOpenTypeHorizontalAdvances());
+        let uses_backend_advances = platform_data.Backend().is_some_and(|backend| {
+            backend.UseStrikeAdvances(platform_data.text_rendering_)
+                && (backend.MetricPolicy() != crate::fonts::font_backend::FontMetricPolicy::CoreText
+                    || !platform_data.RawFont().UsesOpenTypeHorizontalAdvances())
+        });
         Self {
+            should_subpixel_position_: !uses_backend_advances
+                || platform_data.Backend().is_none_or(|backend| {
+                    backend.ShouldSubpixelPosition(
+                        platform_data.size(),
+                        platform_data.SyntheticBold(),
+                        platform_data.SyntheticItalic(),
+                    )
+                }),
             shaping_font: Default::default(),
             platform_data_: Member::from_ptr(
                 platform_data as *const FontPlatformData as *mut FontPlatformData,
@@ -110,6 +121,11 @@ impl HarfBuzzFace {
             space_in_gpos_: std::cell::Cell::new(None),
             space_in_gsub_: std::cell::Cell::new(None),
         }
+    }
+
+    /// harfbuzz_face.cc:414. Use the strike selected for this scaled font.
+    pub(crate) fn ShouldSubpixelPosition(&self) -> bool {
+        self.should_subpixel_position_
     }
 
     fn platform_data(&self) -> &FontPlatformData {

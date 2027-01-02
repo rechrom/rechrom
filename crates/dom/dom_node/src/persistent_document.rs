@@ -63,6 +63,7 @@ pub use hit_test_element::DOMHitTestElementKind;
 mod tree_scope_hit_test;
 mod element_check_visibility;
 pub use element_check_visibility::CheckVisibilityOptions as DOMCheckVisibilityOptions;
+pub mod attr;
 pub mod content_frames;
 mod editing_serialization_mutation;
 mod html_inner_text;
@@ -1603,6 +1604,7 @@ pub struct PersistentDocument {
     // AssignedSlot and drives canvas flat-tree lifecycle, not a second tree.
     slots_by_name: TrustedIdMap<usize, HashMap<SharedUTF16, HashSet<usize>>>,
     image_map_state: RefCell<html_image_map::ImageMapDocumentState>,
+    element_attributes: RefCell<TrustedIdMap<u64, attr::ElementAttributes>>,
     node_reference_observers: crate::node_references::NodeReferenceObservers,
     node_removal_observer:
         Option<std::rc::Weak<dyn crate::node_removal_observer::DocumentNodeRemovalObserver>>,
@@ -1960,6 +1962,7 @@ impl PersistentDocument {
             named_item_counts: HashMap::new(),
             slots_by_name: Default::default(),
             image_map_state: RefCell::new(Default::default()),
+            element_attributes: Default::default(),
             node_reference_observers: Default::default(),
             node_removal_observer: None,
             attribute_lifecycle: Rc::new(
@@ -7284,7 +7287,7 @@ impl PersistentDocument {
             {
                 self.DisconnectAllOpaqueRanges(node);
             }
-            self.RecordFontPreload(node, crate::font_preload::FontPreloadReason::Removed);
+            self.RecordLinkPreload(node, crate::link_preload::LinkPreloadReason::Removed);
             if stateful_insertion_point_connected
                 && (self.arena[node].IsHTMLElement("a") || self.arena[node].IsHTMLElement("area"))
             {
@@ -8052,7 +8055,7 @@ impl PersistentDocument {
             if attribute.namespace_uri.is_empty() && attribute.local_name == "id" {
                 self.ProcessElementRenderBlockingIdAttribute(element);
             }
-            self.FontPreloadAttributeChanged(
+            self.LinkAttributeChanged(
                 element,
                 &attribute.local_name,
                 &attribute.namespace_uri,
@@ -8245,7 +8248,7 @@ impl PersistentDocument {
             &lifecycle_change.namespace,
         );
         self.FrameElementLoadingAttributeChanged(element, &lifecycle_change);
-        self.FontPreloadAttributeChanged(
+        self.LinkAttributeChanged(
             element,
             &lifecycle_change.name,
             &lifecycle_change.namespace,
@@ -8654,6 +8657,14 @@ impl PersistentDocument {
         };
         self.arena[element].InvalidateSerializationAttributeValues(local_name, namespace_uri);
         self.arena[element].AttributeStorageWillChange();
+        // Element::RemoveAttributeInternal, element.cc:8255-8256.
+        // Detach before erasing the old value, also for non-script writers.
+        if !self.element_attributes.get_mut().is_empty() {
+            self.DetachAttrIfExists(
+                self.arena[element].Id(),
+                &self.arena[element].attributes[attribute_index],
+            );
+        }
         self.arena[element].attributes.remove(attribute_index);
         self.arena[element].attribute_utf16.remove(attribute_index);
         if namespace_uri.is_empty()
@@ -8717,7 +8728,7 @@ impl PersistentDocument {
             &lifecycle_change.name,
             &lifecycle_change.namespace,
         );
-        self.FontPreloadAttributeChanged(
+        self.LinkAttributeChanged(
             element,
             &lifecycle_change.name,
             &lifecycle_change.namespace,
@@ -11206,6 +11217,19 @@ impl PersistentDocument {
         }
     }
 
+    /// LinkStyle::Process(kMediaChange) -> ModifiedStyleSheetCandidateNode.
+    pub(crate) fn LinkStyleMediaChanged(&mut self, node: usize) {
+        let owner = self.arena[node].Id();
+        let media = self.arena[node].FindAttribute("media").map_or("", |a| a.value.as_str());
+        if let Some(sheet) = self.cssom.GetStyleSheetsMut(None).iter_mut()
+            .find(|sheet| sheet.owner_node_id == owner)
+        {
+            if sheet.SetMediaQueries(media) {
+                self.style_state.sheet_revision += 1;
+            }
+        }
+    }
+
     /// LinkStyle::SetDisabledState / ClearSheet (link_style.cc:216-257).
     /// This owner remains connected, so the sheet change needs its own
     /// notification even though the DOM tree order did not change.
@@ -11620,12 +11644,12 @@ impl PersistentDocument {
                     self.WillInsertBody();
                 }
             }
-            self.RecordFontPreload(
+            self.RecordLinkPreload(
                 node,
                 if connected {
-                    crate::font_preload::FontPreloadReason::Attribute
+                    crate::link_preload::LinkPreloadReason::Attribute
                 } else {
-                    crate::font_preload::FontPreloadReason::Removed
+                    crate::link_preload::LinkPreloadReason::Removed
                 },
             );
             if connected {

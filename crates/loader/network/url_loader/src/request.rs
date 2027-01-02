@@ -111,6 +111,7 @@ impl FetchKeepaliveMetrics {
             | CSPRequestContext::Image
             | CSPRequestContext::ImageSet
             | CSPRequestContext::Font
+            | CSPRequestContext::Style
             | CSPRequestContext::Track => return,
         };
         self.states[context][state as usize].fetch_add(1, Ordering::Relaxed);

@@ -228,6 +228,101 @@ function idlAttributes(prototype, interfaceName, entries, isGlobal) {
     }, false);
   }
 }
+// ObservableArray<T> (bindings/core/v8/observable_array_exotic_object_handler.h:
+// 52-403, 449-528). An Array proxy per attribute and receiver. The native
+// owner supplies the current sequence; the target holds only expandos.
+// Array methods therefore use the same index and length traps as direct
+// writes. No method on Array.prototype is replaced.
+const observableArrayProxy = Proxy, observableRangeError = RangeError;
+const {get: observableGet, set: observableSet, has: observableHas,
+       ownKeys: observableKeys, defineProperty: observableDefine,
+       deleteProperty: observableDelete, getOwnPropertyDescriptor: observableDescriptor} = Reflect;
+function idlObservableArrayAttribute(prototype, interfaceName, member, index, elementType) {
+  const native = hostCreateGetter(interfaceName, member, false);
+  const S = idlMember(interfaceName, index, IDL_SETTER);
+  const cache = new WeakMap();
+  const prefix = "Failed to set the '" + member + "' property on '" + interfaceName + "': ";
+  const convert = v => idlInterfaceValue(v, elementType, prefix + "Failed to convert value to '" + elementType + "'.");
+  const indexed = key => typeof key === 'string' && (key >>> 0) !== 0xffffffff &&
+    attributeString(key >>> 0) === key;
+  function get() {
+    requireInterface(this, interfaceName);
+    let proxy = cache.get(this);
+    if (proxy !== undefined) return proxy;
+    const owner = this;
+    const read = () => handlerApply(native, owner, []);
+    function setIndex(key, value) {
+      if (+key > read().length) return false;
+      idlRaise(S(owner, +key, false, convert(value)), prefix);
+      return true;
+    }
+    function setLength(value) {
+      const length = value >>> 0;
+      if (length !== +value) throw new observableRangeError('The provided length is invalid.');
+      const size = read().length;
+      if (length > size) return false;
+      if (length < size) idlRaise(S(owner, length, false), prefix);
+      return true;
+    }
+    proxy = new observableArrayProxy([], {
+      __proto__: null,
+      get(target, key) {
+        if (key === 'length') return read().length;
+        if (!indexed(key)) return observableGet(target, key);
+        const list = read();
+        return +key < list.length ? list[key] : undefined;
+      },
+      has(target, key) {
+        return indexed(key) ? +key < read().length : observableHas(target, key);
+      },
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'length' || indexed(key)) return observableDescriptor(read(), key);
+        return observableDescriptor(target, key);
+      },
+      ownKeys(target) {
+        const keys = [], length = read().length, props = observableKeys(target);
+        for (let i = 0; i < length; ++i) keys[i] = attributeString(i);
+        for (let i = 0; i < props.length; ++i) keys[length + i] = props[i];
+        return keys;
+      },
+      set(target, key, value) {
+        if (key === 'length') return setLength(value);
+        if (indexed(key)) return setIndex(key, value);
+        return observableSet(target, key, value);
+      },
+      defineProperty(target, key, desc) {
+        const isLength = key === 'length';
+        if (!isLength && !indexed(key)) return observableDefine(target, key, desc);
+        if ('get' in desc || 'set' in desc || desc.writable === false ||
+            desc.configurable === isLength || desc.enumerable === isLength) return false;
+        if (isLength) setLength(desc.value);
+        else setIndex(key, desc.value);
+        return true;
+      },
+      deleteProperty(target, key) {
+        if (key === 'length') return false;
+        if (!indexed(key)) return observableDelete(target, key);
+        if (+key !== read().length - 1) return false;
+        idlRaise(S(owner, +key, false), prefix);
+        return true;
+      },
+      preventExtensions() { return false; }
+    });
+    cache.set(this, proxy);
+    return proxy;
+  }
+  // PerformAttributeSet (observable_array_exotic_object_handler.h:405-433).
+  // Conversion precedes clearing. If an adoption callback throws, the
+  // successfully adopted prefix remains visible through existing references.
+  function set(value) {
+    requireInterface(this, interfaceName);
+    const items = idlSequence(value, convert, prefix + 'The provided value cannot be converted to a sequence.');
+    idlRaise(S(this, null, false, ...items), prefix);
+  }
+  Object.defineProperty(get, 'name', {value:'get ' + member, configurable:true});
+  Object.defineProperty(set, 'name', {value:'set ' + member, configurable:true});
+  Object.defineProperty(prototype, member, {get, set, configurable:true, enumerable:true});
+}
 // A FrozenArray<Element>? element-array reflection (Element::
 // GetElementArrayAttribute, element.cc:1609-1649): the getter returns the
 // element's cached attr-associated elements while their contents equal the
@@ -329,6 +424,16 @@ function idlGlobalReceiver(receiver) {
   // Recheck the native target on every call, including after navigation.
   if (receiver != null && receiver !== globalThis && !hostHasInterface(receiver, 'Window'))
     throw new TypeError('Illegal invocation');
+}
+// Web IDL 3.7.6 and bind_gen/interface.py:413-435. Check the native
+// receiver before argument conversion. Keep its identity for dispatch,
+// without reading a replaceable method or property on the target.
+function idlWindowOperationReceiver(receiver) {
+  if (receiver === undefined || receiver === null || receiver === globalThis)
+    return globalThis;
+  if (!hostHasInterface(receiver, 'Window', true))
+    throw new TypeError('Illegal invocation');
+  return receiver;
 }
 // Web IDL 3.7.9 iterable declarations (Blink bind_gen make_iterable and
 // bindings/core/v8/iterable.h): entries / keys / values / forEach /

@@ -267,10 +267,8 @@ impl CSSArea<'_> {
         value(HostValue::Object(HostObjectRef { id }))
     }
 
-    /// DocumentOrShadowRoot::adoptedStyleSheets' getter (the Rechrom
-    /// FrozenArray spelling of its ObservableArray<CSSStyleSheet>): a new
-    /// Array of the adopted sheets' wrappers (TreeScope::
-    /// EnsureAdoptedStyleSheets, tree_scope.cc:447-454).
+    /// The native backing list of the TreeScope's observable array. The
+    /// bindings keep the exotic object's identity (tree_scope.cc:447-454).
     pub fn AdoptedStyleSheetsOf(&self, scope: u64) -> HostResult {
         let Some(index) = self.node(scope) else {
             return type_error("Illegal invocation");
@@ -291,45 +289,80 @@ impl CSSArea<'_> {
         ))
     }
 
-    /// The adoptedStyleSheets setter (TreeScope::OnAdoptedStyleSheetSet,
-    /// tree_scope.cc:479-500): every element must be a CSSStyleSheet
-    /// (TypeError) and constructed (NotAllowedError); the scope then adopts
-    /// them in order.
-    pub fn SetAdoptedStyleSheets(&self, doors: CSSDoors<'_>, scope: u64, sheets: &[HostValue]) -> HostResult {
+    /// TreeScope::OnAdoptedStyleSheetSet (tree_scope.cc:479-501).
+    fn ConstructedSheetIdentity(&self, value: &HostValue) -> Result<u64, HostResult> {
+        let key = match value {
+            HostValue::Object(sheet) => self.wrappers.borrow().Key(sheet.id),
+            _ => None,
+        };
+        match key {
+            Some(CSSWrapperKey::StyleSheet(crate::style_sheet::StyleSheetRef::Constructed(id))) => Ok(id),
+            Some(CSSWrapperKey::StyleSheet(_)) => Err(webapi_bindings::dom_exception::DOMExceptionRecord(
+                "NotAllowedError",
+                "Can't adopt non-constructed stylesheets.",
+            )),
+            _ => Err(type_error("Failed to convert value to 'CSSStyleSheet'.")),
+        }
+    }
+
+    /// Only the TreeScope stores the adopted sequence. Apply a converted
+    /// assignment in order and invalidate once, including a successful
+    /// prefix if an adoption callback rejects a later sheet
+    /// (observable_array_exotic_object_handler.h:405-433, 493-528).
+    pub fn SetAdoptedStyleSheets(
+        &self,
+        doors: CSSDoors<'_>,
+        scope: u64,
+        change: webapi_bindings::arguments::ObservableArrayMutation<'_>,
+    ) -> HostResult {
+        use webapi_bindings::arguments::ObservableArrayMutation as Mutation;
         let Some(index) = self.node(scope) else {
             return type_error("Illegal invocation");
         };
-        let mut identities = Vec::with_capacity(sheets.len());
-        for sheet in sheets {
-            let key = match sheet {
-                HostValue::Object(sheet) => self.wrappers.borrow().Key(sheet.id),
-                _ => None,
-            };
-            match key {
-                Some(CSSWrapperKey::StyleSheet(crate::style_sheet::StyleSheetRef::Constructed(identity))) => {
-                    identities.push(HostValue::Number(identity as f64))
-                }
-                Some(CSSWrapperKey::StyleSheet(_)) => {
-                    return webapi_bindings::dom_exception::DOMExceptionRecord(
-                        "NotAllowedError",
-                        "Can't adopt non-constructed stylesheets.",
-                    )
-                }
-                _ => {
-                    return type_error(
-                        "Failed to set the 'adoptedStyleSheets' property: Failed to convert value to 'CSSStyleSheet'.",
-                    )
+        let mut result = HostResult::default();
+        let mut identities = match change {
+            Mutation::Replace(sheets) => Vec::with_capacity(sheets.len()),
+            _ => self.document.borrow().GetDocument().AdoptedStyleSheetsForTreeScope(index)
+                .into_iter().map(|sheet| sheet.Identity()).collect(),
+        };
+        match change {
+            Mutation::Replace(sheets) => {
+                for sheet in sheets {
+                    match self.ConstructedSheetIdentity(sheet) {
+                        Ok(id) => identities.push(id),
+                        Err(error) => {
+                            result = error;
+                            break;
+                        }
+                    }
                 }
             }
+            Mutation::Set(i, sheet) => {
+                let id = match self.ConstructedSheetIdentity(sheet) {
+                    Ok(id) => id,
+                    Err(error) => return error,
+                };
+                if i == identities.len() {
+                    identities.push(id);
+                } else if let Some(slot) = identities.get_mut(i) {
+                    *slot = id;
+                } else {
+                    return type_error("Invalid observable array index");
+                }
+            }
+            Mutation::Truncate(length) => identities.truncate(length),
         }
-        crate::style_sheet::Call(
-            self.document,
-            index,
-            "setAdoptedStyleSheets",
-            &identities,
-            doors.invalidate_style,
-            doors.emit_style_sheet,
-        )
+        let changed = self.document.borrow_mut().GetDocumentMut().SetAdoptedStyleSheets(index, identities);
+        match changed {
+            Ok(true) => {
+                if let Some(invalidate) = doors.invalidate_style {
+                    invalidate();
+                }
+            }
+            Ok(false) => {}
+            Err(_) => return type_error("Cannot adopt stylesheet in this tree scope"),
+        }
+        result
     }
 
     /// The `style` host member of a CSSRule wrapper `id` (CSSStyleRule,

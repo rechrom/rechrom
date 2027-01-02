@@ -139,8 +139,8 @@ impl DocumentResourceFetcherClient for Client {
     fn DispatchImageEvent(&mut self, _: u64, _: bool) {
         panic!("no JavaScript event dispatch")
     }
-    fn DispatchStyleSheetEvent(&mut self, id: u64, signature: String, loaded: bool) {
-        self.style_sheet_events.push((id, signature, loaded));
+    fn DispatchStyleSheetEvent(&mut self, event: crate::LinkStyleEvent) {
+        self.style_sheet_events.push((event.id, event.signature.to_string(), event.loaded));
     }
     fn HasJavaScript(&self) -> bool {
         self.javascript
@@ -248,7 +248,7 @@ fn dynamic_link_stylesheet_uses_stylesheet_resource_and_enters_document_cssom() 
         client.style_sheet_events,
         vec![(
             owner_node_id,
-            "theme.css\0stylesheet\0\0false\0\0".into(),
+            "theme.css\0stylesheet\0\0false\0".into(),
             true
         )]
     );

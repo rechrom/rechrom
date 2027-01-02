@@ -7,8 +7,8 @@ use foundation::{LayoutUnit, TextJustify};
 
 // The C++ hb_script_t values are ISO 15924 four-byte tags in
 // harfbuzz/hb-script-list.h; retain those exact values at this boundary.
-// cpp: font_engine/fonts/shaping/shape_result_spacing_apply.cc:11-26
-fn IsCursiveScript(script: u32) -> bool {
+// cpp: third_party/blink/renderer/platform/fonts/shaping/shape_result.cc:975-991
+pub(super) fn IsCursiveScript(script: u32) -> bool {
     matches!(
         script,
         s if s == u32::from_be_bytes(*b"Arab")

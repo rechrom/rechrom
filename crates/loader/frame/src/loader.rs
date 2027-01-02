@@ -150,8 +150,9 @@ impl FrameLoader {
     }
 
     /// FrameLoader::StartNavigation (frame_loader.cc): record the frame's
-    /// provisional navigation, replacing any earlier one. It starts at the
-    /// frame's next `RunTaskTurn`, after the current script has unwound.
+    /// provisional navigation. The owner-created blank document commits
+    /// before returning to the script that inserted the iframe. Ordinary
+    /// navigations start at the frame's next `RunTaskTurn`.
     pub fn StartNavigation(&self, mut navigation: ProvisionalNavigation) {
         // FrameLoader::StartNavigation (frame_loader.cc:773-776). Replace the
         // initial entry even when its about:blank Window was already accessed.
@@ -161,7 +162,42 @@ impl FrameLoader {
                 metadata.load_type = navigation.load_type;
             }
         }
-        *self.provisional.borrow_mut() = Some(navigation);
+        // RenderFrameImpl::BeginNavigation (render_frame_impl.cc:5873-5925)
+        // and DocumentLoader::WillLoadUrlAsEmpty (document_loader.cc:2081-2091).
+        // InitialFrameNavigation comes from the owner in the parent Document.
+        // A later src change, history restore or nonempty srcdoc must not run
+        // inside the inserting script. A new frame has its own idle loader.
+        let synchronous = navigation.owner.as_ref().is_some_and(|owner| {
+            self.IsSynchronousEmptyNavigation(&owner.navigation)
+        });
+        if synchronous {
+            // SynchronouslyCommitAboutBlankForBug778318 (render_frame_impl.cc:
+            // 5948-5999). Commit and parse through the child's existing
+            // DocumentLoader. Do not pump unrelated script tasks here.
+            if self.BeginProvisionalNavigation(navigation).is_ok() {
+                self.BeginTaskTurn(0.0);
+                let _ = self.Advance(); // Advance reports load failures to the frame.
+                self.EndTaskTurn();
+            }
+        } else {
+            *self.provisional.borrow_mut() = Some(navigation);
+        }
+    }
+
+    // RenderFrameImpl::BeginNavigation, render_frame_impl.cc:5873-5925.
+    // Only the creation request comes directly from the embedding parent.
+    // An empty owner URL has already been resolved to about:blank by DOM.
+    fn IsSynchronousEmptyNavigation(&self, owner: &FrameOwnerNavigation) -> bool {
+        let url = owner.request.url.AsStr().split(['?', '#']).next().unwrap_or_default();
+        self.on_initial_empty_document.get()
+            && self.committed_document.borrow().is_none()
+            && self.provisional.borrow().is_none()
+            && owner.reason == FrameOwnerNavigationReason::InitialFrameNavigation
+            && owner.is_container_initiated
+            && owner.request.method == "GET"
+            && !owner.load_type.IsTraversal()
+            && url.starts_with("about:")
+            && url != "about:srcdoc"
     }
 
     /// FrameLoader::CommitNavigation (frame_loader.cc) for a
@@ -526,13 +562,10 @@ impl FrameLoader {
         // and FrameLoader::CommitNavigation (frame_loader.cc:1298-1320).
         // Only the owner's first synchronous blank load preserves this state.
         // Later explicit blank loads and restored entries are ordinary commits.
-        let initial_blank = self.committed_document.borrow().is_none()
-            && synchronous_owner.is_some_and(|owner| {
-                owner.reason == FrameOwnerNavigationReason::InitialFrameNavigation
-                    && owner.request.method == "GET"
-                    && !owner.load_type.IsTraversal()
-                    && request.url.split(['?', '#']).next() == Some("about:blank")
-            });
+        let synchronous_empty = synchronous_owner
+            .is_some_and(|owner| self.IsSynchronousEmptyNavigation(owner));
+        let initial_blank = synchronous_empty
+            && request.url.split(['?', '#']).next() == Some("about:blank");
         let replacement = if let LoaderCommitReason::JavaScriptURL(commit) = &request.reason {
             let created = request
                 .document
@@ -547,7 +580,7 @@ impl FrameLoader {
         } else {
             None
         };
-        let installation = self.FrameClient().InstallNewDocument(&request)?;
+        let installation = self.FrameClient().InstallNewDocument(&request, synchronous_empty)?;
         self.on_initial_empty_document.set(initial_blank);
         if let Some((commit, created)) = replacement {
             commit.InstallDocumentSecurity(created.document.borrow_mut().GetDocumentMut());

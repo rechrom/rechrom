@@ -2,7 +2,7 @@
 //! cpp: Node::Trace, ContainerNode::Trace, Element::Trace, ShadowRoot::Trace.
 use std::{cell::RefCell, rc::Weak};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum NodeReferenceChange {
     Object {
         id: u64,
@@ -16,6 +16,13 @@ pub enum NodeReferenceChange {
     OwnerDocument {
         node: u64,
         document: u64,
+    },
+    /// Element::AttachAttrNodeToElement / DetachAttrNodeFromElementWithValue.
+    /// A pending reference change must not keep an otherwise dead Attr alive.
+    Attr {
+        element: u64,
+        attr: Weak<crate::persistent_document::attr::Attr>,
+        attached: bool,
     },
     Child {
         parent: u64,
@@ -52,7 +59,7 @@ pub(super) type NodeReferenceObservers = std::rc::Rc<RefCell<Vec<Weak<NodeRefere
 pub(super) fn notify(observers: &NodeReferenceObservers, change: NodeReferenceChange) {
     for observer in observers.borrow().iter() {
         if let Some(queue) = observer.upgrade() {
-            queue.push(change);
+            queue.push(change.clone());
         }
     }
 }

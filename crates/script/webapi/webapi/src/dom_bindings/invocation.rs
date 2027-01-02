@@ -21,11 +21,20 @@ impl DOMJavaScriptBindings {
             return Some(self.PrepareStructuredClone(call.arguments));
         }
         // LocalWindowProxy::SetupWindowPrototypeChain (local_window_proxy.cc:
-        // 409-433). Only the proxy of this Window is a receiver for its
-        // global operations. Do not cache a positive check across commits.
+        // 409-433). Native operations can also use another accessible
+        // Window. Global accessors still require this Window's own proxy.
         if call.receiver == 0 && call.operation == HostOperation::kCall
             && call.member == "__domHasInterface"
         {
+            if let [receiver, HostValue::String(interface), HostValue::Boolean(true)] = call.arguments {
+                if interface == "Window" {
+                    let resolve = self.services.host.window_operation_receiver.clone()?;
+                    let receiver = receiver.clone();
+                    return Some(Box::new(move |runtime| {
+                        Self::value(HostValue::Boolean(resolve(&receiver, runtime).is_some()))
+                    }));
+                }
+            }
             if let [proxy @ HostValue::JavaScriptValue(_), HostValue::String(interface)] = call.arguments {
                 if interface == "Window" {
                     let convert = self.services.host.convert_window_view.clone()?;
@@ -39,6 +48,40 @@ impl DOMJavaScriptBindings {
                     }));
                 }
             }
+        }
+        // bind_gen/interface.py:360-371,413-435, dom_timer.cc:150-184 and
+        // local_dom_window.cc:2209-2224. The receiver owns the timer or
+        // animation callback. Revalidate after argument conversions, which
+        // may have run script or navigated the frame. The ordinary local
+        // global is already handled by WindowGlobalScope::Invoke.
+        if matches!(call.arguments.first(), Some(HostValue::JavaScriptValue(_)))
+            && call.binding.is_some_and(|member| member.kind == HostBindingKind::Operation)
+            && BindingMemberRef::Of(call).is_some_and(|binding| binding.interface.name == "Window")
+        {
+            let resolve = self.services.host.window_operation_receiver.clone()?;
+            let binding = call.binding;
+            let mut arguments = call.arguments.to_vec();
+            return Some(Box::new(move |runtime| {
+                let Some((realm, window)) = resolve(&arguments[0], runtime) else {
+                    return Self::type_error("Illegal invocation");
+                };
+                arguments[0] = HostValue::Object(HostObjectRef { id: 0 });
+                let local = HostCall {
+                    receiver: 0,
+                    operation: HostOperation::kCall,
+                    member: "",
+                    symbol: HostSymbol::kNone,
+                    arguments: &arguments,
+                    binding,
+                };
+                let mut result = None;
+                if let Err(error) = runtime.WithRealm(&realm, &mut |target| {
+                    result = window.borrow_mut().scope.Invoke(&local, Some(target));
+                }) {
+                    return HostResult { exception: Some(error), ..Default::default() };
+                }
+                result.unwrap_or_else(|| Self::type_error("Illegal invocation"))
+            }));
         }
         // A Node member given a node of another Document (a same-origin
         // frame's): its cross-document algorithm, never this Document's
@@ -1272,21 +1315,24 @@ impl DOMJavaScriptBindings {
         Rc::ptr_eq(&self.native_store, &self.window_store)
     }
 
+    /// HTMLOptionsCollection::ownerNode() is the select that created
+    /// this live collection. Release the table borrow before dispatch.
+    pub(super) fn OptionsCollectionOwner(&self, id: HostObjectId) -> Option<HostObjectId> {
+        self.collections
+            .borrow()
+            .get(&id)
+            .filter(|collection| collection.kind == "options")
+            .map(|collection| collection.root)
+    }
+
     /// HTMLElement.innerText's setter and HTMLOptionsCollection's mutators
     /// (`webapi_html::html_element_text`, `options_collection`): several
     /// DOM mutations, each applied before the next is computed.
     fn PrepareTextAndOptions(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
-        let options_root = |id: HostObjectId| {
-            self.collections
-                .borrow()
-                .get(&id)
-                .filter(|collection| collection.kind == "options")
-                .map(|collection| collection.root)
-        };
         let realm = webapi_html::text_and_options_members::TextAndOptionsRealm {
             document: &self.document,
             emit: &self.emit_mutation,
-            options_root: &options_root,
+            options_root: &|id| self.OptionsCollectionOwner(id),
             local: &|value| self.LocalHostObject(value),
             is_html_element: &|id| self.ImplementsDOMInterface(id, "HTMLElement"),
             dom_exception: &|name, message| {

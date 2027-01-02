@@ -2397,8 +2397,9 @@ Group 9 (routed, the last pending script):
   body (fragment_parser.cc:285-331).
 - Element.attributes: Chromium's attr.idl and named_node_map.idl are bound
   natively (`webapi_dom::named_node_map`): one NamedNodeMap per element and
-  one Attr per attribute (`AttrNodes`, held by the facade), detached Attrs
-  keep their value, setNamedItem(NS) / removeNamedItem(NS) with
+  one Attr per attribute in the DOM owner (`persistent_document::attr`).
+  The wrapper graph traces both directions while attached. Detached Attrs
+  keep their value. The bindings implement setNamedItem(NS) / removeNamedItem(NS) with
   InUseAttributeError / NotFoundError, indexed and named properties through
   the wrapper's property path, and an Attr's Node members (nodeType 2,
   nodeName, nodeValue / textContent, ownerDocument). Other Node members and
@@ -2407,12 +2408,13 @@ Group 9 (routed, the last pending script):
   facade settles ToResolvedPromise, a DOMException rejects); StyleSheetList
   (style_sheet_list.idl, named getter commented out) is generated for
   DocumentOrShadowRoot.styleSheets ([SameObject], live, indexed through the
-  host property path); adoptedStyleSheets is spelled FrozenArray in the
-  copied document_or_shadow_root.idl (no ObservableArray): its getter
-  answers a new Array, its setter converts a sequence (webidl_codegen: a
-  sequence-typed attribute setter crosses as length, the [CEReactions]
-  flag, then the elements) and the facade rejects non-sheets (TypeError) and
-  non-constructed sheets (NotAllowedError).
+  host property path). DocumentOrShadowRoot.adoptedStyleSheets uses a
+  Web IDL ObservableArray of CSSStyleSheet. The generator preserves its
+  type through weedle2 as a marked sequence. The realm installs a stable
+  Array proxy per receiver. Its indexed writes, truncations and sequence
+  replacements update the owning TreeScope through the CSS area. Conversion
+  checks each interface brand before assignment. A non-constructed sheet
+  raises NotAllowedError during adoption (tree_scope.cc:479-500).
 - HTMLElement (`webapi_html`): click() is a host member run through the
   Page's `SimulatedClickHandler` door (Interaction's
   `DispatchSimulatedClickFromScript`, html_element.cc:3689-3695); innerText

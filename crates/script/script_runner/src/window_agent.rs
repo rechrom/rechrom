@@ -668,6 +668,25 @@ impl WindowAgent {
         })
     }
 
+    /// V8Window::ToWrappable and BindingSecurity::ShouldAllowAccessTo
+    /// (interface.py:413-435, binding_security.cc:79-100,172-188). An
+    /// operation may outlive its original frame. Resolve the current
+    /// receiver on each invocation, without retaining the target Window.
+    pub fn WindowOperationReceiver(
+        &self,
+        observer: &Rc<dyn IDocumentEngine>,
+    ) -> webapi::dom_bindings::WindowOperationReceiver {
+        let agent = self.self_.clone();
+        let observer = Rc::downgrade(observer);
+        Rc::new(move |value, host| {
+            let window = agent.upgrade()?.WindowForValue(value, host)?;
+            if !crate::window_proxy::CanAccess(&observer.upgrade()?, &window.document) {
+                return None;
+            }
+            Some((window.Realm()?, window.web_api.WindowBindings().clone()))
+        })
+    }
+
     /// The DOM bindings' Window projection door over this Agent's registry.
     pub fn WindowViewProjector(&self) -> webapi::dom_bindings::DOMWindowViewProjector {
         let agent = self.self_.clone();

@@ -139,7 +139,7 @@ impl DocumentResourceFetcherClient for Client {
     fn DispatchImageEvent(&mut self, _: u64, _: bool) {
         panic!("source no-script fixture emits no image events");
     }
-    fn DispatchStyleSheetEvent(&mut self, _: u64, _: String, _: bool) {
+    fn DispatchStyleSheetEvent(&mut self, _: document_resources::LinkStyleEvent) {
         panic!("source no-script fixture emits no stylesheet events");
     }
 }

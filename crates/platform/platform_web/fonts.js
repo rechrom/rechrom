@@ -129,6 +129,27 @@ export function fontImports(memory, enabled, send) {
     } catch { return false; }
   }
 
+  // Canvas has no SkFont::isSubpixel. Probe the actual registered strike
+  // once, using the space glyph at a design width of half a pixel. Require
+  // a fractional control measurement before inferring pixel snapping.
+  function snaps_advances(id, glyph, advance) {
+    const c = context();
+    if (!c || !faces.has(id) || !('textRendering' in c) ||
+        !Number.isFinite(advance) || !(advance > 0)) return false;
+    c.save();
+    try {
+      c.font = (0.5 / advance) + 'px RechromData' + (id >>> 0);
+      const text = String.fromCodePoint(0xeffff + glyph);
+      c.textRendering = 'auto';
+      const normal = c.measureText(text).width;
+      c.textRendering = 'geometricPrecision';
+      const linear = c.measureText(text).width;
+      return Number.isInteger(normal) && Number.isFinite(linear) && !Number.isInteger(linear);
+    } finally {
+      c.restore();
+    }
+  }
+
   // Strike::metrics and generateImage usually ask for a run of glyphs
   // with one font. Compare the short UTF-8 inputs before decoding CSS
   // again. Keep private copies only, since Wasm reuses addresses and its
@@ -192,7 +213,10 @@ export function fontImports(memory, enabled, send) {
   const stacks = ['monospace', 'serif', 'sans-serif'].map(base => ({ base }));
   function probe(lang, name, scalar) {
     const family = JSON.stringify(name);
-    const text = scalar ? String.fromCodePoint(scalar) : 'Wi1m@ 0823';
+    // font_face_set.idl:49-53 uses a space for an unspecified sample.
+    // A mixed Latin sample also tests fallback for unrelated characters
+    // and can reject installed faces such as a color emoji font.
+    const text = scalar ? String.fromCodePoint(scalar) : ' ';
     let reference;
     for (const stack of stacks) {
       const c = stack.ctx ??= new OffscreenCanvas(1, 1).getContext('2d');
@@ -239,7 +263,15 @@ export function fontImports(memory, enabled, send) {
     return metrics;
   }
 
-  function measure(p, n, locale, len, size, weight, italic, scalar, out) {
+  // Layout and raster workers read the same immutable grapheme. Copy out
+  // of shared Wasm memory before decoding, as for CSS family and locale.
+  const utf16 = new TextDecoder('utf-16le', { ignoreBOM: true });
+  function glyphText(scalar, text, count) {
+    return count ? utf16.decode(new Uint8Array(memory.buffer, text, count * 2).slice())
+      : String.fromCodePoint(scalar);
+  }
+
+  function measure(p, n, locale, len, size, weight, italic, scalar, out, text, count) {
     const c = select(p, n, locale, len, size, weight, italic);
     if (!c) return 0;
     const data = new Float32Array(memory.buffer, out, 5);
@@ -257,7 +289,7 @@ export function fontImports(memory, enabled, send) {
       // queries can share the next batch without widening the current line.
       const used = selected?.used;
       if (used && used.pending.size < 2048 && !used.cache.has(scalar)) used.pending.add(scalar);
-      const m = c.measureText(String.fromCodePoint(scalar));
+      const m = c.measureText(glyphText(scalar, text, count));
       data.set([m.width, -m.actualBoundingBoxLeft, -m.actualBoundingBoxAscent,
         m.actualBoundingBoxRight, m.actualBoundingBoxDescent]);
     }
@@ -354,7 +386,7 @@ export function fontImports(memory, enabled, send) {
   }
 
   function mask(p, n, locale, len, size, weight, italic, scalar,
-    a, b, c, d, x, y, width, height, stride, out, color) {
+    a, b, c, d, x, y, width, height, stride, out, color, text, count) {
     const canvas = context()?.canvas;
     if (!canvas || width < 1 || height < 1 || width > 4096 || height > 4096) return;
     // Resize before setting the font since resizing resets context state.
@@ -367,7 +399,7 @@ export function fontImports(memory, enabled, send) {
     if (!target) return;
     target.clearRect(0, 0, width, height);
     target.setTransform(a, b, c, d, x, y);
-    target.fillText(String.fromCodePoint(scalar), 0, 0);
+    target.fillText(glyphText(scalar, text, count), 0, 0);
     target.resetTransform();
     const pixels = target.getImageData(0, 0, width, height).data;
     const dst = new Uint8Array(memory.buffer, out, height * stride);
@@ -386,5 +418,5 @@ export function fontImports(memory, enabled, send) {
       for (let col = 0; col < width; col++, src += 4) dst[row * stride + col] = pixels[src];
     }
   }
-  return { available: () => !!context(), register, matches, measure, alternate_spacing, used_font_height, mask };
+  return { available: () => !!context(), register, snaps_advances, matches, measure, alternate_spacing, used_font_height, mask };
 }

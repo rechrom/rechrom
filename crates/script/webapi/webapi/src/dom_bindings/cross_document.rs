@@ -256,6 +256,53 @@ pub(super) struct ForeignNode {
     id: HostObjectId,
 }
 
+impl ForeignNode {
+    pub(super) fn Resolve(
+        value: &HostValue,
+        document: &Rc<RefCell<DOM>>,
+    ) -> Option<Result<Self, UnreachableDocument>> {
+        if !webapi_bindings::native_reference::NamesNodeOfAnotherDocument(value) {
+            return None;
+        }
+        let resolved = (|| -> Option<ForeignNode> {
+            let namespace = webapi_bindings::native_reference::RetainedNamespace(value)?.Upgrade()?;
+            let port = namespace
+                .NativeDocumentOwner()?
+                .downcast::<CrossDocumentPort>()
+                .ok()?;
+            if Rc::ptr_eq(&port.document, document) {
+                return None;
+            }
+            let mut inner = value;
+            while let HostValue::Retained(_, next) = inner {
+                inner = next;
+            }
+            let HostValue::Object(object) = inner else {
+                return None;
+            };
+            let id = object.id;
+            port.document.try_borrow().ok()?.GetDocument().FindNodeById(id)?;
+            Some(ForeignNode {
+                port,
+                namespace,
+                id,
+            })
+        })();
+        Some(resolved.ok_or(UnreachableDocument))
+    }
+
+    /// Element::GetDocument() for an observer in a different Window.
+    /// Only the target lookup uses this store. Registration and callbacks
+    /// stay with the creating Window (resize_observer.cc:31-41,69-97).
+    pub(super) fn ObserverElement(self) -> webapi_dom::observers::ForeignObserverElement {
+        webapi_dom::observers::ForeignObserverElement {
+            owner: self.port.native_store.clone(),
+            namespace: self.namespace.Downgrade(),
+            wrapper: HostObjectRef { id: self.id },
+        }
+    }
+}
+
 /// A node argument of another Document whose Document cannot be reached
 /// (its realm is gone or its bindings are mid-call).
 pub(super) struct UnreachableDocument;
@@ -323,34 +370,7 @@ impl DOMJavaScriptBindings {
         &self,
         value: &HostValue,
     ) -> Option<Result<ForeignNode, UnreachableDocument>> {
-        if !webapi_bindings::native_reference::NamesNodeOfAnotherDocument(value) {
-            return None;
-        }
-        let resolved = (|| -> Option<ForeignNode> {
-            let namespace = webapi_bindings::native_reference::RetainedNamespace(value)?.Upgrade()?;
-            let port = namespace
-                .NativeDocumentOwner()?
-                .downcast::<CrossDocumentPort>()
-                .ok()?;
-            if Rc::ptr_eq(&port.document, &self.document) {
-                return None;
-            }
-            let mut inner = value;
-            while let HostValue::Retained(_, next) = inner {
-                inner = next;
-            }
-            let HostValue::Object(object) = inner else {
-                return None;
-            };
-            let id = object.id;
-            port.document.try_borrow().ok()?.GetDocument().FindNodeById(id)?;
-            Some(ForeignNode {
-                port,
-                namespace,
-                id,
-            })
-        })();
-        Some(resolved.ok_or(UnreachableDocument))
+        ForeignNode::Resolve(value, &self.document)
     }
 
     /// A generated Node member called with a node of another Document: the

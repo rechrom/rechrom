@@ -19,6 +19,12 @@ GUEST = """<!doctype html><meta charset=utf-8>
 #parent:has(> #child:empty) { --empty: yes; }
 #child:empty + #sibling { --next: yes; }
 </style>
+<style>
+@property --angle { syntax: "<angle>"; initial-value: 45deg; inherits: false }
+@property --ratio { syntax: "<number>"; initial-value: 1; inherits: false }
+#parent { --angle: atan2(10vw, 5vw); --ratio: tan(var(--angle)); }
+#child { --angle: atan2(10vw, calc(10vw - 2%)); }
+</style>
 <div id=x></div><div id=parent><span id=child></span><span id=sibling></span></div>
 <script>
 const read = (id, name) => getComputedStyle(document.getElementById(id)).getPropertyValue(name).trim();
@@ -35,6 +41,7 @@ const report = {
   names, states,
   ruleCount: document.getElementById("sheet").sheet.cssRules.length,
   registered: read("parent", "--registered"),
+  grid: [read("parent", "--angle"), read("parent", "--ratio"), read("child", "--angle")],
   margin: style.getPropertyValue("margin-left"),
   custom: style.getPropertyValue("--mine").trim(),
   transform: CSS.supports("transform", "scale(2)"),
@@ -62,6 +69,9 @@ def main():
     # following font and selector rules available to CSSOM and invalidation.
     assert report["ruleCount"] == (4 if args.reduced else 8), report
     assert report["registered"] == ("" if args.reduced else "17px"), report
+    if not args.reduced:
+        # Mixed length and length-percentage arguments invalidate the angle.
+        assert report["grid"] == ["63.4349deg", "2", "45deg"], report
     assert report["states"] == [["yes", "yes"], ["", ""], ["yes", "yes"]], report
     names = set(report["names"])
     assert report["margin"] == "12px" and report["custom"] == "yes", report

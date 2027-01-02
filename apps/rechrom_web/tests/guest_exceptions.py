@@ -1,4 +1,4 @@
-"""Check document.all, cross-realm History calls and catchable recursion in the WASM guest."""
+"""Check live collections, cross-realm calls and catchable recursion in the WASM guest."""
 
 import argparse
 import os
@@ -33,6 +33,87 @@ function test() {
       all[0] === document.documentElement, all(0) === all.item('0'),
       single, count, both.length, all.length - before, all instanceof HTMLAllCollection];
   });
+  // A framework may walk attributes during insertBefore's element reactions.
+  // The first indexed read leaves no local retaining its Attr wrapper.
+  observe('attributes', () => {
+    const reads = [];
+    customElements.define('x-attributes', class extends HTMLElement {
+      connectedCallback() {
+        const attrs = this.attributes;
+        reads.push(attrs[0].name, attrs[0].name, attrs[0].value);
+        attrs[0].marker = 7;
+      }
+    });
+    const el = document.createElement('x-attributes');
+    el.setAttribute('data-a', 'first');
+    document.body.insertBefore(el, null);
+    const attr = el.getAttributeNode('data-a');
+    el.setAttribute('data-a', 'second');
+    el.removeAttribute('data-a');
+    el.setAttribute('data-a', 'third');
+    reads.push(attr.marker, attr.ownerElement === null, attr.value, el.attributes[0] !== attr);
+    const replaced = el.setAttributeNode(attr);
+    reads.push(replaced.value, replaced.ownerElement === null, el.attributes[0] === attr);
+    el.remove();
+    return reads;
+  });
+  // Component libraries keep the list and use Array methods instead of
+  // assigning a new list. Read actual style after each adoption change.
+  observe('sheets', () => {
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = host.attachShadow({mode:'open'});
+    const item = root.appendChild(document.createElement('div'));
+    const display = () => getComputedStyle(item).display;
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(':host{display:block} div{display:flex}');
+    const list = root.adoptedStyleSheets;
+    const before = [Array.isArray(list), list.push(sheet), display(), list[0] === sheet];
+    root.adoptedStyleSheets = [];
+    before.push(list === root.adoptedStyleSheets, list.length, display());
+    list.unshift(sheet);
+    list[1] = sheet;
+    before.push(Object.keys(list).join(), Reflect.deleteProperty(list,'0'),
+                Reflect.set(list, 'length', 3), display());
+    list.splice(0, 1);
+    before.push(list.length, list.pop() === sheet, display());
+    host.remove();
+    return before;
+  });
+  // Sequence conversion happens before replacing the list. A failure
+  // inside the adoption callback leaves the successfully adopted prefix.
+  observe('sheetAssignment', () => {
+    const list = document.adoptedStyleSheets;
+    const first = new CSSStyleSheet(), second = new CSSStyleSheet();
+    const style = document.head.appendChild(document.createElement('style'));
+    const result = [];
+    try {
+      list.push(first);
+      try { document.adoptedStyleSheets = [second, {}]; }
+      catch (e) { result.push(e.name, list.length, list[0] === first); }
+      try { document.adoptedStyleSheets = [second, style.sheet]; }
+      catch (e) { result.push(e.name, list.length, list[0] === second); }
+      try { list[0] = style.sheet; }
+      catch (e) { result.push(e.name, list[0] === second); }
+      return result;
+    } finally {
+      document.adoptedStyleSheets = [];
+      style.remove();
+    }
+  });
+  // Video caption controls read the selected option through the collection.
+  observe('selection', () => {
+    const select = document.createElement('select');
+    select.innerHTML = '<option>A</option><optgroup label="g"><option selected>B</option></optgroup>';
+    const options = select.options;
+    const value = options[options.selectedIndex].value;
+    options.selectedIndex = '0.9';
+    const selected = select.value;
+    select.selectedIndex = 1;
+    select.remove(0);
+    const moved = options.selectedIndex;
+    options.selectedIndex = -1;
+    return [value, selected, moved, select.selectedIndex, Object.hasOwn(options, 'selectedIndex')];
+  });
   const child = frame.contentWindow.history;
   const replace = child.replaceState.bind(history);
   observe('replace', () => {
@@ -58,11 +139,24 @@ function test() {
   observe('overflow', function recurse() { return 1 + recurse(); });
   observe('getter', () => ({get value() {return this.value;}}).value);
   observe('native', function call() { return call.call(this); });
+  // Borrowing a Window operation does not move the task to the realm
+  // that provided its function. Keep the callbacks on the parent even
+  // when the source frame is removed before the bound method runs.
+  const other = frame.contentWindow;
+  const timer = other.setTimeout.bind(window);
+  const raf = other.requestAnimationFrame.bind(window);
+  observe('invalidWindow', () => other.setTimeout.call({}, () => {}, 0));
+  results.cancelled = true;
+  const pending = setTimeout(() => { results.cancelled = false; }, 0);
+  other.clearTimeout.call(window, pending);
+  frame.remove();
+  timer((value) => { results.timer = value; }, 0, 42);
+  raf(() => { results.raf = true; });
   // A host stack trap disposes the whole browser before this task can run.
-  setTimeout(() => {
+  setTimeout(() => requestAnimationFrame(() => {
     results.after = [location.pathname, history.state?.id, step(800)];
     fetch('/report', {method: 'POST', body: JSON.stringify(results)});
-  }, 0);
+  }), 0);
 }
 setTimeout(test, 0);
 </script>"""
@@ -96,8 +190,13 @@ def check(browser, url):
         assert result == {
             "all": ["undefined", False, True, False, True, True, False,
                     True, True, True, 2, 1, 1, True],
+            "attributes": ["data-a", "data-a", "first", 7, True, "second", True, "third", True, True],
+            "sheets": [True, 1, "flex", True, True, 0, "block", "0,1", False, False, "flex", 1, True, "block"],
+            "sheetAssignment": ["TypeError", 1, True, "NotAllowedError", 1, True, "NotAllowedError", True],
+            "selection": ["B", "A", 0, -1, False],
             "replace": ["/one", 1], "push": ["/two", 2, None],
             "invalid": "TypeError", "crossOrigin": "SecurityError",
+            "invalidWindow": "TypeError", "cancelled": True, "timer": 42, "raf": True,
             "walk": 1600, "overflow": "RangeError", "getter": "RangeError",
             "native": "RangeError", "after": ["/two", 2, 1600],
         }, result

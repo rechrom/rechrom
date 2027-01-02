@@ -1511,7 +1511,16 @@ vm_block = 2; continue;
 }
 // C line 26585
 257 => {
-vm_block = if (js_define_var(s, var_name, tok)) != 0 { 256 } else { 255 }; continue;
+// V8 96550751177d, src/parsing/{parser-base.h:4582-4621,
+// parser.cc:1997-2021}: export every name bound by the declaration.
+// QuickJS 2026-06-04 registers object bindings (26495-26500) but
+// omits the corresponding step for arrays. Nested patterns recurse
+// with export_flag. Only a binding reaches this block, never a hole.
+let failed = js_define_var(s, var_name, tok) != 0
+    || (export_flag != 0 && add_export_entry(
+        s, (*(*s).cur_func).module, var_name, var_name, JS_EXPORT_TYPE_LOCAL,
+    ).is_null());
+vm_block = if failed { 256 } else { 255 }; continue;
 }
 // C line 26584
 258 => {

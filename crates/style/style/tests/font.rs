@@ -307,6 +307,30 @@ fn invalid_font_grammar_is_rejected_atomically_and_canonicalized() {
 }
 
 #[test]
+fn font_weight_computes_numeric_primitives_before_clamping() {
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML(
+        r#"<div id=box style="--weight:700;font-weight:clamp(400,var(--weight,400),700)">
+             <span id=child style="font-weight:inherit"></span>
+             <span id=fraction style="font-weight:calc(350 + 125.5)"></span>
+             <span id=low style="font-weight:calc(-10)"></span>
+             <span id=high style="font-weight:calc(1200)"></span>
+           </div>"#,
+    );
+    update(&mut owner);
+    for (id, weight) in [
+        ("box", 700.0),
+        ("child", 700.0),
+        ("fraction", 475.5),
+        ("low", 1.0),
+        ("high", 1000.0),
+    ] {
+        let font = computed_style(&owner, id).GetFontDescription();
+        assert_eq!(font.Weight().ToFloat(), weight, "{id}");
+    }
+}
+
+#[test]
 fn core_font_and_text_longhands_reach_computed_style_and_inherit() {
     use font_engine::description::{
         FontSmoothingMode, GenericFamilyType, StyleSyntax, TextRenderingMode,

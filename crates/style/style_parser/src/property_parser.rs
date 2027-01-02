@@ -1971,11 +1971,15 @@ pub(crate) fn ConsumeMath<T: TokenStreamTokenizer>(
     range: crate::css_math_function_value::ValueRange,
 ) -> Result<ValueRef, PropertyParseError> {
     // css_math_expression_node.cc:4402-4443,4754-4772,4891-4914.
-    // Length conversion supports the basic math functions, including nested
-    // trigonometric and exponential terms. Keep other consumers gated.
-    let fill_length = IsFillGeometryProperty(id)
-        && categories.contains(&crate::css_math_expression_node::CalculationResultCategory::Length);
-    if !fill_length && IsRuntimeGatedMathFunction(stream) {
+    // css_syntax_definition.cc:195-226. Registered scalar consumers
+    // resolve the same typed math tree in ComputeRegisteredValue. Keep
+    // the gate for properties without a corresponding computation path.
+    use crate::css_math_expression_node::CalculationResultCategory as C;
+    let fill_length = IsFillGeometryProperty(id) && categories.contains(&C::Length);
+    let registered_scalar = id == CSSPropertyID::kVariable
+        && matches!(categories, [C::Number | C::Angle | C::Time | C::Resolution]);
+    let extended_math = fill_length || registered_scalar;
+    if !extended_math && IsRuntimeGatedMathFunction(stream) {
         return Err(unsupported(
             id,
             "CSSMathExpressionNode runtime-gated math functions",
@@ -1990,7 +1994,7 @@ pub(crate) fn ConsumeMath<T: TokenStreamTokenizer>(
             invalid(id)
         }
     })?;
-    if !fill_length && ContainsRuntimeGatedMathOperation(&expression) {
+    if !extended_math && ContainsRuntimeGatedMathOperation(&expression) {
         return Err(unsupported(
             id,
             "CSSMathExpressionNode nested runtime-gated math functions",
@@ -6380,42 +6384,34 @@ fn ParseShorthand<
         if width.is_none() && style.is_none() && color.is_none() {
             return Err(invalid(id));
         }
-        for &longhand in ShorthandFor(id) {
-            let selected = if matches!(
-                longhand,
-                CSSPropertyID::kBorderTopWidth
-                    | CSSPropertyID::kBorderRightWidth
-                    | CSSPropertyID::kBorderBottomWidth
-                    | CSSPropertyID::kBorderLeftWidth
-            ) {
-                width.as_ref()
-            } else if matches!(
-                longhand,
-                CSSPropertyID::kBorderTopStyle
-                    | CSSPropertyID::kBorderRightStyle
-                    | CSSPropertyID::kBorderBottomStyle
-                    | CSSPropertyID::kBorderLeftStyle
-            ) {
-                style.as_ref()
-            } else if matches!(
-                longhand,
-                CSSPropertyID::kBorderTopColor
-                    | CSSPropertyID::kBorderRightColor
-                    | CSSPropertyID::kBorderBottomColor
-                    | CSSPropertyID::kBorderLeftColor
-            ) {
-                color.as_ref()
-            } else {
-                None
-            };
-            out.push(make_expanded(
-                longhand,
-                id,
-                selected
-                    .cloned()
-                    .unwrap_or_else(|| values::wide(CSSValueID::kInitial).unwrap()),
-                selected.is_none(),
-            ));
+        // css_parsing_utils.cc:2809-2822,4328-4356. Missing components
+        // have concrete longhand defaults. A CSS-wide initial mixed into
+        // a multi-token shorthand would not survive a CSSOM round trip.
+        let components = [
+            width.unwrap_or_else(|| values::identifier(CSSValueID::kMedium)),
+            style.unwrap_or_else(|| values::identifier(CSSValueID::kNone)),
+            color.unwrap_or_else(|| values::identifier(CSSValueID::kCurrentcolor)),
+        ];
+        if id == CSSPropertyID::kBorder {
+            // Border::ParseShorthand, shorthands_custom.cc:716-748. The
+            // three component shorthands expand separately. Only the
+            // border-image reset is implicit.
+            use CSSPropertyID::{kBorderColor, kBorderImage, kBorderStyle, kBorderWidth};
+            for (shorthand, value) in [kBorderWidth, kBorderStyle, kBorderColor].into_iter().zip(components) {
+                for &longhand in ShorthandFor(shorthand) {
+                    out.push(make_expanded(longhand, shorthand, value.clone(), false));
+                }
+            }
+            for &longhand in ShorthandFor(kBorderImage) {
+                let value = crate::longhand_initial_values::InitialSpecified(longhand);
+                out.push(make_expanded(longhand, kBorderImage, value, true));
+            }
+        } else {
+            // BorderLeft::ParseShorthand and the other physical sides pass
+            // use_initial_value_function=true (shorthands_custom.cc:950-958).
+            for (&longhand, value) in ShorthandFor(id).iter().zip(components) {
+                out.push(make_expanded(longhand, id, value, false));
+            }
         }
         return Ok(());
     }
@@ -8710,25 +8706,32 @@ mod tests {
             .all(|property| property.Value().IsInheritedValue() && property.IsImportant()));
         let border = parse(CSSPropertyID::kBorder, "2px solid rgb(255 0 0 / 50%)");
         assert_eq!(border.len(), 17);
-        assert_eq!(
-            border
-                .iter()
-                .filter(|property| property.Value().IsInitialValue())
-                .count(),
-            5
-        );
-        let CSSValuePayload::kColorClass(color) = border[0].Value().Payload() else {
+        for (properties, shorthand) in [
+            (&border[..4], CSSPropertyID::kBorderWidth),
+            (&border[4..8], CSSPropertyID::kBorderStyle),
+            (&border[8..12], CSSPropertyID::kBorderColor),
+        ] {
+            assert!(properties.iter().all(|property| {
+                property.ShorthandID() == shorthand && !property.IsImplicit()
+            }));
+        }
+        for property in &border[12..] {
+            assert_eq!(property.ShorthandID(), CSSPropertyID::kBorderImage);
+            assert!(property.IsImplicit());
+            let initial = crate::longhand_initial_values::InitialSpecified(property.PropertyID());
+            assert!(property.Value() == initial.as_ref());
+        }
+        let CSSValuePayload::kColorClass(color) = border[8].Value().Payload() else {
             panic!("color")
         };
         assert_eq!(color.0.Param0(), 255.0);
         assert_eq!(color.0.Alpha(), 0.5);
-        assert_eq!(border[0].ShorthandID(), CSSPropertyID::kBorder);
     }
     #[test]
     fn hsl_color_functions_reach_every_color_consumer_and_border_shorthand() {
         let border = parse(CSSPropertyID::kBorder, "1px solid hsl(212, 44%, 33%)");
         assert_eq!(border.len(), 17);
-        let CSSValuePayload::kColorClass(color) = border[0].Value().Payload() else {
+        let CSSValuePayload::kColorClass(color) = border[8].Value().Payload() else {
             panic!("border color")
         };
         // Blink retains the HSL coordinates until conversion to a display color.

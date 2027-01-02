@@ -7,6 +7,14 @@
 use super::local_frame::LocalFrame;
 use super::*;
 
+/// A finished preload consumes a resource turn but has no visual output.
+/// Its load handler may independently change the document.
+#[derive(Default)]
+pub(super) struct ResourceCompletions {
+    pub(super) completed: usize,
+    pub(super) needs_visual_update: bool,
+}
+
 impl DocumentEngines {
     /// FrameFetchContext for the Document a commit created in
     /// `frame`, over the navigation's request context `fetcher`: the
@@ -227,6 +235,7 @@ impl DocumentEngines {
                 && self.discovered_style_image_revision.get()
                     != self.document.borrow().GetDocument().StyleImageReferenceRevision())
                 || resources.HasPendingStyleSheets()
+                || resources.HasPendingStylePreloads()
                 || resources.HasPendingImages()
                 || resources.HasPendingFonts()
                 || resources.HasPendingRawResources()
@@ -240,15 +249,15 @@ impl DocumentEngines {
     /// flush the Window tasks they queued. A rendering opportunity of the
     /// local root resolves its styles around the pass (ElementStyleResources
     /// requests a resolved style's images from that element's recalc).
-    /// Returns the number of completions delivered.
+    /// Report completion accounting separately from visual invalidation.
     pub(super) fn LoadResources(
         &self,
         allowance: usize,
         rendering_opportunity: bool,
         drain_render_blocking_styles: bool,
-    ) -> io::Result<usize> {
+    ) -> io::Result<ResourceCompletions> {
         if self.style.is_none() {
-            return Ok(0);
+            return Ok(ResourceCompletions::default());
         }
         let mut trace = browser_tracing::span("lifecycle", "Page.ResolveStylesAndLoadResources");
         trace.set(
@@ -256,7 +265,7 @@ impl DocumentEngines {
             drain_render_blocking_styles as u8 as f64,
         );
         let Some(resources) = self.Resources() else {
-            return Ok(0);
+            return Ok(ResourceCompletions::default());
         };
         let frame = self.CurrentFrame();
         let page = frame.as_ref().and_then(|frame| frame.Page());
@@ -349,6 +358,16 @@ impl DocumentEngines {
             resources
                 .PollPendingFontsWithBudget(&mut client, remaining_allowance.saturating_sub(images))
         };
+        // Link preloads use ordinary completion turns, never the extra
+        // allowance reserved for render-blocking sheets.
+        let preloads = resources.PollPendingStylePreloadsWithBudget(
+            remaining_allowance.saturating_sub(images + fonts),
+        );
+        let style_preloads = preloads.len();
+        for event in preloads {
+            self.QueueLinkPreloadEvent(event);
+        }
+        trace.set("style_preload_completions", style_preloads as f64);
         let svg_documents = {
             let _trace = browser_tracing::span("lifecycle", "Page.PollSVGResourceDocuments");
             let responses = resources.PollPendingSVGResourceDocuments();
@@ -371,7 +390,11 @@ impl DocumentEngines {
             let _trace = browser_tracing::span("lifecycle", "Page.FlushScriptTasks");
             window.FlushTasks();
         }
-        Ok(style_sheets + images + fonts + svg_documents)
+        let visual = style_sheets + images + fonts + svg_documents;
+        Ok(ResourceCompletions {
+            completed: visual + style_preloads,
+            needs_visual_update: visual != 0,
+        })
     }
 }
 
@@ -464,7 +487,7 @@ impl DocumentResourceFetcherClient for LayoutResourceClient {
     fn DispatchImageEvent(&mut self, _: u64, _: bool) {
         unreachable!("font completion cannot dispatch an image event");
     }
-    fn DispatchStyleSheetEvent(&mut self, _: u64, _: String, _: bool) {
+    fn DispatchStyleSheetEvent(&mut self, _: document_resources::LinkStyleEvent) {
         unreachable!("font completion cannot dispatch a stylesheet event");
     }
 }
@@ -517,9 +540,9 @@ impl DocumentResourceFetcherClient for FrameResourceClient {
             document.QueueImageEvent(id);
         }
     }
-    fn DispatchStyleSheetEvent(&mut self, id: u64, signature: String, loaded: bool) {
+    fn DispatchStyleSheetEvent(&mut self, event: document_resources::LinkStyleEvent) {
         if let Some(document) = self.document.upgrade() {
-            document.QueueStyleSheetEvent(id, signature, loaded);
+            document.QueueStyleSheetEvent(event);
         }
     }
 }

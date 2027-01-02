@@ -131,6 +131,7 @@ pub const KNOWN: &[(&str, &[Position], Use)] = &[
     // (`hasInterface`, the host's ImplementsDOMInterface) and cross as the
     // objects themselves, as Blink's union NativeValueTraits check every
     // member's wrapper type info.
+    ("RechromObservableArray", &[P::Type], Use::Applied),
     ("CrossAreaUnion", &[P::Type], Use::Applied),
     ("StringContext", &[P::Type], Use::Metadata),
     ("DefaultValue", &[P::Argument], Use::Metadata),

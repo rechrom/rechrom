@@ -677,7 +677,7 @@ impl DocumentLoader {
         if let Some(scanner) = parser.PreloadScanner() {
             let scan = scanner.ScanPreloads(budget.parser_tokens);
             for candidate in &scan.candidates {
-                host.HandlePreloadCandidate(candidate);
+                host.HandlePreloadCandidate(document, candidate);
             }
             preload_work_pending = scan.work_pending;
             if scan.stopped_for_csp {

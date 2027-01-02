@@ -15,6 +15,7 @@ use super::run_segmenter_types::RunSegmenterRange;
 use super::shape_options::ShapeOptions;
 use super::shape_result::ShapeResult;
 use super::shape_result_run::ShapeResultRun;
+use super::shape_result_spacing_apply::IsCursiveScript;
 use crate::fonts::canvas_rotation_in_vertical::{
     CanvasRotationInVertical, IsCanvasRotationInVerticalUpright,
 };
@@ -23,7 +24,9 @@ use crate::fonts::font_description::{FontDescription, FontVariantCaps};
 use crate::fonts::opentype::open_type_caps_support::OpenTypeCapsSupport;
 use crate::fonts::small_caps_iterator::{SmallCapsBehavior, SmallCapsIterator};
 use crate::fonts::font_fallback_iterator::FontFallbackIterator;
-use crate::fonts::font_fallback_priority::{FontFallbackPriority, HasVSFallbackPriority};
+use crate::fonts::font_fallback_priority::{
+    FontFallbackPriority, HasVSFallbackPriority, IsEmojiPresentationEmoji,
+};
 use crate::fonts::font_orientation::{FontOrientation, IsVerticalAnyUpright};
 use crate::fonts::font_variant_emoji::FontVariantEmoji;
 use crate::fonts::glyph::Glyph;
@@ -185,6 +188,66 @@ struct ClusterResult {
     unmatched_variation: bool,
 }
 
+// harfbuzz_shaper.cc:309-357 shapes a range with the selected font. An
+// opaque face cannot supply GSUB/GPOS to HarfBuzz. Let that face shape each
+// resolved grapheme as a unit. Missing clusters must still reach fallback.
+fn ResolvePlatformGraphemes(
+    buffer: &mut Utf16Run,
+    clusters: &[ClusterResult],
+    priority: FontFallbackPriority,
+    mut resolve: impl FnMut(ClusterResult, bool) -> Option<(u16, i32)>,
+) {
+    // HarfBuzz's Arabic fallback substitutes joining forms even without
+    // GSUB (hb-ot-shaper-arabic-fallback.hh). Shaping isolated graphemes
+    // would lose their neighbours. Preserve the whole cursive run.
+    if buffer.direction as i32 & !1 != HB_DIRECTION_LTR || IsCursiveScript(buffer.script) {
+        return;
+    }
+    let emoji = IsEmojiPresentationEmoji(priority);
+    let rtl = buffer.direction as i32 != HB_DIRECTION_LTR;
+    // HarfBuzz outputs monotone clusters in visual order. Retain the
+    // unsafe-to-break flag at the logical start even for reversed runs.
+    let mut ranges = clusters
+        .iter()
+        .copied()
+        .filter(|c| !c.missing && (emoji || c.end - c.start > 1));
+    let mut next = || {
+        while let Some(c) = if rtl { ranges.next_back() } else { ranges.next() } {
+            if let Some((id, advance)) = resolve(c, emoji) {
+                return Some((c, id, advance));
+            }
+        }
+        None
+    };
+    let Some(first) = next() else {
+        return;
+    };
+    let mut pending = Some(first);
+    let mut emitted = false;
+    buffer.glyphs.retain_mut(|g| {
+        while let Some((c, id, advance)) = pending {
+            if (c.start..c.end).contains(&g.cluster) {
+                if emitted || g.cluster != c.start {
+                    return false;
+                }
+                emitted = true;
+                g.id = u32::from(id);
+                g.x_advance = advance;
+                g.y_advance = 0;
+                g.x_offset = 0;
+                g.y_offset = 0;
+                break;
+            }
+            if (g.cluster < c.start) != rtl {
+                break;
+            }
+            pending = next();
+            emitted = false;
+        }
+        true
+    });
+}
+
 fn AnalyzeClusters(
     data: &SimpleFontData,
     buffer: &Utf16Run,
@@ -335,6 +398,22 @@ pub struct HarfBuzzShaper {
     text_: String,
 }
 
+// harfbuzz_shaper.cc:286-307,349-356. GPOS can add fractional positions
+// even to integer advances. Round each 16.16 component after hb_shape_full.
+pub(crate) fn RoundHarfBuzzBufferPositions(buffer: &mut Utf16Run) {
+    fn RoundHarfBuzzPosition(position: &mut i32) {
+        if *position & 0xffff != 0 {
+            *position = ((*position as f32 / 65536.).round() as i32) << 16;
+        }
+    }
+    for glyph in &mut buffer.glyphs {
+        RoundHarfBuzzPosition(&mut glyph.x_offset);
+        RoundHarfBuzzPosition(&mut glyph.y_offset);
+        RoundHarfBuzzPosition(&mut glyph.x_advance);
+        RoundHarfBuzzPosition(&mut glyph.y_advance);
+    }
+}
+
 impl HarfBuzzShaper {
     // cpp: font_engine/fonts/shaping/harfbuzz_shaper.h:50-50
     pub fn new(text: String) -> Self {
@@ -402,7 +481,8 @@ impl HarfBuzzShaper {
         variation_mode: VariationSelectorMode,
         caps: FontVariantCaps,
         mapping: Option<&Mapping>,
-    ) -> Utf16Run {
+        priority: FontFallbackPriority,
+    ) -> (Utf16Run, Vec<ClusterResult>) {
         // Chromium prepends face-resolved variant features, then appends the
         // FontDescription features so explicit CSS settings retain priority.
         let mut features =
@@ -421,6 +501,7 @@ impl HarfBuzzShaper {
         // The backend accepts scalar buffers rather than custom cmap callbacks.
         // Materialize forced/ignored selectors only when requested, preserving
         // original UTF-16 cluster indices and CSS feature ranges at the edge.
+        let source = units;
         let units = match mapping {
             Some(Mapping::SameLength(mapped)) => mapped.as_slice(),
             _ => units,
@@ -507,7 +588,9 @@ impl HarfBuzzShaper {
             language: Some(language),
             script,
             features: &features,
-            use_parent: has_variation_selector,
+            // A platform-only face has no parent cmap, including for VS runs.
+            use_parent: has_variation_selector
+                && platform.RawFont().Source().platform_font().is_none(),
         };
         let mut result = run.Shape();
         if transformed {
@@ -547,7 +630,40 @@ impl HarfBuzzShaper {
                 }
             }
         }
-        result
+        let clusters = AnalyzeClusters(data, &result, source, range_start, range_end, variation_mode);
+        if clusters.len() == (range_end - range_start) as usize
+            && !IsEmojiPresentationEmoji(priority)
+            && !transformed
+        {
+            return (result, clusters);
+        }
+        if let (Some(face), Some(backend)) = (run.Source().platform_font(), run.Strike()) {
+            // The strike must receive the exact case and selector mapping sent
+            // to ShapeRange, while coverage and line breaks use source offsets.
+            let offset = |i: u32| {
+                if transformed { boundaries[i as usize] as usize } else { i as usize }
+            };
+            ResolvePlatformGraphemes(&mut result, &clusters, priority, |cluster, emoji| {
+                let text = &shaping_text[offset(cluster.start)..offset(cluster.end)];
+                if text.is_empty() {
+                    return None;
+                }
+                let (base, next) = DecodeCodepoint(text, 0, text.len() as u32);
+                let emoji = emoji && Character::IsEmoji(base as i32);
+                if !emoji && next == text.len() as u32 {
+                    return None;
+                }
+                let id = face.glyph_for_grapheme(text, emoji).filter(|id| *id != 0)?;
+                let advance = backend.GlyphAdvanceForShaping(
+                    id,
+                    platform.size(),
+                    platform.SyntheticBold(),
+                    platform.SyntheticItalic(),
+                );
+                Some((id, super::harfbuzz_face::SkiaScalarToHarfBuzzPosition(advance)))
+            });
+        }
+        (result, clusters)
     }
 
     // cpp: font_engine/fonts/shaping/harfbuzz_shaper.cc:111-160
@@ -744,7 +860,7 @@ impl HarfBuzzShaper {
                     } else {
                         false
                     };
-                    let mut buffer = self.ShapeBuffer(
+                    let (mut buffer, clusters) = self.ShapeBuffer(
                         data,
                         units,
                         hb_direction,
@@ -756,6 +872,7 @@ impl HarfBuzzShaper {
                         mode,
                         caps.FontFeatureToUse(case),
                         case_mapping.ForRun(caps.NeedsCaseChange(case), language, units),
+                        priority,
                     );
                     if computed {
                         han.ApplyToBuffer(
@@ -780,7 +897,6 @@ impl HarfBuzzShaper {
                         );
                         continue;
                     }
-                    let clusters = AnalyzeClusters(data, &buffer, units, start, end, mode);
                     saw_unmatched_variation |=
                         clusters.iter().any(|cluster| cluster.unmatched_variation);
                     let terminal =
@@ -1213,6 +1329,117 @@ mod tests {
     }
 
     #[test]
+    fn opaque_strike_shapes_complete_graphemes_and_leaves_missing_marks_for_fallback() {
+        struct Face;
+        impl crate::embedder::PlatformFont for Face {
+            fn family(&self) -> &str {
+                "sans-serif"
+            }
+            fn glyph(&self, c: u32) -> u16 {
+                match c {
+                    0x20 => 1,
+                    0x0940 | 0xfe0f => 0,
+                    _ => 2,
+                }
+            }
+            fn glyph_for_grapheme(&self, text: &[u16], emoji: bool) -> Option<u16> {
+                match (std::string::String::from_utf16(text).unwrap().as_str(), emoji) {
+                    ("हि", false) => Some(42),
+                    ("👩‍💻", true) => Some(43),
+                    ("❤️", true) => Some(44),
+                    _ => panic!("unexpected platform grapheme {text:?}"),
+                }
+            }
+        }
+        let _heap = LayoutHeapScope::new();
+        let source = crate::SharedFontBytes::from_platform(Arc::new(Face));
+        let platform = MakeGarbageCollected(FontPlatformData::new(
+            Some(Arc::new(crate::embedder::FontShapingEngine)),
+            Arc::new(OpenTypeFont::new_shared(source, 0, 16., &[])),
+            Some(Arc::new(FixedAdvanceBackend)),
+            16.,
+            false,
+            false,
+            TextRenderingMode::kAutoTextRendering,
+            vec![],
+            FontOrientation::kHorizontal,
+            vec![],
+        ));
+        let data = unsafe { &*SimpleFontData::Create(platform) };
+        for (text, priority, id) in [
+            ("हि", FontFallbackPriority::kText, 42),
+            ("👩‍💻", FontFallbackPriority::kEmojiEmoji, 43),
+            ("❤️", FontFallbackPriority::kEmojiEmojiWithVS, 44),
+            ("ही", FontFallbackPriority::kText, 0),
+        ] {
+            let units: Vec<_> = format!("a{text}b").encode_utf16().collect();
+            let (run, clusters) = HarfBuzzShaper::new(String::from_utf16(&units)).ShapeBuffer(
+                data,
+                &units,
+                HB_DIRECTION_LTR,
+                1,
+                units.len() as u32 - 1,
+                "und",
+                None,
+                &[],
+                VariationSelectorMode::Normal,
+                FontVariantCaps::kCapsNormal,
+                None,
+                priority,
+            );
+            assert_eq!(clusters.len(), 1);
+            assert_eq!(clusters[0].missing, id == 0);
+            if id != 0 {
+                assert_eq!(run.glyphs.len(), 1, "{text}");
+                let g = run.glyphs[0];
+                assert_eq!((g.id, g.cluster), (id, 1));
+                assert_eq!(g.x_advance, (PLATFORM_SHAPING_ADVANCE * 65536.) as i32);
+            }
+        }
+    }
+
+    #[test]
+    fn pixel_aligned_positions_round_signed_components_per_glyph() {
+        let mut first = glyph(9, 1);
+        first.x_offset = -32768;
+        first.y_offset = 32767;
+        first.x_advance = 98304;
+        first.y_advance = -98303;
+        let mut second = glyph(8, 0);
+        second.x_advance = 65536;
+        let mut buffer = Utf16Run {
+            glyphs: vec![first, second],
+            direction: 5,
+            script: u32::from_be_bytes(*b"Arab"),
+        };
+        RoundHarfBuzzBufferPositions(&mut buffer);
+        first.x_offset = -65536;
+        first.y_offset = 0;
+        first.x_advance = 131072;
+        first.y_advance = -65536;
+        assert_eq!(buffer.glyphs, [first, second]);
+    }
+
+    #[test]
+    fn joining_forms_keep_their_shaped_context_across_graphemes() {
+        let mut buffer = Utf16Run {
+            glyphs: vec![glyph(9, 1), glyph(8, 0)],
+            direction: 5,
+            script: u32::from_be_bytes(*b"Arab"),
+        };
+        let cluster = ClusterResult {
+            start: 0,
+            end: 2,
+            missing: false,
+            unmatched_variation: false,
+        };
+        ResolvePlatformGraphemes(&mut buffer, &[cluster], FontFallbackPriority::kText, |_, _| {
+            panic!("an isolated mark must not replace the joined base")
+        });
+        assert_eq!(buffer.glyphs, [glyph(9, 1), glyph(8, 0)]);
+    }
+
+    #[test]
     fn backend_advance_callback_batches_space_with_platform_strike() {
         let _heap = LayoutHeapScope::new();
         PLATFORM_BATCH_CALLS.store(0, Ordering::Relaxed);
@@ -1232,7 +1459,7 @@ mod tests {
         let data = unsafe { &*SimpleFontData::Create(platform) };
         let text = String::from("A A");
         let units = [u16::from(b'A'), u16::from(b' '), u16::from(b'A')];
-        let run = HarfBuzzShaper::new(text).ShapeBuffer(
+        let (run, _) = HarfBuzzShaper::new(text).ShapeBuffer(
             data,
             &units,
             HB_DIRECTION_LTR,
@@ -1244,6 +1471,7 @@ mod tests {
             VariationSelectorMode::Normal,
             FontVariantCaps::kCapsNormal,
             None,
+            FontFallbackPriority::kText,
         );
         assert_eq!(run.glyphs.len(), 3);
         assert!(PLATFORM_BATCH_CALLS.load(Ordering::Relaxed) > 0);

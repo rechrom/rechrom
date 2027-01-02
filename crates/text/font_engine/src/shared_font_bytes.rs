@@ -11,6 +11,12 @@ pub trait PlatformFont: Send + Sync {
     fn family(&self) -> &str;
     fn glyph(&self, scalar: u32) -> u16;
 
+    /// An opaque host can expose a shaped grapheme as one stable strike ID.
+    /// None keeps the shaper's original glyphs. Never used for a file-backed face.
+    fn glyph_for_grapheme(&self, _text: &[u16], _emoji: bool) -> Option<u16> {
+        None
+    }
+
     /// Contextual spacing also depends on neighbouring glyphs resolved
     /// by the host's own fallback. Query their ink without claiming cmap
     /// coverage or assigning a glyph ID in this face.
@@ -49,7 +55,12 @@ pub trait PlatformFont: Send + Sync {
 
 enum Backing {
     Platform(Arc<dyn PlatformFont>),
-    Selected(SharedFontBytes, u32, Box<dyn std::any::Any + Send + Sync>),
+    Selected {
+        bytes: SharedFontBytes,
+        index: u32,
+        face: Box<dyn std::any::Any + Send + Sync>,
+        subpixel_positioning: Option<bool>,
+    },
     Owned(Arc<[u8]>),
     Decoded(Box<[u8], memory_allocator::MemoryAllocator>),
     Static(&'static [u8]),
@@ -83,23 +94,44 @@ impl SharedFontBytes {
     /// Selections belong to one collection entry, never the cached file.
     /// Shaping uses the underlying file or the platform character map.
     pub fn with_platform_typeface<T: Send + Sync + 'static>(&self, index: u32, face: T) -> Self {
-        Self(Arc::new(Backing::Selected(
-            self.storage().clone(),
+        self.with_platform_typeface_and_positioning(index, face, None)
+    }
+
+    /// Preserve host positioning with the selected strike. A file can have
+    /// multiple faces, and its design advances alone cannot report hinting.
+    pub fn with_platform_typeface_and_positioning<T: Send + Sync + 'static>(
+        &self,
+        index: u32,
+        face: T,
+        subpixel_positioning: Option<bool>,
+    ) -> Self {
+        Self(Arc::new(Backing::Selected {
+            bytes: self.storage().clone(),
             index,
-            Box::new(face),
-        )))
+            face: Box::new(face),
+            subpixel_positioning,
+        }))
     }
 
     pub fn platform_typeface<T: 'static>(&self, index: u32) -> Option<&T> {
         match &*self.0 {
-            Backing::Selected(_, i, face) if *i == index => face.downcast_ref(),
+            Backing::Selected { index: i, face, .. } if *i == index => face.downcast_ref(),
+            _ => None,
+        }
+    }
+
+    pub fn subpixel_positioning(&self, index: u32) -> Option<bool> {
+        match &*self.0 {
+            Backing::Selected { index: i, subpixel_positioning, .. } if *i == index => {
+                *subpixel_positioning
+            }
             _ => None,
         }
     }
 
     fn storage(&self) -> &Self {
         match &*self.0 {
-            Backing::Selected(bytes, ..) => bytes,
+            Backing::Selected { bytes, .. } => bytes,
             _ => self,
         }
     }
@@ -138,7 +170,7 @@ impl SharedFontBytes {
     pub fn is_mapped(&self) -> bool {
         match &*self.0 {
             Backing::Platform(_) | Backing::Owned(_) | Backing::Decoded(_) | Backing::Static(_) => false,
-            Backing::Selected(bytes, ..) => bytes.is_mapped(),
+            Backing::Selected { bytes, .. } => bytes.is_mapped(),
             Backing::Mapped(_) => true,
         }
     }
@@ -161,7 +193,7 @@ impl Deref for SharedFontBytes {
             Backing::Owned(bytes) => bytes,
             Backing::Decoded(bytes) => bytes,
             Backing::Static(bytes) => bytes,
-            Backing::Selected(bytes, ..) => bytes,
+            Backing::Selected { bytes, .. } => bytes,
             Backing::Mapped(mapping) => mapping.as_ref().as_ref(),
         }
     }
@@ -272,8 +304,11 @@ mod tests {
     fn platform_typeface_is_scoped_to_the_opened_collection_face() {
         struct Typeface(u32);
         let file = SharedFontBytes::from(b"collection");
-        let a = file.with_platform_typeface(1, Typeface(42));
+        let a = file.with_platform_typeface_and_positioning(1, Typeface(42), Some(false));
         let b = a.with_platform_typeface(2, Typeface(99));
+        assert_eq!(a.subpixel_positioning(1), Some(false));
+        assert_eq!(a.subpixel_positioning(2), None);
+        assert_eq!(b.subpixel_positioning(2), None);
         assert!(SharedFontBytes::ptr_eq(&file, &b));
         assert_eq!(a.as_ptr(), b.as_ptr());
         assert!(file.platform_typeface::<Typeface>(1).is_none());

@@ -132,8 +132,7 @@ pub trait NodeBindingHost {
     }
     /// Element's Attr node members (element.cc getAttributeNode /
     /// setAttributeNode / removeAttributeNode): the element's Attr nodes
-    /// live in the Window's store (`named_node_map::AttrNodes`, held by the
-    /// facade); answers the Attr wrapper and the attribute mutation.
+    /// live in the Document. Returns the Attr wrapper and the mutation.
     fn AttrNode(
         &self,
         document: &Document,

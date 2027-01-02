@@ -293,18 +293,12 @@ impl SkMipmap {
     }
 }
 impl SkMipmap {
-    // Source: src/core/SkMipmap.cpp:196-197
-    // Source: src/core/SkMipmap.cpp:201-201
-    // Source: src/core/SkMipmap.cpp:209-211
-    // Source: src/core/SkMipmap.cpp:214-219
+    // SkMipmap.cpp:196-219. Chromium's skia/config/SkUserConfig.h:126-129
+    // enables SK_SUPPORT_LEGACY_ANISOTROPIC_MIPMAP_SCALE. Use the geometric
+    // mean so one strongly reduced axis does not blur the other.
     pub fn ComputeLevel(scale: SkSize) -> f32 {
         crate::SkASSERT!(@source b"src/core/SkMipmap.cpp\0".as_ptr(),197; @condition b"scaleSize.width() >= 0 && scaleSize.height() >= 0\0".as_ptr(); scale.width()>=0.0&&scale.height()>=0.0);
-        // SK_SUPPORT_LEGACY_ANISOTROPIC_MIPMAP_SCALE is not selected.
-        let scale = if scale.height() < scale.width() {
-            scale.height()
-        } else {
-            scale.width()
-        };
+        let scale = super::SkScalar::SkScalarSqrt(scale.width() * scale.height());
         if scale >= 1.0 || scale <= 0.0 || !scale.is_finite() {
             return -1.0;
         }

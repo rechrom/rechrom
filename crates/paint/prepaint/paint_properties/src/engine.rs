@@ -545,8 +545,6 @@ impl PropertyWriter<'_> {
             } else {
                 node.mask_layers.clear();
             }
-            node.applies_mask = !node.mask_layers.is_empty()
-                || !style.MaskBoxImage().GetImage().is_null();
         }
         if establishes {
             if let Some(style) = style {
@@ -697,11 +695,17 @@ impl PropertyWriter<'_> {
 
         // UpdateEffect/UpdateMask use the ancestor output clip; MaskClip
         // restricts the contents only, never the mask source itself.
+        // paint_property_tree_builder.cc:1865-1869,2152-2178,2293-2316.
+        // The style establishes the effect scope. Only a resolved bounding
+        // box establishes the Mask and MaskClip property nodes.
+        let has_mask = establishes && style.is_some_and(ComputedStyle::HasMask);
+        let mask_bounds = if has_mask { node.ResolvedMaskClipRect() } else { None };
+        node.applies_mask = mask_bounds.is_some();
         let mask_output_clip = node.properties.nodes.clip.clone();
         let has_primary_effect = node.applies_opacity
             || node.applies_blend
             || node.applies_backdrop_filter
-            || node.applies_mask
+            || has_mask
             || !primary_effect_reasons.IsEmpty();
         node.applies_effect = has_primary_effect || node.applies_filter;
         if has_primary_effect {
@@ -863,7 +867,7 @@ impl PropertyWriter<'_> {
                 .with_inherited_view_transition(),
             );
         }
-        if node.applies_mask {
+        if let Some(mask_bounds) = mask_bounds {
             // CSS masks establish a stacking context and isolated layer even
             // when a standalone source owner has no exported PaintLayer yet.
             // An SVG child never has a PaintLayer (LayoutSVGModelObject /
@@ -875,12 +879,13 @@ impl PropertyWriter<'_> {
                 node.is_stacking_context = true;
             }
             let mask_id = self.RegisterProperty(fragment, PaintPropertyRole::Mask);
+            let mask_reasons = CompositingReasonFinder::MaskReasons(fragment);
             let mask_effect = self.UpdateEffectProperty(
                 EffectPaintPropertyNode::new(Default::default(), mask_id, paint_artifact::paint_property_tree::EffectPaintPropertyNodeState {
                     compositor: EffectCompositorState(
                         fragment,
                         PaintPropertyRole::Mask,
-                        false,
+                        !mask_reasons.IsEmpty(),
                         false,
                         paint_artifact::property_cell::with_access(|a| {
                             node.properties.nodes.effect.IsInTaintedSubtree(a)
@@ -905,7 +910,7 @@ impl PropertyWriter<'_> {
                     isolates_blending: false,
                     has_mask: false,
                     is_mask: true,
-                    direct_compositing_reasons: Default::default(),
+                    direct_compositing_reasons: mask_reasons,
                 })
                 .with_filter_presence()
                 .with_inherited_view_transition(),
@@ -915,7 +920,6 @@ impl PropertyWriter<'_> {
                 clip: mask_output_clip.clone(),
                 effect: mask_effect,
             });
-            let mask_bounds = node.ResolvedMaskClipRect().expect("resolved MaskClip");
             let clip_id = self.RegisterProperty(fragment, PaintPropertyRole::MaskClip);
             node.properties.clip_id = clip_id;
             node.properties.nodes.clip = self.UpdateClipProperty(

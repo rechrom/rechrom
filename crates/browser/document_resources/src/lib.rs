@@ -33,6 +33,8 @@ pub mod frame_fetch_context;
 /// PingLoader (core/loader/ping_loader.cc).
 pub mod ping_loader;
 mod module_resources;
+mod link_style;
+pub use link_style::{IsCurrentLinkStyle, LinkStyleEvent, LinkStyleSignature};
 mod resource_fetcher;
 pub mod responsive_image;
 /// VideoFrameSubmitter: the media elements' child Surfaces.
@@ -46,7 +48,7 @@ pub use module_resources::{ModuleLoadError, ModuleResources};
 pub use resource_fetcher::{
     DocumentResourceFetcher, DocumentResourceFetcherClient, DocumentResourceHost,
     FontFaceSourceInput, LazyLoadImageObserver, LazyLoadedAutoSizedImgResizeObserverDelegate,
-    IconURL, ImageResourceRequestFacts, ImageResourceResponseFacts, RawResourceFetchOptions,
+    IconURL, LinkPreloadEvent, ImageResourceRequestFacts, ImageResourceResponseFacts, RawResourceFetchOptions,
     ResourceCacheValidationSuppressor, ResponsiveImageInput, ResponsiveImageSourceInput,
     StyleSheetImportFailure, StyleSheetImportLoad, StyleSheetImportPoll,
 };

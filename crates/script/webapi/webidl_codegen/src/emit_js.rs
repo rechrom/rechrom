@@ -468,6 +468,24 @@ impl Emitter<'_> {
             // The attribute's index in the registration entry: its member
             // functions' (`idlMember`).
             let index = Self::MemberIndex(interface, MemberTarget::Attribute(&attribute.name));
+            // Blink bind_gen/observable_array.py. The owner gets one
+            // observable array per attribute. Its entries may belong to a
+            // different bindings area, so use the runtime interface brand.
+            if Has(&attribute.ty.ext, "RechromObservableArray") {
+                let IdlType::Sequence(item) = &attribute.ty.ty else { unreachable!() };
+                let IdlType::Named(element) = self.Unalias(item) else {
+                    panic!("webidl_codegen: expected an observable array of interfaces");
+                };
+                assert!(!attribute.is_static && !attribute.readonly && !is_global);
+                flush(out, &mut attributes);
+                let _ = writeln!(
+                    out,
+                    "idlObservableArrayAttribute({member_target}, {q}, {}, {index}, {});",
+                    Quote(&attribute.name),
+                    Quote(element),
+                );
+                continue;
+            }
             // A static attribute (Web IDL 3.7.6) is an accessor of the
             // interface object; its getter is a static member function, like
             // a static operation's. A FrozenArray value is frozen, and a
@@ -547,8 +565,7 @@ impl Emitter<'_> {
                 } else {
                     format!("requireInterface(this, {q});")
                 };
-                // A sequence-typed attribute (FrozenArray<T>, the Rechrom
-                // spelling of an ObservableArray<T>) crosses as its length,
+                // A sequence-typed attribute crosses as its length,
                 // then the [CEReactions] flag, then the converted elements,
                 // as an operation's last sequence argument does.
                 let sequence_item = match self.Unalias(&attribute.ty.ty) {
@@ -680,7 +697,17 @@ impl Emitter<'_> {
             // a static one, called with the global object.
             let index = Self::MemberIndex(interface, MemberTarget::Operation(op_name, is_static));
             let kind = if is_static { "IDL_STATIC" } else { "IDL_OPERATION" };
-            let callee = if is_static || is_global { "M(globalThis" } else { "M(this" };
+            // bind_gen/interface.py:413-435. A native Window operation runs
+            // on its Web IDL receiver, even when borrowed from another realm.
+            let window_operation = is_global && !is_static && name == "Window"
+                && matches!(self.MemberBound(name, op_name), Some(Bound::Native));
+            let callee = if window_operation {
+                "M(receiver"
+            } else if is_static || is_global {
+                "M(globalThis"
+            } else {
+                "M(this"
+            };
             // A typed-array return value (TextEncoder.encode's Uint8Array)
             // crosses as its bytes (`HostValue::Bytes`, an ArrayBuffer);
             // the wrapper returns the declared view over that buffer, as
@@ -717,7 +744,9 @@ impl Emitter<'_> {
                 }
             };
             let mut body = String::new();
-            if !is_static {
+            if window_operation {
+                body.push_str("    const receiver = idlWindowOperationReceiver(this);\n");
+            } else if !is_static {
                 body.push_str("  ");
                 receiver_check(&mut body);
             }

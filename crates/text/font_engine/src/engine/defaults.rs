@@ -80,7 +80,7 @@ impl IFontShapingEngine for FontShapingEngine {
         } else {
             (face.ScaledFontScale(), face.ScaledFontFuncs())
         };
-        shape_utf16(
+        let mut result = shape_utf16(
             font,
             scale,
             funcs,
@@ -91,6 +91,10 @@ impl IFontShapingEngine for FontShapingEngine {
             run.language,
             run.script,
             run.features,
-        )
+        );
+        if !face.ShouldSubpixelPosition() {
+            crate::fonts::shaping::harfbuzz_shaper::RoundHarfBuzzBufferPositions(&mut result);
+        }
+        result
     }
 }

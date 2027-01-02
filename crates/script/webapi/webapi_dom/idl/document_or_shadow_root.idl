@@ -4,13 +4,9 @@
 
 // Rechrom: copied from Chromium third_party/blink/renderer/
 // core/dom/document_or_shadow_root.idl at
-// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. webidl_codegen adaptation: only
-// getSelection is kept (Document's host member, the document's
-// DOMSelection); the other members are commented out (their types are not
-// in this idl/ directory, ObservableArray is not supported, and
-// activeElement / styleSheets / fullscreenElement / adoptedStyleSheets stay
-// the DOM bootstrap's). elementFromPoint / elementsFromPoint are host
-// members of Document and ShadowRoot (the Page's hit-test door).
+// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. Unsupported members
+// are commented out. The generator lowers ObservableArray through an
+// annotated sequence for weedle2. Element hit testing uses the Page door.
 
 // https://dom.spec.whatwg.org/#mixin-documentorshadowroot
 interface mixin DocumentOrShadowRoot {
@@ -34,12 +30,7 @@ interface mixin DocumentOrShadowRoot {
     // Fullscreen API
     // https://fullscreen.spec.whatwg.org/
     [LegacyLenientSetter] readonly attribute Element? fullscreenElement;
-    // Rechrom: ObservableArray<CSSStyleSheet> is spelled FrozenArray (the
-    // generator has no observable array): the getter answers a new Array of
-    // the adopted sheets, the setter converts a sequence and the facade
-    // validates each sheet (TreeScope::OnAdoptedStyleSheetSet's
-    // NotAllowedError is thrown, [RaisesException=Setter]).
-    [MeasureAs=AdoptedStyleSheets, RaisesException=Setter] attribute FrozenArray<CSSStyleSheet> adoptedStyleSheets;
+    [MeasureAs=AdoptedStyleSheets] attribute ObservableArray<CSSStyleSheet> adoptedStyleSheets;
     // Picture-in-picture API
     // https://w3c.github.io/picture-in-picture/#documentorshadowroot-extension
     // [Measure] readonly attribute Element? pictureInPictureElement;
