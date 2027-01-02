@@ -238,7 +238,9 @@ impl ListMarker {
         let style = item.StyleRef();
         let content = item.ListLayout().MarkerText(node, style);
         self.marker_text_type_ = Self::MarkerTextTypeFor(marker.StyleRef(), style);
-        text.SetContentString(&foundation::String::from(content.as_str()));
+        // The service supplies UTF-8. Reading its bytes as Latin-1 can
+        // split a single symbol into multiple bidi runs before shaping.
+        text.SetContentString(&foundation::String::FromUtf8(content.as_bytes()));
     }
 
     /// The MarkerTextType ListMarker::MarkerText returns for these styles

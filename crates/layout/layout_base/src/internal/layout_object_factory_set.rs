@@ -119,6 +119,18 @@ impl<F: Fn() -> *mut LayoutBlock + Send + Sync> IAnonymousLayoutBlockFactory for
     }
 }
 
+/// A block may move its content to accommodate a taller marker. Columns
+/// pass a local offset because their accepted fragments are already placed.
+pub enum OutsideMarkerPlacement<'a> {
+    Aligned {
+        content_baseline: foundation::LayoutUnit,
+        block_offset: &'a mut foundation::LayoutUnit,
+    },
+    WithoutLineBoxes {
+        intrinsic_block_size: &'a mut foundation::LayoutUnit,
+    },
+}
+
 // Kept: LayoutListItem and ListMarker virtuals share their construction and ordinal owner.
 pub trait IListLayoutEngine: ILayoutObjectFactory {
     fn PerformanceOwner(&self) -> &'static str;
@@ -165,6 +177,19 @@ pub trait IListLayoutEngine: ILayoutObjectFactory {
         object: &LayoutObject,
         width: foundation::LayoutUnit,
     ) -> foundation::LayoutUnit;
+    /// An empty line with a continuation defers the marker to later content.
+    fn OutsideMarkerBaseline(
+        &self,
+        direction: foundation::WritingDirectionMode,
+        content: &crate::physical_fragment::PhysicalFragment,
+    ) -> Option<foundation::LayoutUnit>;
+    fn PositionOutsideMarker(
+        &self,
+        marker: &LayoutObject,
+        result: &crate::layout_result::LayoutResult,
+        builder: &mut crate::box_fragment_builder::BoxFragmentBuilder,
+        placement: OutsideMarkerPlacement<'_>,
+    );
     fn ListItemValue(&self, object: &LayoutObject) -> Option<i32>;
 }
 

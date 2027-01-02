@@ -15,6 +15,7 @@ the document will have no list items. Manual assembly uses
 | Retain the supplied instance | The factory created its own service | [list_markers/src/engine.rs](../../../crates/layout/list_markers/src/engine.rs) installs that instance in `registry.objects.list` |
 | Create block and inline items | `layout_algo_list/src/layout_{inline_,}list_item.rs` | Private `list_markers/src/item.rs` and `inline_item.rs` |
 | Own the two marker objects | `layout_inside_list_marker.rs`, `layout_outside_list_marker.rs` | Private `inside.rs`, `outside.rs` |
+| Align and place an outside marker | Private functions in `block_flow/src/marker.rs` | [placement.rs](../../../crates/layout/list_markers/src/placement.rs) through the marker object's list service |
 | Generate text and measure symbols | DOM and the old list package | Private [marker.rs](../../../crates/layout/list_markers/src/marker.rs) and [ordinal.rs](../../../crates/layout/list_markers/src/ordinal.rs) |
 | Set logical margins during style resolution | Default and author marker styles had separate paths | Shared [layout_style/src/style/list_marker.rs](../../../crates/layout/layout_style/src/style/list_marker.rs) |
 | Invalidate ordinals | Missed by base insertion and removal | [layout_base/src/block_virtual_dispatch.rs](../../../crates/layout/layout_base/src/block_virtual_dispatch.rs) calls the service while the item still belongs to the tree |
@@ -41,6 +42,10 @@ a missing service reports `UnsupportedLayout` on demand.
   ordered list and when attaching an item with an explicit value.
   An attribute edit can leave the computed style,
   marker fragment and all layout object identities unchanged.
+* Add `OutsideMarkerBaseline` and `PositionOutsideMarker` to host services.
+  The [test decorator](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/list.rs)
+  changes the baseline before delegating placement. The facade exposes
+  the two cases of `OutsideMarkerPlacement` through `layout::registry`.
 * Implement `MarkerText` for an attached item. The default engine requests it
   through the selected service when resolving a pending text fragment.
   The facade exports `LiveNode` through `layout::registry` for the borrowed
@@ -88,6 +93,38 @@ References below use `third_party/blink/renderer/core/` at
    `layout/list/layout_inline_list_item.cc:55–80` update marker content
    after the respective base class handles a style change. For an inline
    item, a change in list style also schedules inline collection.
+
+## Outside marker placement
+
+A list item can establish a multicol formatting context. Its marker belongs
+to the item across anonymous column boxes. The pending record lives on
+the current fragment builder. The next fragment can claim the marker only
+if its incoming break token carries `HasUnpositionedListMarker`. Whole-line
+markers use the normal child path.
+
+1. Block and Multicol both prepare an
+   [UnpositionedListMarker](../../../crates/layout/layout_base/src/internal/unpositioned_list_marker.rs).
+   The record borrows the list service from its own marker object. That
+   service chooses the first usable baseline. See Blink
+   `layout/list/unpositioned_list_marker.cc:55–79`.
+2. The marker's block node uses `LayoutAtomicInline` to get the first-line
+   baseline. Block can resolve a pending BFC offset and retry the parent
+   before inserting the result. The list service accounts for intruding
+   floats and writes to either the line items or the container builder.
+3. Multicol asks only the first column of a nonempty accepted line. A
+   spanner gets a chance after its baseline propagates. The adjustment
+   for a tall marker stays local because the columns have been positioned.
+   If all attempts fail, attach the marker at the top after sizing and
+   before finishing outer fragmentation. This follows
+   `layout/column_layout_algorithm.cc:254–259,387,1233–1242,1433,1448–1493`.
+4. `list_markers.PositionOutsideMarker` measures placement. The narrower
+   `list_markers.OutsideMarkerInlineOffset` span measures the logical margin.
+
+The supplied service returns UTF-8 marker text. The text fragment decodes
+that string before Inline splits directional runs. Reading the same bytes
+as Latin-1 turned U+2022 into three characters and gave an RTL disc twice
+the requested width. The continuation test checks one 13 px symbol across
+the outer columns with both single-column and multicol list items.
 
 ## Live marker text and display
 

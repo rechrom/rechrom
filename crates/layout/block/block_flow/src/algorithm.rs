@@ -3,7 +3,8 @@
 use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 
-use font_engine::description::FontBaseline;
+use layout_base::internal::layout_object_factory_set::OutsideMarkerPlacement;
+use layout_base::internal::unpositioned_list_marker::UnpositionedListMarker;
 use foundation::{kIndefiniteSize, DynamicTo, IsHorizontalWritingMode, IsParallelWritingMode, IsRtl, LayoutUnit, LogicalToLogical, MakeGarbageCollected, MarginStrut, RuntimeEnabledFeatures, TextDirection, To};
 use style_values::{EBlockEllipsis, EBreakBetween, EClear, EFloat, EOverflow, ETextAlign};
 use foundation::{Length};
@@ -700,17 +701,13 @@ impl BlockLayoutAlgorithm {
             algorithm.BorderScrollbarPadding(),
             algorithm.BorderPadding(),
         );
-        let marker_node = algorithm.Node().ListMarkerBlockNodeIfListItem();
-        if marker_node.is_non_null()
-            && algorithm.ShouldPlaceUnpositionedListMarker()
-            && !marker_node.ListMarkerOccupiesWholeLine()
-            && (algorithm.GetBreakToken().is_null()
-                || unsafe { &*algorithm.GetBreakToken() }.HasUnpositionedListMarker())
-        {
-            algorithm
-                .base
-                .container_builder_
-                .SetUnpositionedListMarker(&crate::marker::UnpositionedListMarkerFromBlockNode(&marker_node));
+        if algorithm.ShouldPlaceUnpositionedListMarker() {
+            if let Some(marker) = UnpositionedListMarker::ForListItem(
+                algorithm.Node(),
+                unsafe { algorithm.GetBreakToken().as_ref() },
+            ) {
+                algorithm.base.container_builder_.SetUnpositionedListMarker(&marker);
+            }
         }
         algorithm.base.container_builder_.SetInitialTextBoxTrim();
         algorithm
@@ -2200,10 +2197,7 @@ impl BlockLayoutAlgorithm {
                     .map(|first| LogicalFragment::new(writing_direction, first).InlineSize())
                     .unwrap_or_default();
                 auto_margins.inline_start =
-                    crate::marker::UnpositionedListMarkerInlineOffsetFromBlock(
-                        &crate::marker::UnpositionedListMarkerFromBlockNode(&block_child),
-                        marker_inline_size,
-                    );
+                    UnpositionedListMarker::FromBlockNode(&block_child).InlineOffset(marker_inline_size);
                 auto_margins.inline_end = opportunity.rect.InlineSize()
                     - fragment.InlineSize()
                     - auto_margins.inline_start;
@@ -3348,49 +3342,15 @@ impl BlockLayoutAlgorithm {
             return true;
         }
         self.base.container_builder_.ClearUnpositionedListMarker();
-        let space = self.GetConstraintSpace() as *const ConstraintSpace;
-        let space = unsafe { &*space };
         let content = layout_result.GetPhysicalFragment();
-        let baseline_type: FontBaseline = self.Style().GetFontBaseline();
         if let Some(content_baseline) =
-            crate::marker::UnpositionedListMarkerContentAlignmentBaselineFromBlock(
-                &list_marker,
-                space,
-                baseline_type,
-                content,
-            )
+            list_marker.ContentAlignmentBaseline(self.GetConstraintSpace(), content)
         {
-            let marker_layout_result =
-                crate::marker::UnpositionedListMarkerLayoutFromBlock(
+            return self.PositionOutsideMarker(
                 &list_marker,
-                space,
-                self.base.container_builder_.Style(),
-                baseline_type,
+                previous,
+                Some((content_baseline, &mut content_offset.block_offset)),
             );
-            debug_assert!(!marker_layout_result.is_null());
-            let marker_layout_result = unsafe { &*marker_layout_result };
-            if self.base.container_builder_.BfcBlockOffset().is_none()
-                && marker_layout_result.BfcBlockOffset().is_some()
-            {
-                #[cfg(debug_assertions)]
-                crate::marker::UnpositionedListMarkerCheckMarginFromBlock(&list_marker);
-                if !self.ResolveBfcBlockOffset(previous) {
-                    return false;
-                }
-            }
-            let border_scrollbar_padding = *self.BorderScrollbarPadding();
-            crate::marker::UnpositionedListMarkerAddToBoxFromBlock(
-                &list_marker,
-                space,
-                baseline_type,
-                content,
-                &border_scrollbar_padding,
-                marker_layout_result,
-                content_baseline,
-                &mut content_offset.block_offset,
-                &mut self.base.container_builder_,
-            );
-            return true;
         }
         self.base
             .container_builder_
@@ -3411,36 +3371,38 @@ impl BlockLayoutAlgorithm {
             .GetUnpositionedListMarker()
             .clone();
         debug_assert!(list_marker.is_present());
-        let space = self.GetConstraintSpace() as *const ConstraintSpace;
-        let space = unsafe { &*space };
-        let baseline_type = self.Style().GetFontBaseline();
-        let marker_layout_result =
-            crate::marker::UnpositionedListMarkerLayoutFromBlock(
-                &list_marker,
-                space,
-                self.base.container_builder_.Style(),
-                baseline_type,
-            );
-        debug_assert!(!marker_layout_result.is_null());
-        let marker_layout_result = unsafe { &*marker_layout_result };
-        if self.base.container_builder_.BfcBlockOffset().is_none()
-            && marker_layout_result.BfcBlockOffset().is_some()
-        {
-            #[cfg(debug_assertions)]
-            crate::marker::UnpositionedListMarkerCheckMarginFromBlock(&list_marker);
+        if !self.PositionOutsideMarker(&list_marker, previous, None) {
+            return false;
+        }
+        self.base.container_builder_.ClearUnpositionedListMarker();
+        true
+    }
+
+    // Blink block_layout_algorithm.cc. Only Block can resolve a pending
+    // BFC offset and request a retry before attaching the marker.
+    fn PositionOutsideMarker(
+        &mut self,
+        marker: &UnpositionedListMarker,
+        previous: &mut PreviousInflowPosition,
+        alignment: Option<(LayoutUnit, &mut LayoutUnit)>,
+    ) -> bool {
+        let result = marker.Layout(self.GetConstraintSpace(), self.base.container_builder_.Style());
+        if self.base.container_builder_.BfcBlockOffset().is_none() && result.BfcBlockOffset().is_some() {
+            debug_assert!(marker.Object().StyleRef().MarginBlockStart().IsZero());
             if !self.ResolveBfcBlockOffset(previous) {
                 return false;
             }
         }
-        crate::marker::UnpositionedListMarkerAddToBoxWithoutLineBoxesFromBlock(
-            &list_marker,
-            space,
-            baseline_type,
-            marker_layout_result,
-            &mut self.base.container_builder_,
-            &mut self.intrinsic_block_size_,
-        );
-        self.base.container_builder_.ClearUnpositionedListMarker();
+        let placement = match alignment {
+            Some((content_baseline, block_offset)) => OutsideMarkerPlacement::Aligned {
+                content_baseline,
+                block_offset,
+            },
+            None => OutsideMarkerPlacement::WithoutLineBoxes {
+                intrinsic_block_size: &mut self.intrinsic_block_size_,
+            },
+        };
+        marker.Position(result, &mut self.base.container_builder_, placement);
         true
     }
 

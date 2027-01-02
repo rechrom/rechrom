@@ -1,5 +1,5 @@
 //! Creates list items and markers and maintains their ordinal values.
-//! The owning block and inline algorithms use this object service.
+//! Block, Multicol and Inline use this object service.
 //!
 //! ```
 //! use layout_base::layout_registry::LayoutRegistry;
@@ -22,5 +22,6 @@ mod item;
 mod marker;
 mod ordinal;
 mod outside;
+mod placement;
 
 pub use engine::{ListLayoutEngine, Register};

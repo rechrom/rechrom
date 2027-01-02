@@ -4,7 +4,7 @@ use foundation::{AtomicString, LayoutUnit, MakeGarbageCollected};
 use layout_base::internal::layout_input::{LiveNode, NodeKind};
 use layout_base::internal::layout_object::{LayoutObject, StyleChangeContext};
 use layout_base::internal::layout_object_factory_set::{
-    ILayoutObjectFactory, IListLayoutEngine, LayoutObjectCreation,
+    ILayoutObjectFactory, IListLayoutEngine, LayoutObjectCreation, OutsideMarkerPlacement,
 };
 use layout_base::layout_registry::LayoutRegistry;
 use layout_style::style::computed_style::ComputedStyle;
@@ -50,7 +50,7 @@ fn SymbolWidth(style: &ComputedStyle, list_style: &AtomicString) -> LayoutUnit {
 
 // cpp: layoutng_list/assembly.cc:39-46
 fn OutsideMarkerInlineOffset(object: &LayoutObject, marker_inline_size: LayoutUnit) -> LayoutUnit {
-    let _trace = browser_tracing::span("layout", "list_markers.PositionOutsideMarker");
+    let _trace = browser_tracing::span("layout", "list_markers.OutsideMarkerInlineOffset");
     debug_assert!(object.IsLayoutOutsideListMarker());
     let marker = unsafe { &*(object as *const LayoutObject).cast::<LayoutOutsideListMarker>() };
     let list_item = marker.Marker().ListItem(marker);
@@ -190,6 +190,23 @@ impl IListLayoutEngine for ListLayoutEngine {
     }
     fn OutsideMarkerInlineOffset(&self, object: &LayoutObject, width: LayoutUnit) -> LayoutUnit {
         OutsideMarkerInlineOffset(object, width)
+    }
+    fn OutsideMarkerBaseline(
+        &self,
+        direction: foundation::WritingDirectionMode,
+        content: &layout_base::physical_fragment::PhysicalFragment,
+    ) -> Option<LayoutUnit> {
+        crate::placement::ContentAlignmentBaseline(direction, content)
+    }
+    fn PositionOutsideMarker(
+        &self,
+        marker: &LayoutObject,
+        result: &layout_base::layout_result::LayoutResult,
+        builder: &mut layout_base::box_fragment_builder::BoxFragmentBuilder,
+        placement: OutsideMarkerPlacement<'_>,
+    ) {
+        let _trace = browser_tracing::span("layout", "list_markers.PositionOutsideMarker");
+        crate::placement::Position(marker, result, builder, placement);
     }
     fn ListItemValue(&self, object: &LayoutObject) -> Option<i32> {
         // core/editing/commands/break_blockquote_command.cc:51-62.

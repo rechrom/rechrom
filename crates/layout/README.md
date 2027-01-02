@@ -435,7 +435,8 @@ frame can run `Layout()`. Writes by the paint lifecycle use
   boxes for Block and Inline. Its optional [shape engine](floats/shape_outside/src/lib.rs)
   computes CSS exclusion contours.
 - [List markers](list_markers/src/lib.rs) supplies item and marker objects,
-  symbol geometry and editing ordinals to the host's Block and Inline engines.
+  symbol geometry and editing ordinals to the host. Block and Multicol
+  use the selected service for outside marker alignment and placement.
 - [Replaced](replaced_layout/src/lib.rs) supplies the algorithm, box creation
   and resource handling for images and media.
 - [Table](table/table_layout/src/lib.rs) supplies the table algorithm and its
@@ -548,10 +549,10 @@ frame can run `Layout()`. Writes by the paint lifecycle use
   retain block-algorithm sampling frames rather than LayoutBlock self time.
   Column-spanner traversal state and block-level list-marker placement state are
   physically owned by `column_spanner_path.rs` and
-  `unpositioned_list_marker_interface.rs`. Marker layout, fragment insertion, and
-  float-intrusion computation retain separate block sampling frames; marker
-  content creation and symbol measurement remain attributable to
-  `list_markers`. The list service returns the symbol rectangle through
+  `unpositioned_list_marker.rs`. Marker layout uses the installed atomic
+  inline path. Alignment, float avoidance, fragment insertion, content
+  creation and symbol measurement belong to `list_markers`.
+  The list service returns the symbol rectangle through
   the resident text fragment so Paint can draw it in fragment coordinates.
   Line-clamp state, ancestor-chain resolution, and final clamped block-size
   calculation are physically owned by
@@ -1214,7 +1215,7 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 | `algorithms.paged` | `IPagedLayoutEngine` | Page sequence, named retries and extra pages for positioning |
 | `PagedLayoutEngine::new(container, area)` | `Box<PageContainerAlgorithm>`, `Box<BlockAlgorithm>` | Page geometry and wrapping, document flow inside one area |
 | `objects.forms` | `IFormLayoutEngine` | Text control construction, editor operations and intrinsic control sizes |
-| `objects.list` | `IListLayoutEngine` | List objects, markers and ordinals |
+| `objects.list` | `IListLayoutEngine` | List objects, marker placement in blocks and columns, and ordinals |
 | `objects.svg` | `ISvgLayoutEngine` | Construct SVG objects, lay out SVG roots and text, lend geometry and resolve resources |
 | `objects.floats` | `IFloatPlacementEngine` | Compute a margin-box width, place the float and add its exclusion |
 | `FloatPlacementEngine::new(shapes)` | `IShapeOutsideEngine` | Placement handles `UpdateShape` and `CreateShape` with the same selected child |
@@ -2002,6 +2003,15 @@ let engine = LayoutEngine::new(&registry);
 `RegisterList` installs one `IListLayoutEngine` in `registry.objects.list`.
 It creates both kinds of list item and marker, formats default marker text
 and computes symbol width, outside offset and the painted symbol rectangle.
+Implement `OutsideMarkerBaseline` and `PositionOutsideMarker` for both
+ordinary and multicol list items. The first returns `None` while a line or
+box has no usable baseline. The second receives the atomic marker result
+and a borrowed `layout::registry::OutsideMarkerPlacement`. The `Aligned`
+case can adjust the content offset. The `WithoutLineBoxes` case can grow
+the intrinsic block size. A host decorator can forward either operation
+to `ListLayoutEngine`. See the [outside marker tests](../browser/browser/src/page/layout_output_tests/layout_packages/list.rs)
+and [the execution order](../../docs/logs/architecture/layout-lists.md#outside-marker-placement).
+
 Implementations handle both item classes through `StyleDidChange`, including
 their base style update. A retained list or item receives attribute changes
 through `UpdateFromElement`. Each item owns its ordinal. The default marker

@@ -3,7 +3,10 @@
 use layout::lifecycle::PaintInputScope as _;
 use super::*;
 use foundation::AtomicString;
-use layout::registry::{IListLayoutEngine, ListLayoutEngine, StyleChangeContext, StyleDifference};
+use layout::registry::{
+    BoxFragmentBuilder, IListLayoutEngine, ListLayoutEngine, OutsideMarkerPlacement,
+    PhysicalFragment, StyleChangeContext, StyleDifference,
+};
 use std::sync::atomic::Ordering::Relaxed;
 
 #[derive(Default)]
@@ -17,6 +20,8 @@ struct Markers {
     updates: AtomicUsize,
     symbols: AtomicUsize,
     outside: AtomicUsize,
+    placements: std::sync::Mutex<Vec<bool>>,
+    shift: AtomicUsize,
     ordinals: AtomicUsize,
 }
 
@@ -98,6 +103,25 @@ impl IListLayoutEngine for Markers {
     fn OutsideMarkerInlineOffset(&self, marker: &LayoutObject, width: LayoutUnit) -> LayoutUnit {
         self.outside.fetch_add(1, Relaxed);
         ListLayoutEngine.OutsideMarkerInlineOffset(marker, width)
+    }
+    fn OutsideMarkerBaseline(
+        &self,
+        direction: foundation::WritingDirectionMode,
+        content: &PhysicalFragment,
+    ) -> Option<LayoutUnit> {
+        ListLayoutEngine.OutsideMarkerBaseline(direction, content)
+            .map(|value| value + LayoutUnit::from_signed(self.shift.load(Relaxed) as i32))
+    }
+    fn PositionOutsideMarker(
+        &self,
+        marker: &LayoutObject,
+        result: &LayoutResult,
+        builder: &mut BoxFragmentBuilder,
+        placement: OutsideMarkerPlacement<'_>,
+    ) {
+        let aligned = matches!(placement, OutsideMarkerPlacement::Aligned { .. });
+        self.placements.lock().unwrap().push(aligned);
+        ListLayoutEngine.PositionOutsideMarker(marker, result, builder, placement);
     }
     fn ListItemValue(&self, item: &LayoutObject) -> Option<i32> {
         self.ordinals.fetch_add(1, Relaxed);
@@ -429,5 +453,117 @@ fn generated_counters_start_in_the_declaring_tree_after_collection() {
         }).unwrap();
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
         assert_eq!(generated_counter_text(&page), "BY");
+    });
+}
+
+fn marker_page(context: &crate::BrowserContext, list: &Arc<Markers>) -> Page {
+    let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+        list: Some(list.clone()),
+        ..Default::default()
+    });
+    let mut rendering = styled_engines();
+    rendering
+        .initial
+        .SetTestLayout(crate::layout_instances(registry, Default::default()));
+    Page::new(PageConfig::new(context, 320., 200., rendering)).unwrap()
+}
+
+fn outside_marker_tops(page: &Page) -> Vec<i32> {
+    let doc = page.MainDocument();
+    let layout = doc.Layout().borrow();
+    layout
+        .WithPaintInput(|result| {
+            let mut walk = vec![(result.FragmentCursor(), LayoutUnit::default())];
+            let mut tops = Vec::new();
+            while let Some((cursor, origin)) = walk.pop() {
+                let top = origin + cursor.Offset().top;
+                if unsafe { cursor.GetLayoutObject().as_ref() }
+                    .is_some_and(LayoutObject::IsLayoutOutsideListMarker)
+                {
+                    tops.push(top.RawValue());
+                } else {
+                    walk.extend(cursor.Children().map(|child| (child, top)));
+                }
+            }
+            tops
+        })
+        .unwrap()
+}
+
+#[test]
+fn multicol_list_item_uses_the_selected_marker_once_across_columns_and_spanners() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let list = Arc::new(Markers::default());
+        let mut page = marker_page(&context, &list);
+        for (content, aligned) in [
+            ("<div><span></span></div>", true),
+            ("<div style='column-span:all;margin-top:9px'><span></span></div>", true),
+            ("<div style='height:5px'></div><div style='break-before:column'><span></span></div>", false),
+            ("", false),
+        ] {
+            let mut tops = Vec::new();
+            for shift in [0, 3] {
+                list.shift.store(shift, Relaxed);
+                list.placements.lock().unwrap().clear();
+                page.ParseDocumentSource(&format!(
+                    "<!doctype html><style>body{{margin:0}}li{{margin-left:50px;width:210px;column-count:2;column-gap:10px;font:16px/24px sans-serif;list-style:disc outside}}span{{display:inline-block;width:20px;height:13px}}</style><li id=item>{content}</li>"
+                )).unwrap();
+                page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+                assert_eq!(*list.placements.lock().unwrap(), [aligned], "{content}");
+                let markers = outside_marker_tops(&page);
+                assert_eq!(markers.len(), 1, "{content}");
+                tops.push(markers[0]);
+                page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+                assert_eq!(*list.placements.lock().unwrap(), [aligned], "{content}");
+            }
+            let expected = if aligned { LayoutUnit::from_signed(3).RawValue() } else { 0 };
+            assert_eq!(tops[1] - tops[0], expected, "{content}");
+        }
+        drop(page);
+        assert_eq!(Arc::strong_count(&list), 1);
+    });
+}
+
+#[test]
+fn rtl_disc_remains_one_symbol_after_shaping_and_column_continuation() {
+    use layout::result::FragmentCursor;
+
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let list = Arc::new(Markers::default());
+        let mut page = marker_page(&context, &list);
+        for columns in ["", "column-count:2;column-gap:10px;"] {
+            page.ParseDocumentSource(&format!(
+                "<!doctype html><style>body{{margin:0;columns:2;column-gap:0;height:90px;column-fill:auto}}
+                li{{direction:rtl;list-style:disc outside;width:210px;font:16px/24px sans-serif;{columns}}}
+                span{{display:inline-block;width:20px;height:13px}}</style><li id=item>{}</li>",
+                "<div><span></span></div>".repeat(12)
+            )).unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(outside_marker_tops(&page), [0]);
+            let doc = page.MainDocument();
+            let layout = doc.Layout().borrow();
+            let runs = layout
+                .WithPaintInput(|result| {
+                    let mut walk = vec![result.FragmentCursor()];
+                    let mut runs = Vec::new();
+                    while let Some(cursor) = walk.pop() {
+                        if let FragmentCursor::Inline { item, items, .. } = cursor {
+                            if item.IsText() {
+                                runs.push((
+                                    item.Text(items).ToString().Utf8(),
+                                    cursor.Size().width,
+                                ));
+                            }
+                        }
+                        walk.extend(cursor.Children());
+                    }
+                    runs
+                })
+                .unwrap();
+            // This service requests a 13px glyph. The suffix shares its run.
+            assert_eq!(runs, [("• ".to_string(), LayoutUnit::from_signed(13))]);
+        }
     });
 }

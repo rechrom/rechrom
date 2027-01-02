@@ -4,7 +4,6 @@
 
 mod algorithm;
 mod inline;
-mod marker;
 mod positioning;
 
 #[cfg(feature = "block_only_host")]

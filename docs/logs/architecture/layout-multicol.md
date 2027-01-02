@@ -20,10 +20,11 @@ The comparison revision is `ad7ac9b1e`.
 | Format one column | Local concrete calls during distribution | [multicol/column_content/src/lib.rs](../../../crates/layout/multicol/column_content/src/lib.rs) measures the anonymous block and sets the fragment type for layout |
 | Recheck span eligibility | Separate hard-coded object | [spanners.rs](../../../crates/layout/multicol/multicol_layout/src/spanners.rs) uses the changed box and live descendants |
 | Retain break data | `multicol_break_token_data.rs` | Private `multicol_layout/src/token.rs` retains the translated data definition for row continuation |
+| Place an outside marker | An item that established a multicol context raised `UnsupportedLayout` | The first column of an accepted line or a spanner can supply the baseline. The [selected list service](layout-lists.md#outside-marker-placement) attaches the marker. |
 | Align completed content | Block's `block_layout_utils.rs` | [layout_alignment_utils.rs](../../../crates/layout/layout_base/src/internal/layout_alignment_utils.rs) supplies the shared calculation to Block and multicol |
 
 `multicol/` is a grouping directory. The package chain is
-`layout → multicol_layout → column_content → layout_algo_block`.
+`layout → multicol_layout → column_content → block_flow`.
 Both new packages use `layout_base`. The facade re-exports the default
 column implementation through its parent. The parent validates the
 child's trace owner and optional root name at construction. The

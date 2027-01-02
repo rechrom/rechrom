@@ -35,7 +35,8 @@ use layout_base::{
         layout_algorithm_set::{BlockAlgorithm, BlockLayoutParams, BlockMeasureParams},
         layout_alignment_utils::AlignBlockContent,
         layout_input_node::MinMaxSizesFloatInput,
-        layout_object_factory_set::ColumnBalancing,
+        layout_object_factory_set::{ColumnBalancing, OutsideMarkerPlacement},
+        unpositioned_list_marker::UnpositionedListMarker,
         length_utils::{
             CalculateInitialFragmentGeometry, ClampIntrinsicBlockSize, ComputeBlockSizeForFragment,
             ComputeMarginsForInlineSize, ComputeMinAndMaxContentContribution,
@@ -156,6 +157,14 @@ impl RelayoutAlgorithm<BlockNode> for ColumnLayoutAlgorithm<'_> {
 impl<'a> ColumnLayoutAlgorithm<'a> {
     pub fn new(params: &LayoutAlgorithmParams, content: &'a BlockAlgorithm) -> Self {
         let mut base = LayoutAlgorithm::from_params(params);
+        // Blink column_layout_algorithm.cc:254-259. The list item owns
+        // the marker across all its anonymous columns.
+        if let Some(marker) = UnpositionedListMarker::ForListItem(
+            &params.node,
+            unsafe { params.break_token.as_ref() },
+        ) {
+            base.container_builder_.SetUnpositionedListMarker(&marker);
+        }
         base.container_builder_.SetInitialTextBoxTrim();
         Self {
             content,
@@ -174,14 +183,6 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
         }
         if self.GetConstraintSpace().IsTableCell() {
             unsupported("multicol: table-cell finalization is not translated");
-        }
-        if !self
-            .Node()
-            .ListMarkerBlockNodeIfListItem()
-            .GetLayoutBox()
-            .is_null()
-        {
-            unsupported("multicol: container list-marker placement is not translated");
         }
     }
 
@@ -216,7 +217,7 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
         }
         let end = geometry.EndOffset(flow.offset);
         let unconstrained = end + self.BorderScrollbarPadding().block_end;
-        let intrinsic = ClampIntrinsicBlockSize(
+        let mut intrinsic = ClampIntrinsicBlockSize(
             self.GetConstraintSpace(),
             self.Node(),
             self.GetBreakToken(),
@@ -235,6 +236,7 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
         self.container_builder_
             .SetFragmentsTotalBlockSize(block_size);
         self.container_builder_.SetIntrinsicBlockSize(intrinsic);
+        self.PositionAnyUnclaimedListMarker(&mut intrinsic);
         // column_layout_algorithm.cc:388-405. The outermost context
         // places positioned descendants after all fragments are known.
         if InvolvedInBlockFragmentationForBuilder(&self.container_builder_) {
@@ -476,6 +478,7 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
         self.container_builder_
             .AddResult(result, position, None, None, std::ptr::null());
         self.PropagateBaselineFromChild(fragment, block_offset);
+        self.AttemptToPositionListMarker(fragment, block_offset);
         flow.margins = MarginStrut::default();
         flow.margins.Append(&margins.block_end, false);
         // column_layout_algorithm.cc:1435-1443.
@@ -788,6 +791,12 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
         let empty = size.block_size == LayoutUnit::default()
             && columns.len() == 1
             && (fragment.Children().is_empty() || last.IsEmptySpannerParent());
+        // Blink column_layout_algorithm.cc:1233-1242. Only the first
+        // column of a committed, non-empty line can claim the marker.
+        if !empty && self.container_builder_.GetUnpositionedListMarker().is_present() {
+            let first = unsafe { &*columns[0].result.Get() }.GetPhysicalFragment();
+            self.AttemptToPositionListMarker(first, line_offset);
+        }
         let spanner = unsafe { last.GetColumnSpannerPath().as_ref() }.map(|mut path| {
             // column_layout_algorithm.cc:224-229. The leaf is the actual
             // spanner, even when several ordinary blocks enclose it.
@@ -806,6 +815,45 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
             spanner,
             continuation: fragment.GetBreakToken(),
         })
+    }
+
+    // Blink column_layout_algorithm.cc:1448-1474. A taller marker
+    // adjusts only this local copy of the accepted column or spanner offset.
+    fn AttemptToPositionListMarker(
+        &mut self,
+        child: &layout_base::physical_fragment::PhysicalFragment,
+        mut block_offset: LayoutUnit,
+    ) {
+        let marker = self.container_builder_.GetUnpositionedListMarker();
+        if !marker.is_present() {
+            return;
+        }
+        let marker = marker.clone();
+        let space = self.GetConstraintSpace();
+        let Some(content_baseline) = marker.ContentAlignmentBaseline(space, child) else {
+            return;
+        };
+        let result = marker.Layout(space, self.container_builder_.Style());
+        marker.Position(result, &mut self.container_builder_, OutsideMarkerPlacement::Aligned {
+            content_baseline,
+            block_offset: &mut block_offset,
+        });
+        self.container_builder_.ClearUnpositionedListMarker();
+    }
+
+    // Blink column_layout_algorithm.cc:1476-1493. A list item without
+    // a usable baseline can still grow to contain its marker.
+    fn PositionAnyUnclaimedListMarker(&mut self, intrinsic_block_size: &mut LayoutUnit) {
+        let marker = self.container_builder_.GetUnpositionedListMarker();
+        if !self.Node().IsListItem() || !marker.is_present() {
+            return;
+        }
+        let marker = marker.clone();
+        let result = marker.Layout(self.GetConstraintSpace(), self.Style());
+        marker.Position(result, &mut self.container_builder_, OutsideMarkerPlacement::WithoutLineBoxes {
+            intrinsic_block_size,
+        });
+        self.container_builder_.ClearUnpositionedListMarker();
     }
 
     // column_layout_algorithm.cc:1178-1186. Only a subsequent balancing
