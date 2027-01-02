@@ -10969,17 +10969,18 @@ impl PersistentDocument {
             }
         }
     }
-    // ElementStyleResources needs the status, metadata and retained content
+    // ElementStyleResources needs the status, metadata and frame sizing
     // from the same request. Look up the URL once, including failed requests.
     pub(crate) fn StyleImageFor(&self, source: &str) -> crate::style_document::StyleImageResource<'_> {
         use crate::style_document::StyleImageResource;
         match self.image_resources.get(source) {
             None => StyleImageResource::Missing,
-            Some(ImageResourceState::Pending(owner)) => StyleImageResource::Pending(owner),
-            Some(ImageResourceState::Failed(owner)) => StyleImageResource::Failed(owner),
+            Some(ImageResourceState::Pending(owner)) => StyleImageResource::Pending(owner.RequestId()),
+            Some(ImageResourceState::Failed(owner)) => StyleImageResource::Failed(owner.RequestId()),
             Some(ImageResourceState::Loaded(metadata, owner)) => StyleImageResource::Loaded {
                 metadata,
-                content: owner,
+                request: owner.RequestId(),
+                frame: owner.StyleFrame(),
                 is_document: self.ImageResourceIsDocument(metadata.id),
             },
         }

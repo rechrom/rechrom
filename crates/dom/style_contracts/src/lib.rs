@@ -11,6 +11,6 @@ pub mod style_document;
 pub mod style_state;
 pub mod values;
 
-pub use image_resource::ImageResourceMetadata;
+pub use image_values::ImageResourceMetadata;
 pub use node_handle::{Element, Node};
 pub use values::{DOMAutofillState, DOMInputType, DOMNamespace, DOMNodeType, UserInteractionState};

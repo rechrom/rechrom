@@ -168,6 +168,23 @@ impl NodeContext {
         Self::new(self.document.clone(), editing, native_paths)
     }
 
+    /// A resource ID is scoped to a document. Use its borrowed CSS source as
+    /// the document map key, then verify both identities so an old style
+    /// cannot select a retry at the same URL. Release the document borrow
+    /// before any bitmap provider runs.
+    pub fn ImageForRequest(
+        &self,
+        source: &str,
+        request: image_resource::ImageRequestId,
+        resource_id: u64,
+    ) -> Option<Rc<dyn image_resource::ImageResourceContentLease>> {
+        let content = self.document.borrow().GetDocument().ImageResourceContentFor(source)?;
+        if content.RequestId() != request || content.Metadata()?.id != resource_id {
+            return None;
+        }
+        Some(content)
+    }
+
     // Identity and owners.
     /// node->GetDocument() == this Document.
     pub fn Owns(&self, node: dom::Node) -> bool {
@@ -765,5 +782,39 @@ impl Scrollbar {
     /// the concrete Scrollbar.
     pub fn NativeScrollbarOwner(&self) -> Option<&Persistent<::layout::object::Scrollbar>> {
         Some(&self.0)
+    }
+}
+
+#[cfg(test)]
+mod image_request_tests {
+    use super::*;
+
+    #[test]
+    fn cursor_lookup_rejects_a_replacement_at_the_same_url() {
+        let _heap = foundation::LayoutHeapScope::new();
+        let owner = Rc::new(RefCell::new(dom::DOM::new()));
+        let context = NodeContext::new(owner.clone(), None, None);
+        let url = "https://example.org/icon.cur";
+        let publish = || {
+            let mut owner = owner.borrow_mut();
+            let doc = owner.GetDocumentMut();
+            doc.SetImageResource(url.into(), dom::ImageResourceMetadata {
+                id: 17,
+                ..Default::default()
+            });
+            doc.ImageResourceContentFor(url).unwrap()
+        };
+        let first = publish();
+        let request = first.RequestId();
+        let lease = context.ImageForRequest(url, request, 17).unwrap();
+        assert!(lease.ImageSnapshot().is_none());
+        let frame = Arc::new(image_resource::PaintImage { id: 17, ..Default::default() });
+        first.SetImageSnapshot(frame.clone());
+        assert!(Arc::ptr_eq(&lease.ImageSnapshot().unwrap(), &frame));
+        assert!(context.ImageForRequest(url, request, 18).is_none());
+        let next = publish();
+        assert_ne!(request, next.RequestId());
+        assert!(context.ImageForRequest(url, request, 17).is_none());
+        assert!(context.ImageForRequest(url, next.RequestId(), 17).is_some());
     }
 }

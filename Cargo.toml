@@ -255,6 +255,7 @@ members = [
     "crates/script/script_runner",
     "crates/browser/document_resources",
     "crates/base/image_resource",
+    "crates/base/image_resource/image_values",
     "crates/browser/document_image",
     "crates/graphics/canvas/canvas",
     "crates/graphics/canvas/canvas_resource",

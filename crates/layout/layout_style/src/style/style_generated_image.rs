@@ -100,7 +100,6 @@ static GENERATED_VTABLE: StyleImageVTable = StyleImageVTable {
     // cpp: core/style/style_generated_image.cc:117-120 and
     // core/css/css_gradient_value.cc:922-933.
     KnownToBeOpaque: |base, style| generated(base).generator().KnownToBeOpaque(style),
-    CachedImage: StyleImageDefaultCachedImage,
     DependsOnCurrentColor: |base| generated(base).generator().IsUsingCurrentColor(),
     IsLoadedAfterMouseover: StyleImageDefaultIsLoadedAfterMouseover,
     Trace: |base, visitor| generated(base).Trace(visitor),

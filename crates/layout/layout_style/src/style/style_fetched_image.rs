@@ -15,6 +15,14 @@ use crate::css::{css_image_value::CSSImageValue, css_url_data::CSSUrlData};
 use foundation::{ RespectImageOrientationEnum, ScopedRefPtr, Traceable, Visitor};
 use gfx::SizeF;
 
+/// Facts from one immutable frame. Pixel ownership stays with the producer.
+/// A document image can have no dimensions yet still publish an aspect ratio.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StyleImageFrame {
+    pub revision: u64,
+    pub natural_sizing: Option<image_values::ImageNaturalSizing>,
+}
+
 // cpp: core/style/style_fetched_image.h:42-110
 #[repr(C)]
 pub struct StyleFetchedImage {
@@ -26,10 +34,12 @@ pub struct StyleFetchedImage {
     resource_resolution_scale: f32,
     override_image_resolution: f32,
     is_document_image: bool,
-    orientation: image_resource::ImageOrientation,
+    orientation: image_values::ImageOrientation,
     is_cors_same_origin: bool,
     known_to_be_opaque: bool,
-    cached_image: Option<Box<super::forward::ImageResourceContent>>,
+    request: Option<image_values::ImageRequestId>,
+    frame_revision: Option<u64>,
+    document_sizing: Option<Box<image_values::ImageNaturalSizing>>,
 }
 
 impl StyleFetchedImage {
@@ -40,7 +50,7 @@ impl StyleFetchedImage {
         resource_resolution_scale: f32,
         override_image_resolution: f32,
         is_document_image: bool,
-        orientation: image_resource::ImageOrientation,
+        orientation: image_values::ImageOrientation,
         is_cors_same_origin: bool,
         error_occurred: bool,
         known_to_be_opaque: bool,
@@ -71,19 +81,26 @@ impl StyleFetchedImage {
             orientation,
             is_cors_same_origin,
             known_to_be_opaque,
-            cached_image: None,
+            request: None,
+            frame_revision: None,
+            document_sizing: None,
         }
     }
 
-    /// Source StyleFetchedImage's ImageResourceContent member. The resource
-    /// owner publishes actual image content; metadata alone stays non-drawable.
-    pub fn SetResourceContent(
+    /// Bind immutable facts before publishing the computed value. Consumers
+    /// select the current frame by request and resource identity at use time.
+    pub fn SetResourceFacts(
         &mut self,
-        resource: std::rc::Rc<dyn image_resource::ImageResourceContentLease>,
+        request: image_values::ImageRequestId,
+        frame: Option<StyleImageFrame>,
     ) {
-        self.cached_image = resource
-            .ImageSnapshot()
-            .map(|image| Box::new(super::forward::ImageResourceContent { resource, image }));
+        self.request = Some(request);
+        self.frame_revision = frame.map(|f| f.revision);
+        self.document_sizing = frame.and_then(|f| f.natural_sizing).map(Box::new);
+    }
+
+    pub fn RequestId(&self) -> Option<image_values::ImageRequestId> {
+        self.request
     }
 
     pub fn StyleImage(&self) -> &StyleImage {
@@ -139,7 +156,7 @@ impl StyleFetchedImage {
         }
     }
 
-    pub fn Orientation(&self) -> image_resource::ImageOrientation {
+    pub fn Orientation(&self) -> image_values::ImageOrientation {
         self.orientation
     }
 
@@ -148,13 +165,11 @@ impl StyleFetchedImage {
     /// 187-193): the natural sizing the SVG image's resource owner published
     /// with its content. `None` for a bitmap image or before the content is
     /// available.
-    pub fn DocumentNaturalSizing(&self) -> Option<image_resource::ImageNaturalSizing> {
+    pub fn DocumentNaturalSizing(&self) -> Option<image_values::ImageNaturalSizing> {
         if !self.is_document_image {
             return None;
         }
-        self.cached_image
-            .as_ref()
-            .and_then(|content| content.image.DocumentNaturalSizing())
+        self.document_sizing.as_deref().copied()
     }
 
     // cpp: core/style/style_fetched_image.cc:123-129, 141-160, 163-182.
@@ -215,7 +230,7 @@ fn image_size(
 // the ratio) zoomed by the multiplier after ApplyImageResolution.
 fn svg_natural_sizing_info(
     image: &StyleFetchedImage,
-    svg: image_resource::ImageNaturalSizing,
+    svg: image_values::ImageNaturalSizing,
     multiplier: f32,
 ) -> NaturalSizingInfo {
     let scale = f64::from(multiplier / image.AppliedResolutionScale());
@@ -237,7 +252,7 @@ fn svg_natural_sizing_info(
 // object size, then zoomed.
 fn svg_image_size(
     image: &StyleFetchedImage,
-    svg: image_resource::ImageNaturalSizing,
+    svg: image_values::ImageNaturalSizing,
     multiplier: f32,
     default_object_size: &SizeF,
 ) -> SizeF {
@@ -322,14 +337,6 @@ static FETCHED_VTABLE: StyleImageVTable = StyleImageVTable {
     // cpp: core/style/style_fetched_image.cc:248-251. The resource owner
     // publishes Image::IsOpaque when it commits decoded pixels.
     KnownToBeOpaque: |base, _| fetched(base).known_to_be_opaque,
-    CachedImage: |base| {
-        fetched(base)
-            .cached_image
-            .as_deref()
-            .map_or(std::ptr::null_mut(), |content| {
-                content as *const _ as *mut _
-            })
-    },
     DependsOnCurrentColor: StyleImageDefaultDependsOnCurrentColor,
     IsLoadedAfterMouseover: StyleImageDefaultIsLoadedAfterMouseover,
     Trace: |base, visitor| fetched(base).Trace(visitor),
@@ -359,11 +366,9 @@ static FETCHED_VTABLE: StyleImageVTable = StyleImageVTable {
                 && this.orientation == other.orientation
                 && this.is_cors_same_origin == other.is_cors_same_origin
                 && this.known_to_be_opaque == other.known_to_be_opaque
-                && match (&this.cached_image, &other.cached_image) {
-                    (Some(a), Some(b)) => std::sync::Arc::ptr_eq(&a.image, &b.image),
-                    (None, None) => true,
-                    _ => false,
-                }
+                && this.request == other.request
+                && this.frame_revision == other.frame_revision
+                && this.document_sizing == other.document_sizing
         })
     },
 };
@@ -371,6 +376,39 @@ static FETCHED_VTABLE: StyleImageVTable = StyleImageVTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn style_image_identity_tracks_request_revision_and_svg_sizing() {
+        let _heap = foundation::LayoutHeapScope::new();
+        let make = |request, revision, ratio| {
+            let mut image = StyleFetchedImage::new(
+                CSSUrlData::unresolved(foundation::String::from("icon.svg")),
+                17, Some(SizeF::new(300.0, 150.0)), 1.0, 0.0, true,
+                image_values::ImageOrientation::kDefault, true, false, false,
+            );
+            image.SetResourceFacts(
+                image_values::ImageRequestId(std::num::NonZeroU64::new(request).unwrap()),
+                Some(StyleImageFrame {
+                    revision,
+                    natural_sizing: Some(image_values::ImageNaturalSizing {
+                        aspect_ratio: Some((ratio, 1.0)),
+                        ..Default::default()
+                    }),
+                }),
+            );
+            image
+        };
+        let first = make(1, 0, 2.0);
+        assert!(first.StyleImage() == make(1, 0, 2.0).StyleImage());
+        assert!(first.StyleImage() != make(2, 0, 2.0).StyleImage());
+        assert!(first.StyleImage() != make(1, 1, 2.0).StyleImage());
+        assert!(first.StyleImage() != make(1, 0, 1.0).StyleImage());
+        let size = first.StyleImage().ImageSize(
+            1.0, &SizeF::new(80.0, 80.0),
+            RespectImageOrientationEnum::kRespectImageOrientation,
+        );
+        assert_eq!((size.width(), size.height()), (80.0, 40.0));
+    }
 
     #[test]
     fn fetched_css_value_is_a_url_image() {
@@ -384,7 +422,7 @@ mod tests {
             1.0,
             0.0,
             true,
-            image_resource::ImageOrientation::kDefault,
+            image_values::ImageOrientation::kDefault,
             true,
             false,
             false,
@@ -426,7 +464,7 @@ mod tests {
                 1.0,
                 0.0,
                 true,
-                image_resource::ImageOrientation::kDefault,
+                image_values::ImageOrientation::kDefault,
                 true,
                 false,
                 false,
@@ -466,7 +504,7 @@ mod tests {
                 1.0,
                 0.0,
                 true,
-                image_resource::ImageOrientation::kDefault,
+                image_values::ImageOrientation::kDefault,
                 true,
                 false,
                 false,
@@ -516,7 +554,7 @@ mod tests {
                 1.0,
                 0.0,
                 false,
-                image_resource::ImageOrientation::kDefault,
+                image_values::ImageOrientation::kDefault,
                 true,
                 failed,
                 false,
@@ -567,7 +605,7 @@ mod tests {
             1.0,
             0.0,
             false,
-            image_resource::ImageOrientation::kDefault,
+            image_values::ImageOrientation::kDefault,
             true,
             false,
             false,
@@ -579,7 +617,7 @@ mod tests {
             1.0,
             2.0,
             false,
-            image_resource::ImageOrientation::kRotate90,
+            image_values::ImageOrientation::kRotate90,
             false,
             false,
             true,
@@ -618,7 +656,7 @@ mod tests {
             1.0,
             2.0,
             true,
-            image_resource::ImageOrientation::kDefault,
+            image_values::ImageOrientation::kDefault,
             true,
             false,
             false,

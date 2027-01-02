@@ -170,9 +170,13 @@ The browser uses its existing tree-scope index.
 counter. Its `CreateExecutionContext` binds a parser to the document lifetime.
 Only the document can end that lifetime.
 
-`Query(index).Image(url)` borrows request identity and metadata in one lookup.
-A fetched image calls `IStyleImageContent::Retain()` once to keep the same
-request through the read-only `ImageResourceContentLease` interface.
+`Query(index).Image(url)` returns the request ID and borrows resource metadata
+in one lookup. The dependency-free `image_values` package defines the shared
+metadata, orientation and natural sizing. Computed styles retain request and
+resource IDs, revision and sizing. The document owns the drawable frame.
+Paint resolves resource IDs through its catalog. Cursor selection checks the
+request and resource IDs against the hit document before acquiring a frame.
+A retry at the same URL cannot supply content to the previous request.
 `Resources()` reads the node’s SVG lengths.
 Scrollbar matching records font dependencies through the document after
 releasing the node borrow. Style computes image fallback adjustments and

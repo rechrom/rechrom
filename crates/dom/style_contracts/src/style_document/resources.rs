@@ -1,33 +1,27 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-//! Inputs for CSSOM context creation and ElementStyleResources. Borrowing
-//! a resource does not retain it. Only a fetched style image keeps its owner.
-use crate::ImageResourceMetadata;
+//! Inputs for CSSOM context creation and ElementStyleResources.
+//! The document owns live requests and frames throughout style resolution.
 use foundation::url_provider::IURLProvider;
 use memory_allocator::MemoryAllocator;
 use std::rc::Rc;
 
-/// Borrow a request during lookup. Only a fetched image retains the read-only
-/// lease. The document keeps all producer operations on its own resource.
-pub trait IStyleImageContent {
-    fn Retain(&self) -> Rc<dyn image_resource::ImageResourceContentLease>;
-}
+pub use image_values::{ImageNaturalSizing, ImageOrientation, ImageRequestId, ImageResourceMetadata};
 
-impl<T: image_resource::ImageResourceContentLease + 'static> IStyleImageContent for Rc<T> {
-    fn Retain(&self) -> Rc<dyn image_resource::ImageResourceContentLease> {
-        self.clone()
-    }
-}
-
+/// The node query borrows the canonical metadata. Neither the live request
+/// nor its drawable frame crosses the style boundary.
 pub enum StyleImageResource<'a> {
     Missing,
-    Pending(&'a dyn IStyleImageContent),
-    Failed(&'a dyn IStyleImageContent),
+    Pending(ImageRequestId),
+    Failed(ImageRequestId),
     Loaded {
         metadata: &'a ImageResourceMetadata,
-        content: &'a dyn IStyleImageContent,
+        request: ImageRequestId,
         is_document: bool,
+        frame: Option<StyleImageFrame>,
     },
 }
+
+pub use layout_style::style::style_fetched_image::StyleImageFrame;
 
 pub struct StyleCacheAllocators {
     pub selectors: MemoryAllocator,

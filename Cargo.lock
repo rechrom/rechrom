@@ -3558,6 +3558,7 @@ dependencies = [
 name = "image_resource"
 version = "0.0.1"
 dependencies = [
+ "image_values",
  "memory_allocator",
 ]
 
@@ -3569,6 +3570,10 @@ dependencies = [
  "raster_contracts",
  "skia",
 ]
+
+[[package]]
+name = "image_values"
+version = "0.0.1"
 
 [[package]]
 name = "indexed_db"
@@ -4750,7 +4755,7 @@ dependencies = [
  "font_contracts",
  "foundation",
  "gfx",
- "image_resource",
+ "image_values",
  "layout_geometry",
  "style_values",
  "text_properties",
@@ -8179,7 +8184,7 @@ version = "0.0.1"
 dependencies = [
  "cssom",
  "foundation",
- "image_resource",
+ "image_values",
  "layout_style",
  "memory_allocator",
  "style_parser",

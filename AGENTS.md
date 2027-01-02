@@ -66,7 +66,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 
 | Folder | Packages |
 |---|---|
-| `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `trace_event`, `browser_tracing`, `memory_allocator`, `discardable_memory`, `executor`, `skia`, `icu/{icu_text,icu_break,icu_bidi,text_codec,icu}`, `image_resource`, `navigation_values`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
+| `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `trace_event`, `browser_tracing`, `memory_allocator`, `discardable_memory`, `executor`, `skia`, `icu/{icu_text,icu_break,icu_bidi,text_codec,icu}`, `image_resource` (including `image_values`), `navigation_values`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
 | `loader/` | `loader`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `dom_parser`, `html`, `html_scanner`, `tokenizer`, `html_input`, `html_tokens`, `xml_parser`, `resources`, `resource_load`, `document_fetch`, `fetcher`, `url_loader`, `data_url`, `file_url`, `cors`, `http_client`, `http_exchange`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_contracts`, `decoder`, `bitmap`, `document_images`, `image_codec`, `avif_decoder`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `style_contracts`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
@@ -593,6 +593,8 @@ downcast the parser services, pipeline or executor. The
 parsing, and the `image_decoders` codec root. `tools/crate_ladder`
 (`loader_three_doors`) checks every package under `crates/loader`.
 The value roots `image_resource` and `navigation_values` live in `base/`.
+The `image_resource/image_values` leaf exposes only image metadata,
+orientation, sizing and request identity. It has no engine dependencies.
 The node arena stores immutable navigation metadata and form state contracts.
 `navigation_history` re-exports those values and owns mutable HistoryItems,
 sequences and UUID creation. The DOM facade binds `IDocumentToken::Token` to
@@ -768,7 +770,10 @@ control styles in Style using facts borrowed from the host. Standalone
 hosts can supply `StyleNodeData` without allocating DOM nodes.
 Traverse `ActiveTreeScopes` from the root for connected scopes. Read media
 and fullscreen presence from `DocumentInfo`. Keep image producers private.
-Retain only an `ImageResourceContentLease` when publishing a fetched image.
+Style borrows image metadata and publishes request and resource IDs, frame
+revision and natural sizing. Keep the producer and PaintImage in the
+document. Cursor selection acquires the current frame from the hit document
+after verifying both IDs. Paint reads the existing resource catalog by ID.
 Keep native arena access in the host implementations. Iterate
 `GetDirtyTraverser()` directly for both incremental and full traversal.
 Use `DrainStyleChanges()` for the sparse recalc queue. Leave unvisited

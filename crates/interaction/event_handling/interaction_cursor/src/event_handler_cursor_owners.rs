@@ -26,7 +26,7 @@ use interaction_hit_testing::core::{
 use layout::queries::hit_test::{LayoutBox, LayoutBoxModelObject, LayoutObject};
 use layout_style::style::{
     computed_style::ComputedStyle, cursor_data::CursorData as StyleCursorData,
-    forward::ImageResourceContent, style_image::StyleImage,
+    style_fetched_image::FetchedImage, style_image::StyleImage,
 };
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
@@ -242,22 +242,22 @@ impl CursorNode {
 // scrollbar part, scroll corner) behind their CursorComputedStyle.
 trait CursorStyleOwner {
     fn WithCompiledStyle<T>(&self, read: impl FnOnce(&ComputedStyle) -> T) -> Option<T>;
-    fn ImageGap(&self) -> CursorGap;
+    fn ImageContext(&self) -> &NodeContext;
 }
 impl CursorStyleOwner for CursorNode {
     fn WithCompiledStyle<T>(&self, read: impl FnOnce(&ComputedStyle) -> T) -> Option<T> {
         self.node.WithStyle(read)
     }
-    fn ImageGap(&self) -> CursorGap {
-        self.node.Context().diagnostics.clone()
+    fn ImageContext(&self) -> &NodeContext {
+        self.node.Context()
     }
 }
 impl CursorStyleOwner for CursorPaintLayer {
     fn WithCompiledStyle<T>(&self, read: impl FnOnce(&ComputedStyle) -> T) -> Option<T> {
         self.WithBox(|box_| read(box_.StyleRef()))
     }
-    fn ImageGap(&self) -> CursorGap {
-        self.node.Context().diagnostics.clone()
+    fn ImageContext(&self) -> &NodeContext {
+        self.node.Context()
     }
 }
 // Source event_handler.cc:215-252; custom_scrollbar.cc:426-449. Each
@@ -265,7 +265,7 @@ impl CursorStyleOwner for CursorPaintLayer {
 pub struct CursorScrollbar {
     owner: Persistent<layout::object::Scrollbar>,
     part: Cell<u32>,
-    gap: CursorGap,
+    context: Rc<NodeContext>,
 }
 impl CursorScrollbar {
     fn Native(&self) -> &layout::object::Scrollbar {
@@ -289,16 +289,16 @@ impl CursorStyleOwner for CursorScrollbar {
             .GetScrollbarPartStyleForCursor(self.part.get())
             .map(read)
     }
-    fn ImageGap(&self) -> CursorGap {
-        self.gap.clone()
+    fn ImageContext(&self) -> &NodeContext {
+        &self.context
     }
 }
 impl CursorStyleOwner for CursorScrollableArea {
     fn WithCompiledStyle<T>(&self, read: impl FnOnce(&ComputedStyle) -> T) -> Option<T> {
         self.WithNative(|area| area.ScrollCornerStyle().map(read))?
     }
-    fn ImageGap(&self) -> CursorGap {
-        self.node.Context().diagnostics.clone()
+    fn ImageContext(&self) -> &NodeContext {
+        self.node.Context()
     }
 }
 fn SourceCursor(style: &ComputedStyle) -> style_values::ECursor {
@@ -315,11 +315,11 @@ impl CursorComputedStyle for $T {
         // while EventHandler iterates the list; each CursorData borrows the
         // original entry and only records missing capabilities if visited.
         let cursors = unsafe { cursors.as_ref() }?;
-        let gap = self.ImageGap();
+        let context = self.ImageContext();
         Some(Box::new(
             cursors
                 .iter()
-                .map(move |cursor| CursorData::new(cursor, gap.clone())),
+                .map(move |cursor| CursorData::new(cursor, context)),
         ))
     }
     fn Cursor(&self) -> style_values::ECursor {
@@ -369,13 +369,13 @@ impl CursorHitTestResult {
     ) -> (Self, CursorGap) {
         let gap = context.diagnostics.clone();
         let node = result.InnerPossiblyPseudoHit().map(|mut node| {
-            node.document = context;
+            node.document = context.clone();
             node
         });
         let scrollbar = result.GetScrollbar().map(|bar| CursorScrollbar {
             owner: bar.Owner().clone(),
             part: Cell::new(0),
-            gap: gap.clone(),
+            context,
         });
         (
             Self {
@@ -415,13 +415,12 @@ pub struct CursorData<'a> {
     image: Option<CursorStyleImage<'a>>,
 }
 impl<'a> CursorData<'a> {
-    fn new(data: &'a StyleCursorData, gap: CursorGap) -> Self {
+    fn new(data: &'a StyleCursorData, context: &NodeContext) -> Self {
         Self {
             data,
             image: unsafe { data.GetImage().as_ref() }.map(|image| CursorStyleImage {
                 image,
-                content: unsafe { image.CachedImage().as_ref() }
-                    .map(|content| CursorImageContent { content, gap }),
+                content: CursorImageContent::ForStyle(image, context),
             }),
         }
     }
@@ -442,13 +441,13 @@ impl<'a> CursorData<'a> {
 // Source: style_fetched_image.cc:107-182. The cursor's StyleImage.
 pub struct CursorStyleImage<'a> {
     image: &'a StyleImage,
-    content: Option<CursorImageContent<'a>>,
+    content: Option<CursorImageContent>,
 }
 impl<'a> CursorStyleImage<'a> {
     pub fn CanRender(&self) -> bool {
         self.image.CanRender() && self.content.is_some()
     }
-    pub fn CachedImage(&self) -> Option<&CursorImageContent<'a>> {
+    pub fn CachedImage(&self) -> Option<&CursorImageContent> {
         self.content.as_ref()
     }
     pub fn ImageScaleFactor(&self) -> f32 {
@@ -459,14 +458,13 @@ impl<'a> CursorStyleImage<'a> {
         if let Some(content) = self
             .content
             .as_ref()
-            .filter(|content| content.content.image.IsDocumentImage())
+            .filter(|content| content.image.IsDocumentImage())
         {
             // StyleFetchedImage::ImageSize uses the SVG owner's optional
             // intrinsic dimensions and aspect ratio, never the compatibility
             // width/height of its last paint snapshot. The owner also applies
             // the real Content-DPR; image-set override does not size SVGs.
             return match content
-                .content
                 .resource
                 .ConcreteImageSize(multiplier, (default.width, default.height))
             {
@@ -495,22 +493,38 @@ impl<'a> CursorStyleImage<'a> {
         })
     }
 }
-// Source: image_resource_content.h. The StyleImage's cached image resource;
-// it retains the resource's real immutable current frame.
-pub struct CursorImageContent<'a> {
-    content: &'a ImageResourceContent,
+// Pin the selected frame only while resolving this cursor candidate.
+// The style stores immutable sizing and identity, including for animated SVG.
+pub struct CursorImageContent {
+    resource: Rc<dyn image_resource::ImageResourceContentLease>,
+    image: Arc<image_resource::PaintImage>,
     gap: CursorGap,
 }
-impl CursorImageContent<'_> {
+impl CursorImageContent {
+    fn ForStyle(image: &StyleImage, context: &NodeContext) -> Option<Self> {
+        let fetched = FetchedImage(image)?;
+        if !image.CanRender() {
+            return None;
+        }
+        let resource = context.ImageForRequest(
+            fetched.SourceURL(), fetched.RequestId()?, fetched.ResourceId(),
+        )?;
+        let image = resource.ImageSnapshot()?;
+        if image.id != fetched.ResourceId() {
+            return None;
+        }
+        Some(Self { resource, image, gap: context.diagnostics.clone() })
+    }
+
     fn Failure(&self, error: std::io::Error) {
         self.gap.ImageFailure(ResidentCursorImageFailure {
-            resource_id: self.content.image.id,
+            resource_id: self.image.id,
             kind: error.kind(),
             message: error.to_string(),
         });
     }
     fn Bitmap(&self, request: Option<DocumentImageBitmapRequest>) -> Option<ImmutableImageBitmap> {
-        match self.content.resource.BitmapForCurrentFrame(request) {
+        match self.resource.BitmapForCurrentFrame(request) {
             Ok(bitmap) => Some(bitmap),
             Err(error) => {
                 self.Failure(error);
@@ -523,12 +537,12 @@ impl CursorImageContent<'_> {
         self
     }
 }
-impl source::CursorImage for CursorImageContent<'_> {
+impl source::CursorImage for CursorImageContent {
     fn IsSVGImage(&self) -> bool {
-        self.content.image.IsDocumentImage()
+        self.image.IsDocumentImage()
     }
     fn SizeRespectingOrientation(&self) -> source::Size {
-        let image = &self.content.image;
+        let image = &self.image;
         let (width, height) = image
             .orientation
             .oriented_size(image.width as f64, image.height as f64);
@@ -540,7 +554,7 @@ impl source::CursorImage for CursorImageContent<'_> {
     fn GetHotSpot(&self) -> Option<source::Point> {
         // BitmapImage::GetHotSpot, bitmap_image.cc:214-215. The immutable
         // snapshot retains the same selected frame and decoder metadata.
-        self.content.image.hot_spot.map(|point| source::Point {
+        self.image.hot_spot.map(|point| source::Point {
             x: point.x,
             y: point.y,
         })
