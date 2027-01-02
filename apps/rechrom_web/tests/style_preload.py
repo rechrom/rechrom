@@ -180,6 +180,15 @@ def check_link_style(browser, url):
       link.media = 'all';
     }
   }
+  // The parser's sheet queue no longer owns this request.
+  document.addEventListener('DOMContentLoaded', () => {
+    const link = document.createElement('link');
+    link.id = 'dynamic';
+    link.rel = 'stylesheet';
+    link.href = 'dynamic.css';
+    link.onload = link.onerror = done;
+    document.head.appendChild(link);
+  });
   window.addEventListener('load', () => {
     events.push(['window', 'load', false]);
     const link = document.getElementById('theme');
@@ -217,6 +226,7 @@ def check_link_style(browser, url):
         const css = {
             '/theme.css': '@import "nested.css";body{--theme:yes}@media print{body{--print:yes}}',
             '/nested.css': 'body{--nested:yes}',
+            '/dynamic.css': 'body{--dynamic:yes}',
             '/broken.css': '@import "404.css";'
         };
         window.app = await createBrowser({
@@ -230,6 +240,9 @@ def check_link_style(browser, url):
                     return new Response('ok');
                 }
                 if (path.endsWith('.css')) requests.push(path);
+                if (path === '/dynamic.css') {
+                    await new Promise(resolve => window.finishDynamic = resolve);
+                }
                 return new Response(css[path] || '', {
                     status: path in css ? 200 : 404,
                     headers: {'Content-Type':'text/css'}
@@ -238,20 +251,23 @@ def check_link_style(browser, url):
         });
     }""", html)
     try:
+        page.wait_for_function("!!window.finishDynamic || errors.length", timeout=20000)
+        assert not page.evaluate("errors")
+        page.evaluate("finishDynamic()")
         page.wait_for_function("window.result || errors.length", timeout=20000)
         assert not page.evaluate("errors")
         result = page.evaluate("result")
         assert result["events"][-1] == ["window", "load", False], result
         assert sorted(result["events"][:-1]) == [
-            ["broken", "error", True], ["missing", "error", True],
+            ["broken", "error", True], ["dynamic", "load", True], ["missing", "error", True],
             ["second", "load", True], ["theme", "load", True],
         ], result
-        assert result["count"] == 4, result
+        assert result["count"] == 5, result
         active = [True, "yes", "yes", "", "kept"]
         assert result["snapshots"] == [active, [True, "", "", "", ""], active], result
         requests = page.evaluate("requests")
         assert sorted(requests) == [
-            "/404.css", "/broken.css", "/missing.css", "/nested.css", "/theme.css"
+            "/404.css", "/broken.css", "/dynamic.css", "/missing.css", "/nested.css", "/theme.css"
         ], requests
     finally:
         page.evaluate("app.dispose()")

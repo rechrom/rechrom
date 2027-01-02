@@ -564,6 +564,13 @@ impl LoaderEngine {
         LoaderEffect::LoadFinished
     }
 
+    // Document::ShouldComplete (document.cc:4392-4398) consults the
+    // document's fetcher even after the parser has finished. It owns the
+    // blocking set, including links inserted by script and promoted preloads.
+    fn FetcherAllowsCompletion(&self) -> bool {
+        self.resources.BlockingRequestCount() == 0 && !self.resources.IsInRequestResource()
+    }
+
     /// Document::ShouldComplete (document.cc:4392–4398). The host reports
     /// image completions. Only this engine can combine them with the live
     /// parser, script queues, document delays and the current task budget.
@@ -575,6 +582,7 @@ impl LoaderEngine {
             && self.resource_completion_budget != Some(0)
             && !report.pending_image_events
             && !report.pending_load_blocking_images
+            && self.FetcherAllowsCompletion()
             && self.pipeline.as_ref().is_some_and(|pipeline| {
                 pipeline.HasTaskBudget() && !pipeline.HasPendingDynamicScripts()
             })
@@ -967,8 +975,7 @@ impl FrameLoaderQueries for LoaderEngine {
                     && document.LoadEventDelayCount() == 0
                     && !document.HasPendingJavaScriptUrls()
             })
-            && self.resources.BlockingRequestCount() == 0
-            && !self.resources.IsInRequestResource()
+            && self.FetcherAllowsCompletion()
     }
 
     fn LoadingFailure(&self) -> Option<&str> {
