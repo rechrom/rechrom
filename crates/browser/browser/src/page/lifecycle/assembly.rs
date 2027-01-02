@@ -22,16 +22,9 @@ impl PageState {
         let mut style = engine.borrow_mut();
         style.UpdateTree(style::mutation::StyleTreeUpdate::Attach(document.arena()));
         if style.Query().FontEngine().is_none() {
-            let fonts = if main {
-                Some(CreateFontEngine(self))
-            } else {
-                self.FrameEnvironment().font_engine.clone()
-            };
-            if let Some(fonts) = fonts {
-                let _ = style.UpdateFrame(
-                    style::mutation::StyleFrameUpdate::AttachFontEngine(fonts),
-                );
-            }
+            let _ = style.UpdateFrame(
+                style::mutation::StyleFrameUpdate::AttachFontEngine(CreateFontEngine(self)),
+            );
         }
         if !main {
             let facts = crate::page::lifecycle::FrameMediaFactsFor(
@@ -89,8 +82,10 @@ impl Page {
     }
 }
 
-// StyleEngine::StyleEngine creates the outermost CSSFontSelector over
-// a fresh FontCache session. Child frames share it (style_engine.cc:251-286).
+// StyleEngine::StyleEngine creates a CSSFontSelector for each Document
+// (style_engine.cc:144-150,264). Selectors share platform services, but
+// each owns its FontFaceCache (css_font_selector.cc:114-127). Here the
+// rule set and its demand collector both live on the FontEngine.
 fn CreateFontEngine(page: &PageState) -> font_engine::FontEngineHandle {
     let environment = page.FrameEnvironment();
     // The platform provider's context (FontCache::Invalidate advances

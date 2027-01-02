@@ -175,3 +175,68 @@ test('downloaded strikes require a fractional control to infer pixel snapping', 
   normal = precise = 1;
   assert.equal(api.snaps_advances(1, 3, 0.25), false);
 });
+
+test('variable typefaces register the selected axes in each worker', t => {
+  // Exercise the SFNT directory and the SkFontArguments ABI. The mock
+  // FontFace records the descriptors instead of parsing glyph outlines.
+  const memory = new WebAssembly.Memory({ initial: 1 });
+  const view = new DataView(memory.buffer);
+  const bytes = new Uint8Array(memory.buffer);
+  const tags = ['head', 'maxp', 'cmap', 'fvar'];
+  view.setUint32(0, 0x10000);
+  view.setUint16(4, tags.length);
+  tags.forEach((tag, i) => {
+    const record = 12 + 16 * i;
+    bytes.set(new TextEncoder().encode(tag), record);
+    view.setUint32(record + 8, 80 + i * 16);
+    view.setUint32(record + 12, 16);
+  });
+  view.setUint16(96 + 4, 128); // maxp.numGlyphs
+  view.setUint32(192, 0x77676874, true); // wght
+  view.setFloat32(196, 625.5, true);
+  view.setUint32(200, 0x736c6e74, true); // slnt
+  view.setFloat32(204, -11, true);
+  const loaded = [];
+  class MockFace {
+    constructor(name, data, descriptors) {
+      this.status = 'loaded';
+      this.settings = descriptors?.variationSettings;
+      loaded.push([name, this.settings]);
+    }
+    get variationSettings() { return this.settings ?? 'normal'; }
+  }
+  const context = {
+    getImageData: () => ({ data: new Uint8ClampedArray(4) }),
+    measureText: () => ({ actualBoundingBoxAscent: 12 }),
+  };
+  for (const [name, value] of Object.entries({
+    self: { fonts: new Set() },
+    FontFace: MockFace,
+    OffscreenCanvas: class { getContext() { return context; } },
+  })) {
+    const saved = globalThis[name];
+    globalThis[name] = value;
+    t.after(() => {
+      if (saved === undefined) delete globalThis[name];
+      else globalThis[name] = saved;
+    });
+  }
+  const layout = fontImports(memory, true);
+  const raster = fontImports(memory, true);
+  const args = [2, 0, 144, 192, 2];
+  assert.equal(layout.register(1, 0, 144), 5);
+  assert.equal(layout.register(...args), 5);
+  assert.equal(layout.register(...args), 5);
+  assert.equal(raster.register(...args), 5);
+  assert.deepEqual(loaded, [
+    ['RechromData1', undefined],
+    ['RechromData2', '"wght" 625.5, "slnt" -11'],
+    ['RechromData2', '"wght" 625.5, "slnt" -11'],
+  ]);
+  // The same immutable request can recreate a worker-local face after eviction.
+  for (let id = 3; id <= 34; id++) layout.register(id, 0, 144);
+  assert.equal(layout.register(...args), 5);
+  assert.deepEqual(loaded.at(-1), loaded[1]);
+  delete MockFace.prototype.variationSettings;
+  assert.equal(fontImports(memory, true).register(...args), false);
+});

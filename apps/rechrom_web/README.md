@@ -996,14 +996,19 @@ Rust embedders can inject a `browser_app::FontProvider` through
 `browser_app::Options::fonts`. With `None`, the platform selects its default,
 `platform_web::WebFontProvider` or `platform_system::NativeFontProvider`.
 The browser resolves one `FontServices` per context. Page and worker
-system font queries retain separate sessions.
+system font queries retain separate sessions. Each Document owns its CSS
+font rules and pending requests. Child frames share the platform provider
+while keeping their selected faces separate.
 
 For CSS `@font-face` and binary JS `FontFace` sources, the loader and
 decoder supply validated OpenType bytes to `FontServices::create_from_data`.
 The bundled emergency font uses the same factory. HarfRust shapes the
-original tables, including ligatures and contextual substitutions. For
-static fonts the Web provider registers a worker-local binary `FontFace`
-with a private character map so Canvas draws the selected glyph ID.
+original tables, including ligatures and contextual substitutions. The
+Web provider registers a worker-local binary `FontFace` with a private
+character map so Canvas draws the selected glyph ID. When the worker
+supports `FontFace.variationSettings`, the selected typeface carries its
+design coordinates into each worker. Both measurement and drawing use
+that instance, including after a worker-local cache eviction.
 The host receives no URL. Skia caches alpha masks for ordinary glyphs
 and premultiplied RGBA for supported color glyphs.
 
@@ -1011,10 +1016,10 @@ The WASI build omits Skia Fontations. A custom Web provider must attach
 a raster typeface to both system and file-backed faces. With
 `createBrowser({ canvas, fonts: false })` or without worker 2D canvas,
 the Web provider draws bundled and downloaded outlines through Skia.
-The same outline path handles variable fonts and fonts the host cannot
-register synchronously. It uses the selected variation coordinates
-and has no hinting or color layers. Bitmap-only fonts require host
-support. Native builds retain their platform rasterizers.
+The same outline path handles fonts the host cannot register synchronously
+and variable fonts on hosts without axis selection. It uses the selected
+variation coordinates and has no hinting or color layers. Bitmap-only fonts
+require host support. Native builds retain their platform rasterizers.
 
 System family detection compares text measurements across CSS fallback
 stacks. It can miss fonts with identical metrics and cannot verify unique

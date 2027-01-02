@@ -1104,7 +1104,7 @@ fn main_frame_owns_nested_children_and_resets_document_work_at_commit() {
 }
 
 #[test]
-fn child_engines_share_fonts_but_own_their_trees() {
+fn child_engines_share_platform_font_bytes_but_own_their_selectors_and_trees() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         let rendering = layout_engines();
@@ -1132,9 +1132,33 @@ fn child_engines_share_fonts_but_own_their_trees() {
         frames[1].ApplyAnimationTick(AnimationTick { monotonic_time: 3., ..Default::default() });
         assert_eq!(child.animation.borrow().LastTime(), 3.);
         assert_eq!(main.animation.borrow().LastTime(), 0.);
-        let main_style = main.Style().borrow();
-        let child_style = child.Style().borrow();
-        assert!(child_style.Query().FontEngine().unwrap().ptr_eq(main_style.Query().FontEngine().unwrap()));
+        let main_fonts = main.FontEngine().unwrap();
+        let child_fonts = child.FontEngine().unwrap();
+        assert!(!main_fonts.ptr_eq(&child_fonts));
+        let main_queries = main_fonts.with_mut(|engine| engine.Query().QueryCollector().unwrap());
+        let child_queries = child_fonts.with_mut(|engine| engine.Query().QueryCollector().unwrap());
+        assert!(!main_queries.ptr_eq(&child_queries));
+        // The emergency/platform faces are still the same immutable data.
+        let main_faces = main_fonts.with_mut(|engine| engine.ResolvedFaces());
+        let child_faces = child_fonts.with_mut(|engine| engine.ResolvedFaces());
+        assert!(!page.state.platform_fonts.is_empty());
+        for face in &page.state.platform_fonts {
+            for catalog in [&main_faces, &child_faces] {
+                assert!(catalog.iter().any(|other| {
+                    font_engine::embedder::SharedFontBytes::ptr_eq(&face.bytes, &other.bytes)
+                }));
+            }
+        }
+        // A Page environment broadcast cannot rebind a child's fetcher
+        // to the main Document's font demand queue.
+        page.state.UpdateFrameEnvironment(|environment| environment.device_pixel_ratio = 2.);
+        assert!(main.Resources().unwrap().FontQueries().unwrap().ptr_eq(&main_queries));
+        assert!(child.Resources().unwrap().FontQueries().unwrap().ptr_eq(&child_queries));
+        let previous = main_fonts.with_mut(|engine| engine.Query().ContextVersion());
+        page.SystemFontsChanged();
+        let current = main_fonts.with_mut(|engine| engine.Query().ContextVersion());
+        assert_eq!(current.0, previous.0 + 1);
+        assert_eq!(child_fonts.with_mut(|engine| engine.Query().ContextVersion()), current);
     });
 }
 

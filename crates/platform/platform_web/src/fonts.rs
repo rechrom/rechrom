@@ -14,6 +14,7 @@ use font_engine::{
 };
 use foundation::LayoutUnit;
 use platform::font::FontServices;
+use skia::include::core::SkFontArguments::Coordinate;
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Mutex},
@@ -22,7 +23,7 @@ use std::{
 #[link(wasm_import_module = "fonts")]
 extern "C" {
     fn available() -> bool;
-    fn register(id: u32, data: *const u8, len: usize) -> u32;
+    fn register(id: u32, data: *const u8, len: usize, axes: *const Coordinate, count: usize) -> u32;
     fn snaps_advances(id: u32, glyph: u32, advance: f64) -> bool;
     fn matches(name: *const u8, len: usize, scalar: u32) -> bool;
     fn alternate_spacing(
@@ -243,25 +244,61 @@ struct GlyphMap {
 // A downloaded face keeps its original SFNT and HarfRust glyph IDs. Only
 // the worker-local Canvas copy uses a private character per glyph.
 struct DataFace {
-    canvas_id: Option<u32>,
-    color: bool,
+    id: u32,
+    kind: u32,
+    coordinates: Box<[Coordinate]>,
     font: Arc<OpenTypeFont>,
 }
 
+impl DataFace {
+    fn new(font: Arc<OpenTypeFont>, coordinates: &[Coordinate]) -> Self {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(1);
+        let mut face = Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            kind: 0,
+            coordinates: coordinates.into(),
+            font,
+        };
+        face.kind = face.register();
+        face
+    }
+
+    fn register(&self) -> u32 {
+        let bytes = self.font.SourceBytes();
+        let axes = &self.coordinates;
+        // Both slices are borrowed only for this synchronous worker import.
+        unsafe { register(self.id, bytes.as_ptr(), bytes.len(), axes.as_ptr(), axes.len()) }
+    }
+
+    fn uses_canvas(&self) -> bool {
+        self.kind != 0
+    }
+
+    fn color(&self) -> bool {
+        self.kind & 2 != 0
+    }
+
+    fn variable(&self) -> bool {
+        self.kind & 4 != 0
+    }
+
+    fn family(&self) -> String {
+        format!("RechromData{}", self.id)
+    }
+}
+
 fn create_from_data(bytes: &SharedFontBytes) -> Option<SharedFontBytes> {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static NEXT: AtomicU32 = AtomicU32::new(1);
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let kind = unsafe { register(id, bytes.as_ptr(), bytes.len()) };
     let font = Arc::new(OpenTypeFont::new_shared(bytes.clone(), 0, 1., &[]));
-    let subpixel_positioning = if kind == 1 {
-        font.GlyphForCharacter(0x20)
+    let data = DataFace::new(font, &[]);
+    let subpixel_positioning = if data.uses_canvas() && !data.color() {
+        data.font.GlyphForCharacter(0x20)
             .filter(|glyph| (1..=65534).contains(glyph))
-            .map(|glyph| !unsafe { snaps_advances(id, glyph, font.HorizontalAdvance(glyph)) })
+            .map(|glyph| !unsafe { snaps_advances(data.id, glyph, data.font.HorizontalAdvance(glyph)) })
     } else {
         None
     };
-    let family = format!("RechromData{id}");
+    let family = data.family();
     let face = Arc::new(Face {
         css: family.clone(),
         selection: Selection {
@@ -271,11 +308,7 @@ fn create_from_data(bytes: &SharedFontBytes) -> Option<SharedFontBytes> {
             italic: false,
             locale: String::new(),
         },
-        data: Some(DataFace {
-            canvas_id: (kind != 0).then_some(id),
-            color: kind == 2,
-            font,
-        }),
+        data: Some(data),
         map: Mutex::default(),
     });
     Some(bytes.with_platform_typeface_and_positioning(
@@ -296,11 +329,7 @@ impl Face {
     // Layout and raster run in distinct WorkerGlobalScopes. Each needs its
     // own FontFaceSet entry, including after eviction from the JS cache.
     fn ensure_registered(&self) -> bool {
-        self.data.as_ref().is_none_or(|data| {
-            let bytes = data.font.SourceBytes();
-            data.canvas_id
-                .is_some_and(|id| unsafe { register(id, bytes.as_ptr(), bytes.len()) != 0 })
-        })
+        self.data.as_ref().is_none_or(|data| data.uses_canvas() && data.register() != 0)
     }
 
     fn glyph_text(&self, id: u16) -> (u32, Option<Arc<[u16]>>, bool) {
