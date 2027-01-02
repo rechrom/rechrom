@@ -452,6 +452,8 @@ fn GetBorderRadiusForPart(part: Part, width: f32, height: f32) -> f32 {
 // native_theme_base.cc:46-49.
 const kCheckboxSize: (f32, f32) = (13.0, 13.0);
 const kBorderWidth: f32 = 1.0;
+// native_theme_base.cc:47.
+const kSliderTrackThickness: f32 = 8.0;
 
 // SkRect.
 #[derive(Clone, Copy)]
@@ -1430,21 +1432,27 @@ fn GetWebThemeState(control: &layout::result::FormControlPaintData) -> State {
 // theme_painter_default.cc:268-323 GetAccentColor. The system accent color
 // branch is for installed web apps on the initial profile only.
 fn GetAccentColor(style: &ComputedStyle) -> Option<SkColor> {
-    let accent_color = ToSkColor(ColorValue(style.AccentColorResolved()?));
+    Some(OpaqueAccentColor(
+        ToSkColor(ColorValue(style.AccentColorResolved()?)),
+        style.DarkColorScheme(),
+    ))
+}
+
+fn OpaqueAccentColor(accent_color: SkColor, dark: bool) -> SkColor {
     if SkColorGetA(accent_color) != 0xFF {
         // Transparency is removed by transposing on top of the "Canvas" CSS
         // color (LayoutTheme::SystemColor(kCanvas)).
-        let background_color = if style.DarkColorScheme() {
+        let background_color = if dark {
             SkColorSetRGB(0x12, 0x12, 0x12)
         } else {
             SK_ColorWHITE
         };
-        return Some(color_utils::GetResultingPaintColor(
+        return color_utils::GetResultingPaintColor(
             accent_color,
             background_color,
-        ));
+        );
     }
-    Some(accent_color)
+    accent_color
 }
 
 // theme_painter_default.cc:93-165 GetContrastingColorFor /
@@ -1476,20 +1484,9 @@ fn GetDarkModeForAccentColor(
 
 // ---------------------------------------------------------------------------
 // The pre-translation drawing still used for the appearances whose
-// ThemePainterDefault inputs (slider thumb position, indeterminate progress
+// ThemePainterDefault inputs (indeterminate progress
 // animation, the search-cancel images) are
 // not yet carried to Paint.
-
-// cpp: paint/theme_painter.cc:12-18
-fn Mix(a: Color, b: Color, amount: f32) -> Color {
-    let amount = amount.clamp(0.0, 1.0);
-    Color {
-        red: a.red + (b.red - a.red) * amount,
-        green: a.green + (b.green - a.green) * amount,
-        blue: a.blue + (b.blue - a.blue) * amount,
-        alpha: a.alpha + (b.alpha - a.alpha) * amount,
-    }
-}
 
 fn Inset(mut rect: PaintRect, amount: f64) -> PaintRect {
     rect.x += amount;
@@ -1668,7 +1665,7 @@ impl<'n, 'f, 'c, 'o> ThemePainter<'n, 'f, 'c, 'o> {
                     if let Some(position) = control.value_ratio {
                         Self::PaintDeterminateProgressBar(&canvas, &control, style, &rect, position);
                     } else {
-                        self.PaintPendingPart(&canvas, &control, style, &rect);
+                        self.PaintPendingPart(&canvas, &control, &rect);
                     }
                 }
                 false
@@ -1676,10 +1673,15 @@ impl<'n, 'f, 'c, 'o> ThemePainter<'n, 'f, 'c, 'o> {
             AppearanceValue::kSliderHorizontal
             | AppearanceValue::kSliderVertical
             | AppearanceValue::kSliderThumbHorizontal
-            | AppearanceValue::kSliderThumbVertical
-            | AppearanceValue::kSearchFieldCancelButton => {
+            | AppearanceValue::kSliderThumbVertical => {
                 if visible {
-                    self.PaintPendingPart(&canvas, &control, style, &rect);
+                    Self::PaintSlider(&canvas, &control, style, &rect);
+                }
+                false
+            }
+            AppearanceValue::kSearchFieldCancelButton => {
+                if visible {
+                    self.PaintPendingPart(&canvas, &control, &rect);
                 }
                 false
             }
@@ -1867,7 +1869,6 @@ impl<'n, 'f, 'c, 'o> ThemePainter<'n, 'f, 'c, 'o> {
 
         // NativeThemeBase::PaintProgressBar and AlignSliderTrack (is_value
         // false for both rectangles). native_theme_base.cc:47-84,115-125,802-861.
-        const kSliderTrackThickness: f32 = 8.0;
         const kSliderThumbThickness: f32 = 16.0;
         let mut track = rect.ToSkRect();
         let cross = if horizontal {
@@ -1909,6 +1910,123 @@ impl<'n, 'f, 'c, 'o> ThemePainter<'n, 'f, 'c, 'o> {
         flags.color = GetAccentOrControlColorForState(accent, kAccentColors, state, dark);
         canvas.drawRect(&value, &flags);
 
+        Self::PaintSliderBorder(canvas, style, &track, state, dark);
+        canvas.Append(item(DisplayItemType::kRestore));
+    }
+
+    // ThemePainterDefault::PaintSliderTrack / PaintSliderThumb
+    // (theme_painter_default.cc:606-721). Track geometry uses the actual
+    // thumb position exported by layout. A thumb takes its host's accent.
+    fn PaintSlider(
+        canvas: &ThemeCanvas<'_, '_, '_, '_>,
+        control: &layout::result::FormControlPaintData,
+        style: &ComputedStyle,
+        rect: &IntRect,
+    ) {
+        use AppearanceValue::*;
+        let thumb = matches!(
+            control.appearance,
+            kSliderThumbHorizontal | kSliderThumbVertical
+        );
+        let accent = if thumb {
+            control
+                .slider_host_accent
+                .map(|(color, dark)| OpaqueAccentColor(ToSkColor(color), dark))
+        } else {
+            GetAccentColor(style)
+        };
+        let dark = GetDarkModeForAccentColor(style.DarkColorScheme(), accent, kFill);
+        let state = GetWebThemeState(control);
+        // native_theme_base.h:272-276 and color_provider_utils.cc:701-712,785-800.
+        // The light disabled slider is opaque, unlike the checkbox accent.
+        let color = if !dark && state == State::kDisabled {
+            SkColorSetRGB(0xcb, 0xcb, 0xcb)
+        } else {
+            GetAccentOrControlColorForState(accent, kAccentColors, state, dark)
+        };
+        let mut flags = PaintFlags::new();
+        flags.anti_alias = true;
+        flags.color = color;
+        let r = rect.ToSkRect();
+        if thumb {
+            // NativeThemeBase::PaintSliderThumb (native_theme_base.cc:989-1009).
+            canvas.drawRoundRect(
+                &r.makeInset(0.5, 0.5),
+                r.width().max(r.height()) * 0.5,
+                flags,
+            );
+            return;
+        }
+        let vertical_appearance = control.appearance == kSliderVertical
+            && foundation::RuntimeEnabledFeatures::NonStandardAppearanceValueSliderVerticalEnabled(
+            );
+        let horizontal = style.IsHorizontalWritingMode();
+        let vertical = !horizontal || vertical_appearance;
+        let rtl =
+            style.GetWritingDirection().IsFlippedInlines() || (horizontal && vertical_appearance);
+
+        // NativeThemeBase::PaintSliderTrack, AlignSliderTrack and
+        // GetBorderRadiusForPart (native_theme_base.cc:47-85,115-125,938-987).
+        let half = kSliderTrackThickness * style.EffectiveZoom() * 0.5;
+        let mut clip = r;
+        let (x, y) = control.slider_thumb_position;
+        let track = if vertical {
+            let cx = (r.left + r.right) * 0.5;
+            clip.left = r.left.max(cx - half);
+            clip.right = r.right.min(cx + half);
+            let track = clip.makeInset(0.0, 1.0);
+            let edge = r.top + y as f32 + half;
+            if rtl {
+                clip.top = edge
+            } else {
+                clip.bottom = edge
+            }
+            track
+        } else {
+            let cy = r.centerY();
+            clip.top = r.top.max(cy - half);
+            clip.bottom = r.bottom.min(cy + half);
+            let track = clip.makeInset(1.0, 0.0);
+            let edge = r.left + x as f32 + half;
+            if rtl {
+                clip.left = edge
+            } else {
+                clip.right = edge
+            }
+            track
+        };
+        let radius = 40.0;
+        flags.color = GetControlColorForState(kFillColors, state, dark);
+        canvas.drawRoundRect(&track, radius, flags);
+        let item = |kind| DisplayItem {
+            r#type: kind,
+            phase: canvas.phase,
+            node_id: canvas.node_id(),
+            ..Default::default()
+        };
+        canvas.Append(item(DisplayItemType::kSave));
+        canvas.Append(DisplayItem {
+            rect: canvas.MapRect(&clip),
+            antialias: true,
+            ..item(DisplayItemType::kClipRect)
+        });
+        flags.color = color;
+        canvas.drawRoundRect(&track, radius, flags);
+        canvas.Append(item(DisplayItemType::kRestore));
+        Self::PaintSliderBorder(canvas, style, &track, state, dark);
+    }
+
+    // The track and progress bar share kSliderBorderColors and zoom.
+    fn PaintSliderBorder(
+        canvas: &ThemeCanvas<'_, '_, '_, '_>,
+        style: &ComputedStyle,
+        track: &SkRect,
+        state: State,
+        dark: bool,
+    ) {
+        let mut flags = PaintFlags::new();
+        flags.anti_alias = true;
+        let radius = 40.0;
         // native_theme_base.h:274-276, color_provider_utils.cc:702-706,786-794.
         let border = GetControlColorForState(kBorderColors, state, dark);
         flags.color = if dark || state == State::kDisabled {
@@ -1919,7 +2037,6 @@ impl<'n, 'f, 'c, 'o> ThemePainter<'n, 'f, 'c, 'o> {
         let width = AdjustBorderWidthByZoom(kBorderWidth, style.EffectiveZoom());
         flags.stroke_width = Some(width);
         canvas.drawRoundRect(&track.makeInset(width * 0.5, width * 0.5), radius, flags);
-        canvas.Append(item(DisplayItemType::kRestore));
     }
 
     // ThemePainterDefault::PaintTextField (theme_painter_default.cc:439-475),
@@ -2108,7 +2225,6 @@ impl<'n, 'f, 'c, 'o> ThemePainter<'n, 'f, 'c, 'o> {
         &self,
         canvas: &ThemeCanvas<'_, '_, '_, '_>,
         control: &layout::result::FormControlPaintData,
-        style: &ComputedStyle,
         rect: &IntRect,
     ) {
         let box_rect = PaintRect {
@@ -2121,12 +2237,6 @@ impl<'n, 'f, 'c, 'o> ThemePainter<'n, 'f, 'c, 'o> {
             red: 1.0,
             green: 1.0,
             blue: 1.0,
-            alpha: 1.0,
-        };
-        let black = Color {
-            red: 0.12,
-            green: 0.13,
-            blue: 0.15,
             alpha: 1.0,
         };
         let border = Color {
@@ -2147,23 +2257,6 @@ impl<'n, 'f, 'c, 'o> ThemePainter<'n, 'f, 'c, 'o> {
             blue: 0.94,
             alpha: 1.0,
         };
-        let mut accent = control.accent_color;
-        let mut face = Color {
-            red: 0.95,
-            green: 0.95,
-            blue: 0.96,
-            alpha: 1.0,
-        };
-        if control.hovered {
-            face = Mix(face, white, 0.65);
-        }
-        if control.active {
-            face = Mix(face, black, 0.12);
-        }
-        if control.disabled {
-            face = disabled_fill;
-            accent = Mix(accent, disabled_fill, 0.62);
-        }
         let edge = if control.disabled { disabled_border } else { border };
         let minimum = box_rect.width.min(box_rect.height);
         let one = (minimum / 10.0).min(2.0).max(1.0);
@@ -2172,35 +2265,6 @@ impl<'n, 'f, 'c, 'o> ThemePainter<'n, 'f, 'c, 'o> {
             canvas.Fill(Inset(box_rect, one), fill, (radius - one).max(0.0));
         };
         match control.appearance {
-            AppearanceValue::kSliderHorizontal | AppearanceValue::kSliderVertical => {
-                let vertical = control.appearance == AppearanceValue::kSliderVertical
-                    || !style.IsHorizontalWritingMode();
-                let thickness = (minimum * 0.24).max(3.0);
-                let track = if vertical {
-                    PaintRect {
-                        x: box_rect.x + (box_rect.width - thickness) * 0.5,
-                        y: box_rect.y,
-                        width: thickness,
-                        height: box_rect.height,
-                    }
-                } else {
-                    PaintRect {
-                        x: box_rect.x,
-                        y: box_rect.y + (box_rect.height - thickness) * 0.5,
-                        width: box_rect.width,
-                        height: thickness,
-                    }
-                };
-                canvas.Fill(track, disabled_fill, thickness * 0.5);
-            }
-            AppearanceValue::kSliderThumbHorizontal | AppearanceValue::kSliderThumbVertical => {
-                canvas.Fill(box_rect, edge, minimum * 0.5);
-                canvas.Fill(
-                    Inset(box_rect, one),
-                    if control.active { accent } else { face },
-                    (minimum * 0.5 - one).max(0.0),
-                );
-            }
             AppearanceValue::kSearchFieldCancelButton => {
                 let radius = minimum * 0.5;
                 canvas.Fill(

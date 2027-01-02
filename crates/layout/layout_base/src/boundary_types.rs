@@ -738,6 +738,12 @@ pub struct FormControlPaintData {
     pub auto_focus_ring: bool,
     pub autofilled: bool,
     pub value_ratio: Option<f64>,
+    /// WebThemeEngine::SliderExtraParams (theme_painter_default.cc:636-649).
+    /// Pixel-snapped thumb origin relative to the input border box.
+    pub slider_thumb_position: (i32, i32),
+    /// SliderThumbElement::HostInput owns accent-color, including its
+    /// color scheme for transparency (theme_painter_default.cc:692-698).
+    pub slider_host_accent: Option<(PaintColor, bool)>,
     pub accent_color: PaintColor,
     /// LayoutThemeDefault::ClampedMenuListArrowPaddingSize and
     /// MenuListArrowWidthInDIP (layout_theme_default.cc:91-121), which
@@ -786,6 +792,8 @@ impl Default for FormControlPaintData {
             auto_focus_ring: false,
             autofilled: false,
             value_ratio: None,
+            slider_thumb_position: (0, 0),
+            slider_host_accent: None,
             accent_color: PaintColor {
                 red: 0.0,
                 green: 117.0 / 255.0,

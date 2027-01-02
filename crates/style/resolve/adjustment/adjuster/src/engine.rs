@@ -155,11 +155,10 @@ impl IStyleAdjusterEngine for StyleAdjusterEngine {
         // style_adjuster.cc:1143-1148: an HTML element that is displayed (or
         // needs a layout object) gets its element-type adjustment first.
         // Element::LayoutObjectIsNeeded is false for display:none.
-        if let Some(element) = element_if_not_pseudo {
+        let view = element_if_not_pseudo.map(|element| document.Query(element));
+        if let Some(view) = view {
             if builder.Display() != EDisplay::kNone
-                && document
-                    .Query(element).node
-                    .IsElement("textarea", DOMNamespace::kHTML)
+                && view.node.IsElement("textarea", DOMNamespace::kHTML)
             {
                 super::AdjustStyleForHTMLElement(builder, ElementType::kHTMLTextAreaElement);
             }
@@ -242,9 +241,39 @@ impl IStyleAdjusterEngine for StyleAdjusterEngine {
         // longhand lists before forced colors and style publication.
         builder.AdjustBackgroundLayers();
         builder.AdjustMaskLayers();
-        super::AdjustEffectiveTouchAction(builder, context.parent, document, element_if_not_pseudo);
         super::AdjustForForcedColorsMode(builder, context.media, context.system_colors)
-            .map_err(|_| "forced-colors-system-color-owner")
+            .map_err(|_| "forced-colors-system-color-owner")?;
+        // StyleAdjuster::AdjustSliderContainerStyle (style_adjuster.cc:527-547,
+        // 1323-1326). Resolve the perpendicular pan axis before effective touch action.
+        if let Some(element) = element_if_not_pseudo.filter(|_| {
+            view.is_some_and(|v| v.ShadowPseudoId() == Some("-webkit-slider-container"))
+        }) {
+            use foundation::{TextDirection, TouchAction, WritingMode};
+            use layout_style::style::computed_style_constants::{ItemPosition, OverflowAlignment};
+            use layout_style::style::style_self_alignment_data::StyleSelfAlignmentData;
+            if !foundation::IsHorizontalWritingMode(builder.GetWritingMode()) {
+                builder.SetTouchAction(TouchAction::kPanX);
+            } else if foundation::RuntimeEnabledFeatures::NonStandardAppearanceValueSliderVerticalEnabled()
+                && builder.Appearance() == AppearanceValue::kSliderVertical
+            {
+                builder.SetTouchAction(TouchAction::kPanX);
+                builder.SetWritingMode(WritingMode::kVerticalRl);
+                builder.SetDirection(TextDirection::kRtl);
+            } else {
+                builder.SetTouchAction(TouchAction::kPanY);
+                builder.SetWritingMode(WritingMode::kHorizontalTb);
+                if document.OwnerShadowHost(element)
+                    .is_some_and(|host| document.Query(host).Has(StyleNodeState::HasDataList))
+                {
+                    builder.SetAlignSelf(&StyleSelfAlignmentData::new_nonlegacy(
+                        ItemPosition::kCenter,
+                        OverflowAlignment::kUnsafe,
+                    ));
+                }
+            }
+        }
+        super::AdjustEffectiveTouchAction(builder, context.parent, document, element_if_not_pseudo);
+        Ok(())
     }
 
     // cpp: style_adjuster.cc:1389-1458. Pseudos without a concrete

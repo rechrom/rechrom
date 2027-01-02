@@ -969,6 +969,75 @@ fn meter_ua_shadow_tree_routes_custom_pseudo_rules_to_retained_nodes() {
 }
 
 #[test]
+fn range_thumb_follows_host_appearance_and_input_type() {
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML(
+        "<!doctype html><input type=range id=slider value=25>",
+    );
+    let slider = node(&owner, "slider");
+    let thumb = owner.GetDocument().RangeSliderThumb(slider).unwrap();
+    let ua = ParseUserAgentCSS(
+        "input[type=range] { display:inline-block; appearance:auto } \
+         input::-webkit-slider-container { display:flex; appearance:inherit } \
+         input::-webkit-slider-runnable-track { display:block } \
+         input::-webkit-slider-thumb { display:block; appearance:auto }",
+    );
+    owner.GetDocumentMut().AppendStyleSheet(ParseCSS(
+        std::rc::Rc::new(weborigin::URLProvider),
+        "input::-webkit-slider-thumb { appearance:none; width:24px; height:18px }",
+    ));
+    let mut engine = StyleEngine::for_document(
+        std::rc::Rc::new(icu_text::UnicodeProvider),
+        &owner,
+        Default::default(),
+        Default::default(),
+    );
+    let sheets = [ua];
+    // The container explicitly inherits appearance. The track does not.
+    // The thumb reads the host when its own style is recalculated, here
+    // via the inherited color (slider_thumb_element.cc:289-309).
+    for (css, native) in [
+        ("", true),
+        ("appearance:none", true),
+        ("appearance:none;color:blue", false),
+        ("color:red", true),
+    ] {
+        owner.GetDocumentMut().SetAttribute(slider, DOMAttribute {
+            local_name: "style".into(),
+            value: css.into(),
+            ..Default::default()
+        });
+        engine.UpdateWith(&mut owner, &media(800.0), &sheets).unwrap();
+        let doc = owner.GetDocument();
+        let track = doc.UAShadowPseudoElement(slider, "-webkit-slider-runnable-track").unwrap();
+        let container = doc.UAShadowPseudoElement(slider, "-webkit-slider-container").unwrap();
+        assert_eq!(doc.FlatTreeParentElement(thumb), Some(track));
+        assert_eq!(doc.FlatTreeParentElement(track), Some(container));
+        let container_style = doc.ResolvedStyleFor(container).unwrap().ComputedStyle().unwrap();
+        assert_eq!(container_style.GetTouchAction(), foundation::TouchAction::kPanY);
+        let style = doc.ResolvedStyleFor(thumb).unwrap().ComputedStyle().unwrap();
+        assert_eq!(style.HasEffectiveAppearance(), native, "{css}");
+        assert_eq!(style.Width().Pixels(), if native { 16.0 } else { 24.0 });
+        assert_eq!(style.Height().Pixels(), if native { 16.0 } else { 18.0 });
+    }
+    for kind in ["text", "range"] {
+        owner.GetDocumentMut().SetAttribute(slider, DOMAttribute {
+            local_name: "type".into(),
+            value: kind.into(),
+            ..Default::default()
+        });
+        engine.UpdateWith(&mut owner, &media(800.0), &sheets).unwrap();
+        let doc = owner.GetDocument();
+        for pseudo in ["-webkit-slider-container", "-webkit-slider-runnable-track", "-webkit-slider-thumb"] {
+            assert_eq!(doc.UAShadowPseudoElement(slider, pseudo).is_some(), kind == "range");
+        }
+    }
+    let current = owner.GetDocument().RangeSliderThumb(slider).unwrap();
+    assert_ne!(current, thumb);
+    assert!(owner.GetDocument().ResolvedStyleFor(current).is_some());
+}
+
+#[test]
 fn progress_shadow_follows_effective_appearance_across_restyle() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML(

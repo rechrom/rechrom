@@ -924,6 +924,18 @@ impl DocumentStyleEngine {
                                 &mut builder,
                             );
                         }
+                        // SliderThumbElement::AdjustStyle (slider_thumb_element.cc:289-309).
+                        if view.ShadowPseudoId() == Some("-webkit-slider-thumb") {
+                            if let Some(host) = document
+                                .OwnerShadowHost(index)
+                                .and_then(|host| document.Query(host).style?.ComputedStyle())
+                            {
+                                layout_style::style::range_input_style::AdjustSliderThumbStyle(
+                                    &mut builder,
+                                    host,
+                                );
+                            }
+                        }
                         // cpp: StyleAdjuster::AdjustComputedStyle -> Element::AdjustStyle
                         // (style_adjuster.cc:1455-1457) -> HTMLButtonElement::AdjustStyle
                         // (html_button_element.cc:75-79): a button keeps its content

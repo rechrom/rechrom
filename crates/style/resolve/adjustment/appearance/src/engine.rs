@@ -64,6 +64,13 @@ fn AutoAppearanceFor(document: &StyleDocument, element: usize) -> Result<Appeara
     if document.Traverse(element, StyleRelation::TextFieldSpinButtonHost).First().is_some() {
         return Ok(AppearanceValue::kInnerSpinButton);
     }
+    // LayoutTheme::AutoAppearanceFor (layout_theme.cc:111-126). These
+    // identities belong only to the real UA slider parts.
+    match view.ShadowPseudoId() {
+        Some("-webkit-slider-container") => return Ok(AppearanceValue::kSliderHorizontal),
+        Some("-webkit-slider-thumb") => return Ok(AppearanceValue::kSliderThumbHorizontal),
+        _ => {}
+    }
     // layout_theme.cc AutoAppearanceFor: a user-agent shadow element whose id
     // is shadow_element_names::kIdSearchClearButton ("search-clear", the
     // search field's SearchFieldCancelButtonElement) is
@@ -268,7 +275,12 @@ impl IControlAppearanceEngine for ControlAppearanceEngine {
             kMenulist | kMenulistButton => builder.ResetLineHeight(),
             kInnerSpinButton => AdjustInnerSpinButtonStyle(builder, inner_spin_button_width_dip),
             kSliderThumbHorizontal | kSliderThumbVertical => {
-                return Err("appearance-platform-owner")
+                layout_style::style::range_input_style::AdjustSliderThumbSize(builder);
+            }
+            // LayoutTheme::AdjustStyle (layout_theme.cc:342-344). Only
+            // the host paints the native track, never the inner flex box.
+            _ if document.Query(element).ShadowPseudoId() == Some("-webkit-slider-container") => {
+                builder.SetEffectiveAppearance(kNone);
             }
             kSearchFieldCancelButton => AdjustSearchFieldCancelButtonStyle(builder),
             _ => {}

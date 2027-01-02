@@ -423,6 +423,24 @@ pub(super) fn update_from_element(tree: &mut LayoutObjectTree, id: u64) -> Vec<*
     let objects = element_objects(storage, id);
     for &object in &objects {
         let current = unsafe { &mut *object };
+        // SliderThumbElement::SetPositionFromValue (slider_thumb_element.cc:58-70).
+        // The thumb's offset changes in layout. The host paints the selected track.
+        if let Some(host) = current.GetNode().and_then(|node| {
+            if node.ShadowPseudoId() != Some("-webkit-slider-thumb") {
+                return None;
+            }
+            let host = node.OwnerShadowHost()?;
+            Some(host.GetDocument().NodeHandle(host.Index()))
+        }) {
+            current.SetNeedsLayoutAndFullPaintInvalidation(
+                &raw const crate::internal::layout_invalidation_reason::kSliderValueChanged,
+            );
+            let input = crate::internal::layout_object::LayoutObjectForNode(host);
+            if let Some(input) = unsafe { input.as_mut() } {
+                input.SetShouldDoFullPaintInvalidation();
+            }
+            continue;
+        }
         current.SetNeedsLayoutAndIntrinsicWidthsRecalcAndFullPaintInvalidation(
             &raw const crate::internal::layout_invalidation_reason::kAttributeChanged,
         );

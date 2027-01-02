@@ -10,7 +10,6 @@ use layout::mutation::{LayoutTreeBuilder, LayoutTreeUpdate};
 use layout::object::LayoutObject;
 #[cfg(test)]
 use layout::LayoutEngine;
-use layout_style::style::appearance::AppearanceValue;
 use layout_style::style::computed_style::{
     ComputedStyle as StyleComputedStyle, ComputedStyleBuilder,
 };
@@ -164,7 +163,7 @@ fn SelectDisplayedText(document: &Document, index: usize) -> String {
 }
 // Author shadow attachment consumes DOM's single active flat-tree view. UA
 // controls still have specialized owners below (source file nodes, synthesized
-// editor/slider/menu, and host-painted meter). Preserve that existing
+// editor/menu, and host-painted meter). Preserve that existing
 // projection until each adapter migrates together with its source shadow tree;
 // entering a control UA root here would duplicate content or source theme painting.
 // SVGUseElement owns real SVG descendants and uses ordinary flat-tree attachment.
@@ -192,6 +191,12 @@ pub(super) fn AttachmentChildren(
     // -internal-datetime-container (the DateTimeEditElement fields and the
     // picker indicator) attaches through the flat tree.
     if document.DateTimePickerIndicator(index).is_some() {
+        return document.FlatTreeChildren(index);
+    }
+    // RangeInputType::CreateShadowSubtree (range_input_type.cc:274-289).
+    // BlockLayoutAlgorithm recognizes the actual UA thumb and obtains the
+    // value from its owning input when adjusting the inline offset.
+    if document.InputType(index) == Some(DOMInputType::kRange) {
         return document.FlatTreeChildren(index);
     }
     // cpp: color_input_type.cc:225-239. ColorInputType's swatch wrapper and
@@ -1218,7 +1223,6 @@ fn AppendSelectedChildren<'a>(
             continue;
         }
         let kind = ElementKind(document, child, source_style);
-        let range = document.InputType(child) == Some(DOMInputType::kRange);
         let file = document.InputType(child) == Some(DOMInputType::kFile);
         let select = node.IsHTMLElement("select");
         let menu = select && document.SelectUsesMenuList(child);
@@ -1226,14 +1230,6 @@ fn AppendSelectedChildren<'a>(
         // block size is LayoutBox::DefaultIntrinsicContentBlockSize's
         // ListBoxItemBlockSize * ListBoxSize (layout_box.cc:1324-1336), from
         // its laid-out options, never a fixed height on a copied style.
-        let adjusted_style = if range && source_style.Height().IsAuto() {
-            let mut builder = ComputedStyleBuilder::from_style(source_style);
-            builder.SetHeight(&foundation::Length::Fixed(16.0));
-            builder.TakeStyle()
-        } else {
-            std::ptr::null_mut()
-        };
-        let attached_style = unsafe { adjusted_style.as_ref() }.unwrap_or(source_style);
         let replaced_image_shader = None;
         let resources = layout::values::StyleResourceBindings::FromParts(&replaced_image_shader);
         let broken_image_resources = document.HTMLImageBrokenResources(child);
@@ -1275,7 +1271,7 @@ fn AppendSelectedChildren<'a>(
             tree.AddReplacedFromStyle(
                 unsafe { &mut *parent },
                 node.Id(),
-                attached_style,
+                source_style,
                 &resources,
                 image_resource_id,
                 node.Name().into(),
@@ -1285,7 +1281,7 @@ fn AppendSelectedChildren<'a>(
             let Some(object) = tree.TryAddBoxFromStyle(
                 unsafe { &mut *parent },
                 node.Id(),
-                attached_style,
+                source_style,
                 &resources,
                 image_resource_id,
                 node.Name().into(),
@@ -1324,38 +1320,6 @@ fn AppendSelectedChildren<'a>(
             if let Some(update) = document.ImageLoaderLayoutUpdate(child) {
                 LayoutTreeBuilder::UpdateVideoPosterResource(unsafe { &mut *object }, update);
             }
-        }
-        if range {
-            let mut track_builder = ComputedStyleBuilder::from_style(attached_style);
-            track_builder.SetDisplay(style_values::EDisplay::kFlex);
-            track_builder.SetHeight(&foundation::Length::Fixed(16.0));
-            track_builder.SetWidth(&foundation::Length::Percent(100.0));
-            let track_style = track_builder.TakeStyle();
-            let track = tree.AddBoxFromStyle(
-                unsafe { &mut *object },
-                node.Id() | (1 << 61),
-                unsafe { &*track_style },
-                &resources,
-                None,
-                "::-webkit-slider-container".into(),
-                NodeKind::kBox,
-                false,
-            ) as *mut LayoutObject;
-            let mut thumb_builder = ComputedStyleBuilder::from_style(unsafe { &*track_style });
-            thumb_builder.SetWidth(&foundation::Length::Fixed(16.0));
-            thumb_builder.SetHeight(&foundation::Length::Fixed(16.0));
-            thumb_builder.SetEffectiveAppearance(AppearanceValue::kSliderThumbHorizontal);
-            let thumb_style = thumb_builder.TakeStyle();
-            tree.AddBoxFromStyle(
-                unsafe { &mut *track },
-                node.Id() | (1 << 60),
-                unsafe { &*thumb_style },
-                &resources,
-                None,
-                "::-webkit-slider-thumb".into(),
-                NodeKind::kSliderThumb,
-                false,
-            );
         }
         if file {
             // FileInputType owns real UA-shadow nodes. Project their resolved
@@ -1454,9 +1418,9 @@ fn AppendSelectedChildren<'a>(
                 None => {
                     let mut inner_builder =
                         layout_style::style::anonymous_style::CreateAnonymousStyleBuilderWithDisplay(
-                            attached_style,
+                            source_style,
                             style_values::EDisplay::kBlock,
-                            attached_style.AppliedTextDecorations() as *const _ as *mut _,
+                            source_style.AppliedTextDecorations() as *const _ as *mut _,
                         );
                     inner_builder.SetFlexGrow(1.0);
                     inner_builder.SetFlexShrink(1.0);
@@ -1708,7 +1672,7 @@ fn AppendSelectedChildren<'a>(
                 image_bit: 1 << 60,
             },
         );
-        if !matches!(kind, NodeKind::kReplaced | NodeKind::kFrame) && !textarea && !menu && !range {
+        if !matches!(kind, NodeKind::kReplaced | NodeKind::kFrame) && !textarea && !menu {
             let mut own_first = if CanonicalIsBlockContainer(source_style.Display()) {
                 resolved.first_letter.as_ref().and_then(|pseudo| {
                     FindFirstLetterCandidate(document, child, source_style).map(|candidate| {

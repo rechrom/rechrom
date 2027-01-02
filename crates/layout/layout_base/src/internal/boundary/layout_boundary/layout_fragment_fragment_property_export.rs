@@ -1166,6 +1166,38 @@ pub(crate) fn LiveFormControl(
                 == Some(crate::internal::form_control_types::FormControlType::kInputRange)
             {
                 control.value_ratio = Some(element.RatioValue());
+                // ThemePainterDefault::PaintSliderTrack (theme_painter_default.cc:636-649).
+                // Read the same resident LayoutBoxes as hit testing. CSS can
+                // size the thumb, so its location cannot be derived from value.
+                if let Some(thumb) = document.RangeSliderThumb(index) {
+                    let thumb = crate::internal::layout_object::LayoutObjectForNode(
+                        document.NodeHandle(thumb),
+                    );
+                    let thumb = DynamicTo::<LayoutBox>(thumb);
+                    let input = DynamicTo::<LayoutBox>(object as *const LayoutObject);
+                    if let (Some(input), Some(thumb)) = unsafe { (input.as_ref(), thumb.as_ref()) } {
+                        let point = thumb.PhysicalLocation()
+                            + (input.BorderOutsets() + input.PaddingOutsets()).Offset();
+                        control.slider_thumb_position = (point.left.Round(), point.top.Round());
+                    }
+                }
+            } else if matches!(appearance,
+                AppearanceValue::kSliderThumbHorizontal | AppearanceValue::kSliderThumbVertical)
+            {
+                // SliderThumbElement::IsDisabledFormControl (slider_thumb_element.cc:78-80).
+                if let Some(host) = element.OwnerShadowHost() {
+                    control.disabled = LiveIsDisabledFormControl(host);
+                    let host = crate::internal::layout_object::LayoutObjectForNode(
+                        document.NodeHandle(host.Index()),
+                    );
+                    if let Some(host) = unsafe { host.as_ref() } {
+                        let style = host.StyleRef();
+                        control.slider_host_accent = style.AccentColorResolved().map(|color| {
+                            (layout_style_paint::style_paint_values::ColorValue(color),
+                             style.DarkColorScheme())
+                        });
+                    }
+                }
             }
             // ThemePainterDefault::PaintInnerSpinButton (theme_painter_
             // default.cc:732-736): `spin_up` when the SpinButtonElement's

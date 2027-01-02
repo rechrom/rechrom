@@ -3124,6 +3124,7 @@ impl PersistentDocument {
         self.EnsureColorUAShadowTree(element);
         self.EnsureTemporalUAShadowTree(element);
         self.EnsureFileUAShadowTree(element);
+        self.EnsureRangeUAShadowTree(element);
         self.EnsureMeterUAShadowTree(element);
         self.EnsureProgressUAShadowTree(element);
         self.UpdateDirectionalitySubtree(element);
@@ -3446,6 +3447,7 @@ impl PersistentDocument {
         self.EnsureColorUAShadowTree(clone);
         self.EnsureTemporalUAShadowTree(clone);
         self.EnsureFileUAShadowTree(clone);
+        self.EnsureRangeUAShadowTree(clone);
         self.EnsureMeterUAShadowTree(clone);
         self.EnsureProgressUAShadowTree(clone);
         if deep {
@@ -3499,6 +3501,7 @@ impl PersistentDocument {
         self.EnsureColorUAShadowTree(element);
         self.EnsureTemporalUAShadowTree(element);
         self.EnsureFileUAShadowTree(element);
+        self.EnsureRangeUAShadowTree(element);
     }
     fn EnsureTextControlUAShadowTreeInternal(&mut self, element: usize, update_view: bool) {
         let is_textarea = self.arena[element].IsElement("textarea", DOMNamespace::kHTML);
@@ -4928,7 +4931,21 @@ impl PersistentDocument {
     // Chromium range_input_type.cc:274-290; native subclass pseudo identities
     // remain attached to the same UA DOM nodes consumed by style and layout.
     pub fn EnsureRangeUAShadowTree(&mut self, element: usize) {
+        if !self.arena[element].IsHTMLElement("input") {
+            return;
+        }
         if self.InputType(element) != Some(DOMInputType::kRange) {
+            // html_input_element.cc:484-489. UpdateType destroys the previous view's
+            // subtree. Leave other parts of the reused UA shadow root alone.
+            if let Some(container) = self.UAShadowPseudoElement(element, "-webkit-slider-container") {
+                for pseudo in ["-webkit-slider-thumb", "-webkit-slider-runnable-track"] {
+                    if let Some(part) = self.UAShadowPseudoElement(element, pseudo) {
+                        self.RemoveUAShadowPseudoElementIdentity(element, part);
+                    }
+                }
+                self.RemoveUAShadowPseudoElementIdentity(element, container);
+                self.Remove(container);
+            }
             return;
         }
         let root = self
@@ -4973,6 +4990,21 @@ impl PersistentDocument {
     /// EventTarget factories must not infer these classes from ids or tags.
     pub fn RangeSliderShadowPart(&self, node: usize) -> Option<(usize, DOMRangeShadowPart)> {
         self.range_slider_shadow_parts.get(&node).copied()
+    }
+    // RangeInputType::UpdateView (range_input_type.cc:337-341). Notify
+    // the resident thumb through the geometry channel. Changing the value
+    // alone does not reattach the host or its shadow subtree.
+    fn UpdateRangeView(&mut self, input: usize) {
+        let Some(thumb) = self.RangeSliderThumb(input) else { return };
+        if !self.MayHaveRenderedSubtree(thumb) {
+            return;
+        }
+        self.layout_updates.geometry_input_nodes.insert(self.arena[thumb].id);
+        self.InvalidateLayoutGeometry();
+        self.layout_updates.measurement_geometry_revision = self
+            .layout_updates
+            .measurement_geometry_revision
+            .wrapping_add(1);
     }
     pub fn RangeSliderThumb(&self, element: usize) -> Option<usize> {
         if self.InputType(element) != Some(DOMInputType::kRange) {
@@ -7521,6 +7553,7 @@ impl PersistentDocument {
             self.EnsureColorUAShadowTree(element);
             self.EnsureTemporalUAShadowTree(element);
             self.EnsureFileUAShadowTree(element);
+            self.EnsureRangeUAShadowTree(element);
         }
         if meter_state_changed {
             self.SyncMeterValueAppearance(element);
@@ -8029,6 +8062,7 @@ impl PersistentDocument {
             self.EnsureColorUAShadowTree(element);
             self.EnsureTemporalUAShadowTree(element);
             self.EnsureFileUAShadowTree(element);
+            self.EnsureRangeUAShadowTree(element);
         }
         if namespace_uri.is_empty()
             && self.arena[element].IsHTMLElement("meter")
@@ -10195,7 +10229,11 @@ impl PersistentDocument {
         // cpp: HTMLTextAreaElement::SetValueCommon (603-643). An equal value
         // preserves source geometry; actual editor/suggestion changes revoke
         // it here, at the DOM owner, before Document projects lifecycle effects.
-        if changed || had_suggested_value || autofill_changed {
+        // RangeInputType::DidSetValue (range_input_type.cc:328-331).
+        let range = self.InputType(node) == Some(DOMInputType::kRange);
+        if range && changed {
+            self.UpdateRangeView(node);
+        } else if changed || had_suggested_value || autofill_changed {
             self.RecordLayoutGeometryChange(node);
         }
         if !changed {
@@ -10248,7 +10286,9 @@ impl PersistentDocument {
         if placeholder_was_visible != self.TextControlPlaceholderIsVisible(node) {
             self.RecordStyleChange(crate::style_state::StyleChange::PlaceholderShown(node));
         }
-        self.RecordLayoutInputChange(node);
+        if !range {
+            self.RecordLayoutInputChange(node);
+        }
     }
 
     fn IsAutofillFormControl(&self, node: usize) -> bool {
@@ -13209,6 +13249,11 @@ impl PersistentDocument {
         };
         if initialize {
             self.InitializeInputValue(node);
+            // range_input_type.cc:312-326. Bounds and step can move the
+            // thumb even if sanitization leaves the numeric value unchanged.
+            if kind == DOMInputType::kRange {
+                self.UpdateRangeView(node);
+            }
         }
     }
 }
