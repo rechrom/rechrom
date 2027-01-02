@@ -473,7 +473,7 @@ impl HTMLParserHost for ParserHost {
             // Register before yielding the arena. A lifecycle walk while the
             // parser is waiting must not create a second LinkStyle client.
             let id = document.Node(element).Id();
-            document.StyleStateMut().link_style_requests.insert(id, signature);
+            document.SetLinkStyleRequest(id, signature);
         }
         if phase == ParserElementPhase::kInserted && document.Node(element).IsHTMLElement("img") {
             let page = self.0.borrow().page.clone();

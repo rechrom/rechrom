@@ -249,9 +249,6 @@ pub struct StyleState {
     pub(crate) style_flag_nodes: std::cell::RefCell<Vec<usize>>,
     pub counter_styles: Option<std::rc::Rc<dyn ICounterStyleResolver>>,
     pub sheet_revision: u64,
-    /// LinkStyle request lifetime. Disconnecting an owner invalidates its
-    /// pending load even if it is reinserted with the very same attributes.
-    pub link_style_requests: UpdateMap<u64, std::rc::Rc<str>>,
     pub parsed_style_elements: UpdateSet<u64>,
     pub dirty_style_elements: UpdateSet<u64>,
     // Media type, viewport width/height, resolution, preferred color scheme.
@@ -361,7 +358,6 @@ impl StyleState {
             sheet_revision: 0,
             counter_styles: None,
             environment: None,
-            link_style_requests: HashMap::new_in(owner.clone()),
             parsed_style_elements: HashSet::new_in(owner.clone()),
             dirty_style_elements: HashSet::new_in(owner.clone()),
             all_dirty: true,
