@@ -1,9 +1,8 @@
-//! SVG overrides of LayoutObject::MapToVisualRectInAncestorSpaceInternal and
-//! their shared SVGLayoutSupport::MapToVisualRectInAncestorSpace, Chromium
+//! SVG overrides of LayoutObject coordinate and visual-rect mapping, Chromium
 //! 6c1d401fcca5e1b0030563a90c2f2bba168e0c15:
 //! core/layout/svg/layout_svg_model_object.cc:110-122,
-//! core/layout/svg/layout_svg_block.cc:191-207 and
-//! core/layout/svg/svg_layout_support.cc:86-178.
+//! core/layout/svg/layout_svg_block.cc:165-207 and
+//! core/layout/svg/svg_layout_support.cc:86-222.
 //! Reached from
 //! LayoutObject's visual-rect virtual dispatch for every SVG child that is
 //! not a LayoutInline or LayoutText (those keep their own HTML bodies, as
@@ -17,13 +16,62 @@ use layout_base::internal::layout_box_model_object::LayoutBoxModelObject;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use layout_geometry::geometry::physical_rect::PhysicalRectExt;
 
-use crate::layout_svg_foreign_object::LayoutSVGForeignObject;
 use crate::layout_svg_root::LayoutSVGRoot;
+
+// LayoutSVGBlock::MapLocalToAncestor and MapAncestorToLocal
+// (layout_svg_block.cc:165-189). Only the block classes cross between a
+// local HTML box and SVG user coordinates. PhysicalLocation dispatches to
+// the zoomed x/y of LayoutSVGForeignObject.
+fn BlockLocation(object: &LayoutObject) -> Option<foundation::PhysicalOffset> {
+    match object.RuntimeClass() {
+        LayoutObjectClass::SvgForeignObject | LayoutObjectClass::SvgText => {
+            let block = unsafe { DynamicTo::<LayoutBox>(object as *const LayoutObject).as_ref() }
+                .expect("LayoutSVGBlock is a LayoutBox");
+            Some(block.PhysicalLocation())
+        }
+        _ => None,
+    }
+}
+
+// SVGLayoutSupport::MapLocalToAncestor (svg_layout_support.cc:181-201).
+// The caller resumes its existing ancestor loop at the parent.
+pub(crate) fn MapLocalToParent(object: &LayoutObject, state: &mut TransformState) {
+    if let Some(location) = BlockLocation(object) {
+        state.Move(location, TransformState::kFlattenTransform);
+    }
+    state.ApplyTransform(
+        &object.LocalToSVGParentTransform().ToTransform(),
+        TransformState::kFlattenTransform,
+    );
+    if let Some(parent) = unsafe { object.Parent().as_ref() }.filter(|p| p.IsSVGRoot()) {
+        state.ApplyTransform(
+            &root(parent).ContentTransform().ToTransform(),
+            TransformState::kFlattenTransform,
+        );
+    }
+}
+
+// SVGLayoutSupport::MapAncestorToLocal (svg_layout_support.cc:203-222).
+// TransformState un-applies the matrices. Move into the HTML box last.
+pub(crate) fn MapAncestorToLocal(
+    object: &LayoutObject,
+    ancestor: *const LayoutBoxModelObject,
+    state: &mut TransformState,
+    mode: layout_base::internal::map_coordinates_flags::MapCoordinatesFlags,
+) {
+    let mut transform = AffineTransform::default();
+    let svg_root = ComputeTransformToSVGRoot(object, &mut transform, None);
+    svg_root.MapAncestorToLocal(ancestor, state, mode);
+    state.ApplyTransform(&transform.ToTransform(), TransformState::kFlattenTransform);
+    if let Some(location) = BlockLocation(object) {
+        state.Move(location, TransformState::kFlattenTransform);
+    }
+}
 
 /// LayoutSVGModelObject::MapToVisualRectInAncestorSpaceInternal
 /// (layout_svg_model_object.cc:110-122) and
 /// LayoutSVGBlock::MapToVisualRectInAncestorSpaceInternal
-/// (layout_svg_block.cc:191-207), selected by the most-derived class.
+/// (layout_svg_block.cc:165-207), selected by the most-derived class.
 pub(crate) fn MapToVisualRectInAncestorSpaceInternal(
     object: &LayoutObject,
     ancestor: *const LayoutBoxModelObject,
@@ -33,21 +81,8 @@ pub(crate) fn MapToVisualRectInAncestorSpaceInternal(
     transform_state.Flatten();
     let mut rect =
         PhysicalRect::FastAndLossyFromRectF(&transform_state.LastPlanarQuad().BoundingBox());
-    // LayoutSVGBlock: convert from local HTML coordinates to local SVG
-    // coordinates (layout_svg_block.cc:199-200).
-    match object.RuntimeClass() {
-        LayoutObjectClass::SvgForeignObject => {
-            let foreign = unsafe {
-                &*(object as *const LayoutObject).cast::<LayoutSVGForeignObject>()
-            };
-            rect.Move(&foreign.PhysicalLocation());
-        }
-        LayoutObjectClass::SvgText => {
-            let box_ = unsafe { DynamicTo::<LayoutBox>(object as *const LayoutObject).as_ref() }
-                .expect("LayoutSVGText is a LayoutSVGBlock");
-            rect.Move(&box_.PhysicalLocation());
-        }
-        _ => {}
+    if let Some(location) = BlockLocation(object) {
+        rect.Move(&location);
     }
     // Apply other mappings on local SVG coordinates.
     let local = gfx::RectF::from(rect);
@@ -86,13 +121,13 @@ fn MapToSVGRootIncludingFilter(object: &LayoutObject, local_visual_rect: &gfx::R
 fn ComputeTransformToSVGRoot<'a>(
     object: &'a LayoutObject,
     root_border_box_transform: &mut AffineTransform,
-    filter_skipped: &mut bool,
+    mut filter_skipped: Option<&mut bool>,
 ) -> &'a LayoutSVGRoot {
     debug_assert!(object.IsSVGChild());
     let mut parent = object;
     while !parent.IsSVGRoot() {
-        if parent.StyleRef().HasFilter() {
-            *filter_skipped = true;
+        if let Some(skipped) = filter_skipped.as_deref_mut() {
+            *skipped |= parent.StyleRef().HasFilter();
         }
         root_border_box_transform.PostConcat(parent.LocalToSVGParentTransform());
         parent = unsafe { &*parent.Parent() };
@@ -121,7 +156,7 @@ fn MapToVisualRectInAncestorSpace(
     let mut root_border_box_transform = AffineTransform::default();
     let mut filter_skipped = false;
     let svg_root =
-        ComputeTransformToSVGRoot(object, &mut root_border_box_transform, &mut filter_skipped);
+        ComputeTransformToSVGRoot(object, &mut root_border_box_transform, Some(&mut filter_skipped));
 
     let adjusted_rect =
         if filter_skipped && !visual_rect_flags.Has(VisualRectFlag::kIgnoreFilters) {

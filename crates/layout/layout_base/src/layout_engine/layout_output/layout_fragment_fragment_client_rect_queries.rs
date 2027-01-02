@@ -102,7 +102,6 @@ pub(super) fn transform_to_root(
         if let Some(model) = box_model {
             offset += model.StickyPositionOffset();
         }
-        world.Translate3d(offset.left.ToFloat(), offset.top.ToFloat(), 0.);
         let mut svg_viewport = None;
         let mut svg_local = None;
         if let Some(object) = object.filter(|o| o.IsSVG()) {
@@ -112,7 +111,11 @@ pub(super) fn transform_to_root(
         }
         if let Some(matrix) = svg_local {
             world.PreConcat(&gfx::Transform::ColMajor(&matrix.values));
-        } else if let Some(object) = object {
+        }
+        // LayoutSVGBlock maps its physical location inside the SVG transform
+        // (layout_svg_block.cc:165-176). CSS box offsets remain outside CSS transforms.
+        world.Translate3d(offset.left.ToFloat(), offset.top.ToFloat(), 0.);
+        if let Some(object) = object.filter(|_| svg_local.is_none()) {
             if object.IsBox() && object.StyleRef().HasTransformRelatedProperty() {
                 let size = step.fragment.Size();
                 let mut local = gfx::Transform::default();

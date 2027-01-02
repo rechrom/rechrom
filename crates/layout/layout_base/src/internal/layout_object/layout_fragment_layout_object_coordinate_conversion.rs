@@ -187,6 +187,10 @@ impl LayoutObject {
         if std::ptr::eq(self, ancestor.cast()) {
             return;
         }
+        if self.UsesSVGCoordinateMapping() {
+            self.RequireSvgLayout().MapAncestorToLocal(self, ancestor, state, mode);
+            return;
+        }
         let canvas = self.CanvasForDrawingLayoutObject();
         if !canvas.is_null() {
             if canvas.cast_const() != ancestor.cast() {
@@ -292,24 +296,9 @@ impl LayoutObject {
         let mut current = self as *const LayoutObject;
         while current != ancestor_object {
             let current_object = unsafe { &*current };
-            // SVGLayoutSupport::MapLocalToAncestor, svg_layout_support.cc:
-            // 181-200. SVG user space crosses the root's viewBox/zoom once,
-            // then the ordinary CSS LayoutBox container mapping resumes.
-            if current_object.IsSVGChild() {
-                state.ApplyTransform(
-                    &current_object.LocalToSVGParentTransform().ToTransform(),
-                    TransformState::kFlattenTransform,
-                );
-                let parent = current_object.Parent();
-                if let Some(parent) = unsafe { parent.as_ref() } {
-                    if parent.IsSVGRoot() {
-                        state.ApplyTransform(
-                            &parent.LocalToSVGParentTransform().ToTransform(),
-                            TransformState::kFlattenTransform,
-                        );
-                    }
-                }
-                current = parent;
+            if current_object.UsesSVGCoordinateMapping() {
+                current_object.RequireSvgLayout().MapLocalToParent(current_object, state);
+                current = current_object.Parent();
                 continue;
             }
             let canvas = current_object.CanvasForDrawingLayoutObject();

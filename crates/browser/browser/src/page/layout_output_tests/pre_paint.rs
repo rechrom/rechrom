@@ -1,5 +1,6 @@
 //! Observe one selected instance at a time, then check their coordination.
 mod independent;
+mod geometry;
 mod walk;
 pub(super) use independent::verify_independent_replacements;
 use paint::registry::pre_paint::*;

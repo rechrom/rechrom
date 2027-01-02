@@ -4,19 +4,10 @@ use super::*;
 use crate::internal::{layout_inline::LayoutInline, layout_view::LayoutView};
 
 impl LayoutObject {
-    pub(crate) fn MapVisualRectInternalDispatch(
-        &self,
-        ancestor: *const LayoutBoxModelObject,
-        state: &mut TransformState,
-        flags: VisualRectFlags,
-    ) -> bool {
-        self.CheckIsNotDestroyed();
-        // These are owning-class virtuals. LayoutSVGModelObject and
-        // LayoutSVGBlock override it (layout_svg_model_object.cc:110-122,
-        // layout_svg_block.cc:191-207) with SVGLayoutSupport's mapping, owned
-        // by the SVG package; LayoutSVGInline and LayoutSVGInlineText keep the
-        // LayoutInline / LayoutText bodies below.
-        if self.IsSVGChild()
+    // LayoutSVGModelObject and LayoutSVGBlock override coordinate and
+    // visual-rect mapping. SVG inline and text runs use their HTML bases.
+    pub(super) fn UsesSVGCoordinateMapping(&self) -> bool {
+        self.IsSVGChild()
             && !matches!(
                 self.RuntimeClass(),
                 LayoutObjectClass::SvgInline
@@ -24,7 +15,16 @@ impl LayoutObject {
                     | LayoutObjectClass::SvgTextPath
                     | LayoutObjectClass::SvgInlineText
             )
-        {
+    }
+
+    pub(crate) fn MapVisualRectInternalDispatch(
+        &self,
+        ancestor: *const LayoutBoxModelObject,
+        state: &mut TransformState,
+        flags: VisualRectFlags,
+    ) -> bool {
+        self.CheckIsNotDestroyed();
+        if self.UsesSVGCoordinateMapping() {
             return self.RequireSvgLayout().MapToVisualRect(self, ancestor, state, flags);
         }
         let view = DynamicTo::<LayoutView>(self as *const LayoutObject);

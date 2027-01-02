@@ -21,7 +21,6 @@ pub(crate) use paint_input_types::paint_input::{
     PaintTransformOrigin, PaintTransformReferenceBox, SvgFilterPrimitiveKind,
 };
 pub(crate) use paint_input_types::PaintResources;
-pub(crate) use style_values::EPosition;
 
 pub(crate) use crate::background::{ResolveBackgroundTile, ResolveBackgroundTileSize};
 pub(crate) use crate::border::{

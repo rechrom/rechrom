@@ -86,6 +86,16 @@ pub trait ISvgGeometry {
     fn TextObjectBoundingBox(&self, object: &LayoutObject) -> gfx::RectF;
     fn TextVisualRect(&self, object: &LayoutObject) -> gfx::RectF;
     fn RootVisualOverflowIncludingFilters(&self, object: &LayoutObject) -> PhysicalRect;
+    /// Convert one SVG step, including the viewport when the parent is the root.
+    fn MapLocalToParent(&self, object: &LayoutObject, state: &mut TransformState);
+    /// Map through the outer CSS box and the inverse SVG transform chain.
+    fn MapAncestorToLocal(
+        &self,
+        object: &LayoutObject,
+        ancestor: *const LayoutBoxModelObject,
+        state: &mut TransformState,
+        mode: super::map_coordinates_flags::MapCoordinatesFlags,
+    );
     fn MapToVisualRect(
         &self,
         object: &LayoutObject,

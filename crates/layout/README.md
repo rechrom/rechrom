@@ -2313,6 +2313,23 @@ exports the contracts and implementations through `layout::registry`.
 | ├─ `attributes` | `ISvgTextAttributesEngine` | [SvgTextAttributesEngine](svg/layout_algo_svg_text_attributes/src/lib.rs) resolves character positions, textLength and textPath ranges |
 | └─ `text` | `ISvgTextLayoutEngine` | [SvgTextLayoutEngine](svg/layout_algo_svg_text/src/lib.rs) positions characters, maps paths and writes back physical fragment geometry |
 
+The selected engine also owns [SVG coordinate mapping](svg/layout_algo_svg/src/svg_visual_rect_mapping.rs)
+through `ISvgGeometry`. LayoutObject walks the CSS ancestors. At an SVG
+child, `MapLocalToParent` moves an HTML box by its physical location,
+applies its local SVG transform and crosses the root viewport once.
+`MapAncestorToLocal` uses the root's CSS mapping, undoes the SVG transforms
+and finally subtracts the box location. Visual bounds use that same
+location. See Blink’s `layout_svg_block.cc:165-207` and
+`svg_layout_support.cc:181-222`.
+
+For a `foreignObject`, the [style resolver](../style/resolve/resolver/src/svg_presentation_attributes.rs)
+puts x, y, width and height into the cascade. [LayoutSVGForeignObject](svg/layout_algo_svg/src/layout_svg_foreign_object.rs)
+resolves the viewport from the computed style. Its HTML descendants inherit
+the local paint offset inside the SVG transform. The
+[Page test](../browser/browser/src/page/layout_output_tests/pre_paint/geometry.rs)
+checks the mask bounds, DOM rectangle and inverse point mapping before
+and after moving the box.
+
 The two text phases run at different points. InlineNode collects attributes
 directly for zero or one character. Longer runs use FindSvgTextChunks and
 consume the returned IFC offsets to map anchored chunks to DOM text

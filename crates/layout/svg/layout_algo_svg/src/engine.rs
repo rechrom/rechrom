@@ -532,7 +532,10 @@ fn SvgPaintGeometry(
         // by NeedsTransformForSVGChild. Keep the visual rect in local space.
         // core/layout/svg/layout_svg_text.cc:267-280,329-337 and
         // core/paint/paint_property_tree_builder.cc:1215-1228,1263-1286.
-        LayoutObjectClass::SvgShape | LayoutObjectClass::SvgImage | LayoutObjectClass::SvgText => {
+        LayoutObjectClass::SvgShape
+        | LayoutObjectClass::SvgImage
+        | LayoutObjectClass::SvgText
+        | LayoutObjectClass::SvgForeignObject => {
             let transform = SvgLocalToParentTransform(object);
             (
                 // NeedsTransformForSVGChild (paint_property_tree_builder.cc:
@@ -751,6 +754,18 @@ impl ISvgGeometry for SvgLayoutEngine {
     fn RootVisualOverflowIncludingFilters(&self, object: &LayoutObject) -> PhysicalRect {
         unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGRoot>() }
             .VisualOverflowRectIncludingFilters()
+    }
+    fn MapLocalToParent(&self, object: &LayoutObject, state: &mut TransformState) {
+        crate::svg_visual_rect_mapping::MapLocalToParent(object, state);
+    }
+    fn MapAncestorToLocal(
+        &self,
+        object: &LayoutObject,
+        ancestor: *const LayoutBoxModelObject,
+        state: &mut TransformState,
+        mode: layout_base::internal::map_coordinates_flags::MapCoordinatesFlags,
+    ) {
+        crate::svg_visual_rect_mapping::MapAncestorToLocal(object, ancestor, state, mode);
     }
     fn MapToVisualRect(
         &self,

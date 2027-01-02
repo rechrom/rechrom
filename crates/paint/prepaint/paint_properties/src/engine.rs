@@ -311,10 +311,6 @@ impl PropertyWriter<'_> {
         // (MaskAdjustedOpacityOf reads it outside an update).
         *self.mask_suppresses_opacity =
             style.is_some_and(|style| MaskSuppressesOpacity(style, &authored_mask_images));
-        let position = match fragment.GetLayoutObject() {
-            Some(object) if fragment.paint.HasSource() => object.StyleRef().GetPosition(),
-            _ => EPosition::kStatic,
-        };
         let layer = ClassifyFragmentPaintLayer(fragment, inherited.root, inherited.flex_or_grid_item);
         node.is_paint_layer = layer.is_paint_layer;
         let facts = fragment.paint.LivePaintLayerFacts();
@@ -329,75 +325,25 @@ impl PropertyWriter<'_> {
         let mut has_active_transform_animation = false;
         let mut has_non_composited_transform = false;
         let mut pre_transform = None;
-        // The live source object (`object_`): NeedsElementCanvasTransform,
-        // StickyConstraints / StickyPositionOffset and the LayoutSVG
-        // transforms are read on it, as PaintPropertyTreeBuilder does.
         let source_object = fragment.GetLayoutObject();
-        let canvas_transform =
-            source_object.and_then(LayoutObject::ElementCanvasTransformInput);
-        if geometry.applies_transform || canvas_transform.is_some() {
+        let canvas_transform = source_object.and_then(LayoutObject::ElementCanvasTransformInput);
+        if !geometry.transforms.is_empty() || canvas_transform.is_some() {
             node.applies_transform = true;
-            // Distinct source roles retain their identities when a preceding
-            // sticky/viewport translation is added or removed. Assigning slots
-            // by matrix index would accidentally recycle another role.
-            let mut source_roles = Vec::new();
-            if geometry.applies_paint_offset_translation {
-                source_roles.push(PaintPropertyRole::PaintOffsetTranslation);
-            }
-            if position == EPosition::kSticky
-                && source_object.is_some_and(|object| {
-                    object.HasStickyPaintConstraint() || {
-                        let sticky_offset = object.StickyPaintOffset();
-                        sticky_offset.x != 0.0 || sticky_offset.y != 0.0
-                    }
-                })
-            {
-                source_roles.push(PaintPropertyRole::StickyTranslation);
-            }
-            let has_svg_local_transform = source_object
-                .and_then(LayoutObject::PaintSvgLocalTransform)
-                .is_some();
-            if !has_svg_local_transform {
-                if let Some(style) = style {
-                    source_roles.extend(TransformPropertyRoles(fragment, style));
-                }
-            }
-            if has_svg_local_transform {
-                source_roles.push(PaintPropertyRole::SvgLocalTransform);
-            }
-            if source_object
-                .and_then(LayoutObject::PaintSvgShape)
-                .is_some_and(|shape| shape.local_transform.is_some())
-            {
-                // The source SVG affine matrix is a distinct existing replay
-                // input. Mixed CSS+SVG transform lowering is still adapted;
-                // it is not claimed to match LocalToSVGParentTransform fully.
-                source_roles.push(PaintPropertyRole::SvgLocalTransform);
-            }
-            if fragment.GetLayoutObject().is_some_and(layout::object::DispatchIsLayoutTextCombine) {
-                source_roles.push(PaintPropertyRole::TextCombineTransform);
-            }
-            debug_assert_eq!(source_roles.len(), geometry.transforms.len());
-            // (role, the node's matrix in its property parent's space).
-            let mut operations: Vec<(PaintPropertyRole, TransformMatrix)> = source_roles
-                .into_iter()
-                .zip(geometry.transforms.iter().copied())
-                .collect();
-            if let Some((_, matrix)) = canvas_transform {
-                let index = operations
-                    .iter()
-                    .take_while(|(role, _)| {
-                        matches!(
-                            role,
-                            PaintPropertyRole::PaintOffsetTranslation
-                                | PaintPropertyRole::StickyTranslation
-                        )
-                    })
-                    .count();
-                operations.insert(index, (PaintPropertyRole::ElementCanvasTransform, matrix));
-            }
+            // ElementCanvasTransform belongs between the two location steps
+            // and the authored transforms (UpdateForSelf). It has no effect
+            // on DOM client rects. Borrow both slices without copying matrices.
+            let canvas = canvas_transform.map(|(_, matrix)| (PaintPropertyRole::ElementCanvasTransform, matrix));
+            let prefix = if canvas.is_some() {
+                geometry.transforms.partition_point(|(role, _)| matches!(
+                    role,
+                    PaintPropertyRole::PaintOffsetTranslation | PaintPropertyRole::StickyTranslation
+                ))
+            } else {
+                0
+            };
+            let (translations, rest) = geometry.transforms.split_at(prefix);
             let mut current_rendering_context_id = inherited.rendering_context_id;
-            for (role, property_matrix) in operations.iter() {
+            for (role, property_matrix) in translations.iter().chain(canvas.iter()).chain(rest) {
                 let (role, property_matrix) = (role, *property_matrix);
                 let id = self.RegisterProperty(fragment, *role);
                 let reasons = CompositingReasonFinder::TransformReasons(fragment, *role, false);
@@ -548,7 +494,7 @@ impl PropertyWriter<'_> {
                 ValidateFilters(&authored_filters);
                 has_filter_that_moves_pixels = HasFilterThatMovesPixels(&authored_filters);
             }
-            if style.HasPerspective() || geometry.transforms.iter().any(HasPerspective)
+            if style.HasPerspective() || geometry.transforms.iter().any(|(_, matrix)| HasPerspective(matrix))
             {
                 has_perspective = true;
             }

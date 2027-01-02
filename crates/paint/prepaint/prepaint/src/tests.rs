@@ -6,14 +6,14 @@ use crate::walk::{
     SetLayerNeedsRepaintOnCullRectChange,
 };
 use paint_properties::{
-    ClipsOverflow, EnclosingMaskClipRect, HasFilterThatMovesPixels, HasPerspective,
+    EnclosingMaskClipRect, HasFilterThatMovesPixels, HasPerspective,
     NeedsOverflowClip, NeedsPaintOffsetTranslation, PaintTreeNode, PixelSnappedRect,
     PropertyTreeState, ResolveClipPath, ResolveFragmentGeometry, ResolveMaskLayers,
-    SvgTransformToPixelSnappedBorderBox, TransformPropertyRoles,
+    TransformPropertyRoles,
 };
 use layout::result::{FieldsetPaintData, FragmentPaintData, ScrollContainerPaintData, ScrollbarPaintAxis, ScrollbarPaintData};
 use paint_input_types::{FragmentPaintRect, PaintResources};
-use layout::values::{NodeKind, Overflow, Position};
+use layout::values::{NodeKind, Overflow};
 use paint_input_types::layout_input::{
     Offset, PaintPathCommand, PaintPathVerb, Size, SvgShapeData,
     SvgShapeGeometry, TransformMatrix,
@@ -195,203 +195,6 @@ fn moving_filter_is_infinite_locally_without_setting_the_subtree_flag() {
             })
         );
     });
-}
-
-#[test]
-fn layout_view_gets_a_paint_offset_translation_slot_at_zero_offset() {
-    let mut fragment = FragmentPaintData::default();
-    fragment.paint.has_source = true;
-    fragment.paint.establishes_paint_state = true;
-    fragment.paint.is_box_model_object = true;
-    fragment.paint.is_layout_view = true;
-    assert!(NeedsPaintOffsetTranslation(
-        &fragment,
-        fragment.Style()
-    ));
-
-    let geometry = ResolveFragmentGeometry(
-        &fragment,
-        fragment.offset,
-        Offset::default(),
-        Offset::default(),
-    );
-    let transforms = &geometry.transforms;
-    assert!(geometry.applies_paint_offset_translation);
-    assert_eq!(transforms.len(), 1);
-    assert_eq!(transforms[0], Default::default());
-}
-
-#[test]
-fn paint_offset_translation_rounds_in_css_pixels_at_high_dpr() {
-    let mut fragment = FragmentPaintData::default();
-    fragment.paint.has_source = true;
-    fragment.paint.establishes_paint_state = true;
-    fragment.paint.is_box_model_object = true;
-    fragment.paint.is_layout_view = true;
-    fragment.resources = Some(Arc::new(PaintResources {
-        device_pixel_ratio: 2.0,
-        ..Default::default()
-    }));
-
-    let geometry = ResolveFragmentGeometry(
-        &fragment,
-        fragment.offset,
-        Offset { x: 0.3, y: 0.0 },
-        Offset::default(),
-    );
-    let transforms = &geometry.transforms;
-    assert_eq!(transforms[0].values[12], 0.0);
-    assert_eq!(geometry.paint_offset.x, 0.3);
-}
-
-#[test]
-fn svg_root_transform_snaps_residual_and_scales_only_document_root() {
-    let mut fragment = FragmentPaintData::default();
-    fragment.paint.source_kind = NodeKind::kSvgRoot;
-    fragment.size = Size {
-        width: 100.0,
-        height: 99.984375,
-    };
-    fragment.paint.svg_viewport = Some(Default::default());
-    let paint_offset = Offset { x: 0.0, y: 0.5 };
-
-    let inline =
-        SvgTransformToPixelSnappedBorderBox(&fragment, paint_offset, 1.0)
-            .unwrap();
-    assert_eq!(inline.values[12], 0.0);
-    assert_eq!(inline.values[13], 1.0);
-    assert_eq!(inline.values[0], 1.0);
-    assert_eq!(inline.values[5], 1.0);
-
-    fragment
-        .paint
-        .svg_viewport
-        .as_mut()
-        .unwrap()
-        .is_document_element = true;
-    let document =
-        SvgTransformToPixelSnappedBorderBox(&fragment, paint_offset, 1.0)
-            .unwrap();
-    assert_eq!(document.values[12], 0.0);
-    assert_eq!(document.values[13], 1.0);
-    assert_eq!(document.values[0], 1.0);
-    assert_eq!(document.values[5], 99.0 / 99.984375);
-}
-
-#[test]
-fn inline_svg_pixel_snap_adjustment_chooses_uniform_or_nonuniform_scale() {
-    let mut fragment = FragmentPaintData::default();
-    fragment.paint.source_kind = NodeKind::kSvgRoot;
-    fragment.paint.svg_viewport = Some(Default::default());
-    fragment
-        .paint
-        .svg_viewport
-        .as_mut()
-        .unwrap()
-        .inline_root_pixel_snapping_scale_adjustment = true;
-    fragment.size = Size {
-        width: 100.4,
-        height: 99.8,
-    };
-
-    let uniform = SvgTransformToPixelSnappedBorderBox(
-        &fragment,
-        Offset::default(),
-        1.0,
-    )
-    .unwrap();
-    assert_eq!(uniform.values[0], 100.0 / 100.4);
-    assert_eq!(uniform.values[5], 100.0 / 100.4);
-
-    fragment.size = Size {
-        width: 1000.4,
-        height: 10.4,
-    };
-    let nonuniform = SvgTransformToPixelSnappedBorderBox(
-        &fragment,
-        Offset::default(),
-        1.0,
-    )
-    .unwrap();
-    assert_eq!(nonuniform.values[0], 1000.0 / 1000.4);
-    assert_eq!(nonuniform.values[5], 10.0 / 10.4);
-}
-
-#[test]
-fn svg_root_transform_snaps_in_artifact_device_space() {
-    let mut fragment = FragmentPaintData::default();
-    fragment.paint.source_kind = NodeKind::kSvgRoot;
-    fragment.size = Size {
-        width: 100.0,
-        height: 100.0,
-    };
-    fragment.paint.svg_viewport = Some(Default::default());
-
-    let transform = SvgTransformToPixelSnappedBorderBox(
-        &fragment,
-        Offset { x: 0.0, y: 1314.5 },
-        2.0,
-    )
-    .unwrap();
-
-    assert_eq!(transform.values[13], 1314.5);
-
-    // The LOCAL paint offset snaps in device space.
-    let property_space =
-        SvgTransformToPixelSnappedBorderBox(&fragment, Offset { x: 0.4, y: 0.4 }, 2.0)
-            .unwrap();
-    assert_eq!(property_space.values[12], 0.5);
-    assert_eq!(property_space.values[13], 0.5);
-
-    fragment.size.width = 0.04;
-    fragment
-        .paint
-        .svg_viewport
-        .as_mut()
-        .unwrap()
-        .is_document_element = true;
-    let tiny_document = SvgTransformToPixelSnappedBorderBox(
-        &fragment,
-        Offset::default(),
-        2.0,
-    )
-    .unwrap();
-    assert_eq!(tiny_document.values[0] * fragment.ViewSize().width, 0.5);
-}
-
-#[test]
-fn sticky_translation_rounds_total_and_retains_local_remainder() {
-    let mut fragment = FragmentPaintData::default();
-    fragment.paint.has_source = true;
-    fragment.paint.establishes_paint_state = true;
-    fragment.paint.is_box_model_object = true;
-    fragment.paint.position = Position::kSticky;
-    fragment.paint.sticky_constraint = Some(Default::default());
-    fragment.paint.sticky_offset.x = 0.5;
-
-    let geometry = ResolveFragmentGeometry(
-        &fragment,
-        fragment.offset,
-        Offset { x: 0.25, y: 0.0 },
-        Offset::default(),
-    );
-    let transforms = &geometry.transforms;
-    assert_eq!(transforms.len(), 2);
-    assert_eq!(transforms[1].values[12], 1.0);
-    assert_eq!(geometry.sticky_pixel_snap_offset.x, 0.25);
-    assert_eq!(geometry.paint_offset.x, -0.25);
-
-    fragment.paint.sticky_offset.x = 0.0;
-    let geometry = ResolveFragmentGeometry(
-        &fragment,
-        fragment.offset,
-        Offset { x: -0.5, y: 0.0 },
-        Offset::default(),
-    );
-    let transforms = &geometry.transforms;
-    assert_eq!(transforms[1].values[12], 0.0);
-    assert_eq!(geometry.sticky_pixel_snap_offset.x, -0.5);
-    assert_eq!(geometry.paint_offset.x, -0.5);
 }
 
 #[test]
@@ -826,48 +629,6 @@ fn canvas_subtree_rejects_tainted_filters_and_foreground_taint_propagates() {
 }
 
 #[test]
-#[ignore = "TODO(LB-fixture): needs a live source style"]
-fn svg_children_do_not_get_html_paint_offset_translation() {
-    let mut fragment = FragmentPaintData::default();
-    fragment.paint.has_source = true;
-    fragment.paint.is_box_model_object = true;
-    fragment.paint.source_kind = NodeKind::kSvgForeignObject;
-    assert!(!NeedsPaintOffsetTranslation(
-        &fragment,
-        fragment.Style()
-    ));
-}
-
-#[test]
-fn svg_foreign_object_mask_clip_uses_css_descendant_overflow_bounds() {
-    let mut fragment = FragmentPaintData::default();
-    fragment.paint.source_kind = NodeKind::kSvgForeignObject;
-    // Layout exports LocalBoundingBoxIncludingSelfPaintingDescendants for
-    // a no-clip foreignObject mask. The negative origin and oversized
-    // extent represent descendant overflow outside the element itself.
-    fragment.paint.css_mask_bounding_box = Some(FragmentPaintRect {
-        offset: Offset { x: -8.0, y: -6.0 },
-        size: Size {
-            width: 140.0,
-            height: 120.0,
-        },
-    });
-    let mut node = PaintTreeNode::default();
-    node.SetOwnedFragmentForTesting(&fragment);
-    node.paint_offset = Offset { x: 20.0, y: 30.0 };
-
-    assert_eq!(
-        node.ResolvedMaskClipRect(),
-        Some(PaintRect {
-            x: 12.0,
-            y: 24.0,
-            width: 140.0,
-            height: 120.0,
-        })
-    );
-}
-
-#[test]
 #[ignore = "TODO(LB-fixture): the clip-path is read from a live source style"]
 fn svg_clip_path_does_not_reapply_parent_paint_offset() {
     let mut fragment = FragmentPaintData::default();
@@ -1093,24 +854,6 @@ fn direct_reason_on_layout_inline_requires_self_painting_layer() {
         &fragment,
         fragment.Style()
     ));
-}
-
-#[test]
-fn svg_root_overflow_clip_follows_computed_overflow() {
-    let mut svg = FragmentPaintData::default();
-    svg.paint.has_source = true;
-    svg.paint.establishes_paint_state = true;
-    svg.paint.source_kind = NodeKind::kSvgRoot;
-    svg.paint.is_layout_box = true;
-
-    // Chromium's NeedsOverflowClip(LayoutSVGRoot) permits outermost SVG
-    // ink overflow when the computed overflow axes are visible.
-    assert!(!ClipsOverflow(&svg));
-    svg.paint.overflow_x = Overflow::kHidden;
-    svg.paint.overflow_y = Overflow::kHidden;
-    svg.paint.should_clip_overflow_along_either_axis = true;
-    svg.paint.should_clip_overflow_along_both_axes = true;
-    assert!(ClipsOverflow(&svg));
 }
 
 #[test]
@@ -1706,64 +1449,6 @@ fn css_mask_property_clip_encloses_fractional_border_box() {
             width: 161.0,
             height: 29.0,
         }
-    );
-}
-
-#[test]
-fn css_no_clip_mask_uses_source_maximum_region_without_clipping() {
-    let mut fragment = FragmentPaintData::default();
-    fragment.size = Size {
-        width: 100.0,
-        height: 80.0,
-    };
-    fragment.paint.css_mask_bounding_box = Some(FragmentPaintRect {
-        offset: Offset { x: -7.0, y: -9.0 },
-        size: Size {
-            width: 140.0,
-            height: 120.0,
-        },
-    });
-    let layer = PaintMaskLayer {
-        image_state: PaintMaskImageState::kInvalid,
-        image: BackgroundImageLayer {
-            origin: BackgroundBox::kContentBox,
-            clip: BackgroundBox::kNoClip,
-            ..BackgroundImageLayer::default()
-        },
-        ..PaintMaskLayer::default()
-    };
-
-    let resolved = ResolveMaskLayers(
-        &fragment,
-        fragment.resources.as_deref(),
-        Offset { x: 20.0, y: 30.0 },
-        1.0,
-        &[layer],
-    );
-    assert_eq!(resolved.len(), 1);
-    assert!(!resolved[0].has_clip);
-    assert_eq!(
-        resolved[0].clip_rect,
-        PaintRect {
-            x: 13.0,
-            y: 21.0,
-            width: 140.0,
-            height: 120.0,
-        }
-    );
-
-    let mut node = PaintTreeNode::default();
-    node.SetOwnedFragmentForTesting(&fragment);
-    node.paint_offset = Offset { x: 20.0, y: 30.0 };
-    node.mask_layers = resolved;
-    assert_eq!(
-        node.ResolvedMaskClipRect(),
-        Some(PaintRect {
-            x: 13.0,
-            y: 21.0,
-            width: 140.0,
-            height: 120.0,
-        })
     );
 }
 

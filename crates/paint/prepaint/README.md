@@ -95,6 +95,30 @@ same updater map the window into local layer space during the existing
 visit. The page decoration branch keeps its infinite cull. See the
 [cross-page examples](../../../docs/logs/architecture/layout-paged-layout.md#culling-the-continuous-flow).
 
+## Resolve a fragment’s transforms
+
+[ResolveFragmentTransforms](paint_properties/src/geometry.rs) reads the live
+LayoutObject and emits each transform with its property role.
+The [property builder](paint_properties/src/engine.rs) consumes those pairs
+in order. It inserts the canvas transform after the paint offset and sticky
+translations, before the authored transforms. An identity sticky node must
+stay in this sequence whenever the box has sticky constraints.
+
+[DOM client rects](prepaint/src/client_rects.rs) use the same calculation.
+They supply the delta from the flat origin to the local property space and
+append matrices to their ancestor stack. The query builds no property nodes.
+PrePaint supplies zero delta and keeps the residual offset for descendants.
+For example, a local offset of 0.25 and a sticky displacement of 0.5 produce
+a translation of 1 and a residual of −0.25. The compositor receives the
+original 0.25. See Blink’s `paint_property_tree_builder.cc` lines 579–584,
+738–803, 917–940 and 4143–4157.
+
+[Browser tests](../../browser/browser/src/page/layout_output_tests/pre_paint/geometry.rs)
+read these slots through the parent's physical child links, which carry
+the offset in the container. They also check SVG overflow and mask bounds.
+The SVG snapping tests in the geometry module take the viewport and size
+directly so they can exercise the optional inline scaling setting.
+
 ## Update properties between walks
 
 [PrePaint](prepaint/src/properties.rs) owns the live property store. Paint

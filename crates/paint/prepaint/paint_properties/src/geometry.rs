@@ -36,32 +36,46 @@ pub fn SvgTransformToPixelSnappedBorderBox(
         return None;
     }
     let viewport = fragment.GetLayoutObject()?.PaintSvgViewport()?;
+    Some(TransformToPixelSnappedBorderBox(
+        &viewport,
+        fragment.ViewSize(),
+        paint_offset,
+        pixel_snap_scale,
+    ))
+}
+
+fn TransformToPixelSnappedBorderBox(
+    viewport: &layout::result::SvgViewportGeometry,
+    size: Size,
+    paint_offset: Offset,
+    pixel_snap_scale: f64,
+) -> TransformMatrix {
     let snapped = PixelSnappedRect(
         &PaintRect {
             x: paint_offset.x,
             y: paint_offset.y,
-            width: fragment.ViewSize().width,
-            height: fragment.ViewSize().height,
+            width: size.width,
+            height: size.height,
         },
         pixel_snap_scale,
     );
     let snapped_width = snapped.width;
     let snapped_height = snapped.height;
     let mut offset_to_border_box = TranslationTransform(snapped.x, snapped.y);
-    if fragment.ViewSize().width != 0.0 && fragment.ViewSize().height != 0.0 {
+    if size.width != 0.0 && size.height != 0.0 {
         let scale = if viewport.is_document_element {
             Some((
-                snapped_width / fragment.ViewSize().width,
-                snapped_height / fragment.ViewSize().height,
+                snapped_width / size.width,
+                snapped_height / size.height,
             ))
         } else if viewport.inline_root_pixel_snapping_scale_adjustment
-            && (fragment.ViewSize().width > snapped_width || fragment.ViewSize().height > snapped_height)
+            && (size.width > snapped_width || size.height > snapped_height)
         {
-            let scale_x = snapped_width / fragment.ViewSize().width;
-            let scale_y = snapped_height / fragment.ViewSize().height;
+            let scale_x = snapped_width / size.width;
+            let scale_y = snapped_height / size.height;
             let uniform_scale = scale_x.min(scale_y);
-            let scaled_width = fragment.ViewSize().width * uniform_scale;
-            let scaled_height = fragment.ViewSize().height * uniform_scale;
+            let scaled_width = size.width * uniform_scale;
+            let scaled_height = size.height * uniform_scale;
             if snapped_width - scaled_width > 1.0 || snapped_height - scaled_height > 1.0 {
                 Some((scale_x, scale_y))
             } else {
@@ -77,10 +91,7 @@ pub fn SvgTransformToPixelSnappedBorderBox(
             offset_to_border_box = MultiplyTransforms(&offset_to_border_box, &scale);
         }
     }
-    Some(MultiplyTransforms(
-        &offset_to_border_box,
-        &viewport.content_transform,
-    ))
+    MultiplyTransforms(&offset_to_border_box, &viewport.content_transform)
 }
 
 /// The location half of FragmentPaintPropertyTreeBuilder::UpdateForSelf for
@@ -95,7 +106,6 @@ pub struct FragmentGeometry {
     /// context_.current.paint_offset, which FragmentData::PaintOffset()
     /// stores (fragment_data.h:32-38).
     pub paint_offset: Offset,
-    pub applies_transform: bool,
     pub applies_paint_offset_translation: bool,
     pub directly_composited_container_paint_offset_subpixel_delta: Offset,
     /// Paint offset captured immediately before StickyTranslation. Chromium
@@ -106,8 +116,9 @@ pub struct FragmentGeometry {
     /// (PaintOffsetTranslation, StickyTranslation, Translate / Rotate /
     /// Scale / Offset / Transform or SvgLocalTransform, the SVG shape's local
     /// matrix, TextCombineTransform), each the node's `matrix` in the space
-    /// of the node before it.
-    pub transforms: Vec<TransformMatrix>,
+    /// of the node before it. Keep the role with its matrix so the slot
+    /// writer never has to reconstruct the sequence from live objects.
+    pub transforms: Vec<(PaintPropertyRole, TransformMatrix)>,
 }
 
 // Source: paint_property_tree_builder.cc:558-578. The local-subframe
@@ -383,10 +394,22 @@ pub fn TransformPropertyRoles(
 // reasons not represented by the typed boundary remain explicitly
 // unsupported; no style/display proxy is substituted for them.
 pub fn NeedsPaintOffsetTranslation(fragment: &FragmentPaintData, style: Option<&ComputedStyle>) -> bool {
-    if !fragment.GetLayoutObject().is_some_and(LayoutObject::IsBoxModelObject) || IsSvgLayoutChild(fragment.paint.SourceKind()) {
+    let Some(object) = fragment.GetLayoutObject() else {
+        return false;
+    };
+    NeedsPaintOffsetTranslationForObject(fragment, object, style, object.HasStickyPaintConstraint())
+}
+
+fn NeedsPaintOffsetTranslationForObject(
+    fragment: &FragmentPaintData,
+    object: &LayoutObject,
+    style: Option<&ComputedStyle>,
+    needs_sticky_translation: bool,
+) -> bool {
+    if !object.IsBoxModelObject() || object.IsSVGChild() {
         return false;
     }
-    if fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutView) {
+    if object.IsLayoutView() || needs_sticky_translation {
         return true;
     }
     let Some(style) = style else {
@@ -395,14 +418,6 @@ pub fn NeedsPaintOffsetTranslation(fragment: &FragmentPaintData, style: Option<&
     if NeedsIsolationNodes(fragment)
         || HasTransformPayload(fragment, style)
         || fragment.ViewHasScrollContainer()
-        || fragment.GetLayoutObject().is_some_and(|object| {
-            // NeedsStickyTranslation: the live sticky box's constraints, or
-            // a non-zero StickyPositionOffset.
-            object.HasStickyPaintConstraint() || {
-                let sticky_offset = object.StickyPaintOffset();
-                sticky_offset.x != 0.0 || sticky_offset.y != 0.0
-            }
-        })
         || crate::reasons::NeedsAnchorPositionScrollAdjustment(fragment)
         || fragment.ViewScrollbarsPaintAsOverlay().is_some()
         || fragment.paint.SourceKind() == NodeKind::kSvgRoot
@@ -413,7 +428,7 @@ pub fn NeedsPaintOffsetTranslation(fragment: &FragmentPaintData, style: Option<&
         return true;
     }
     if HasSupportedDirectCompositingReasons(fragment) || IsBackfaceHidden(style) {
-        return !fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutInline) || fragment.paint.PaintLayerIsSelfPainting();
+        return !object.IsLayoutInline() || fragment.paint.PaintLayerIsSelfPainting();
     }
     false
 }
@@ -522,173 +537,168 @@ pub fn ResolveFragmentGeometry(
     parent_paint_offset: Offset,
     inherited_directly_composited_subpixel_delta: Offset,
 ) -> FragmentGeometry {
-    // UpdatePaintOffset: context_.current.paint_offset += PhysicalLocation().
-    let mut geometry = FragmentGeometry {
-        paint_offset: Offset {
+    let mut transforms = Vec::new();
+    let location = ResolveFragmentTransforms(
+        fragment,
+        Offset {
             x: parent_paint_offset.x + link_offset.x,
             y: parent_paint_offset.y + link_offset.y,
         },
-        applies_transform: false,
-        applies_paint_offset_translation: false,
-        directly_composited_container_paint_offset_subpixel_delta:
-            inherited_directly_composited_subpixel_delta,
+        Offset::default(),
+        |role, matrix| transforms.push((role, matrix)),
+    );
+    let mut delta = inherited_directly_composited_subpixel_delta;
+    if !location.propagate.0 {
+        delta.x = 0.0;
+    }
+    if !location.propagate.1 {
+        delta.y = 0.0;
+    }
+    FragmentGeometry {
+        paint_offset: location.paint_offset,
+        applies_paint_offset_translation: location.paint_offset_translation.is_some(),
+        directly_composited_container_paint_offset_subpixel_delta: delta,
+        sticky_pixel_snap_offset: location.sticky_pixel_snap_offset,
+        transforms,
+    }
+}
+
+/// Residual offset in the caller's space after the object's transform steps.
+pub struct FragmentLocation {
+    pub paint_offset: Offset,
+    pub paint_offset_translation: Option<Offset>,
+    pub starts_svg_space: bool,
+    sticky_pixel_snap_offset: Offset,
+    propagate: (bool, bool),
+}
+
+/// UpdateForObjectLocation and UpdateForSelf in property creation order.
+/// PrePaint starts in the local property space (zero delta). Client rects
+/// append directly to their existing ancestor stack, expressing each matrix
+/// relative to the flat origin until a translation resets that origin.
+pub fn ResolveFragmentTransforms(
+    fragment: &FragmentPaintData,
+    paint_offset: Offset,
+    mut property_space_delta: Offset,
+    mut emit: impl FnMut(PaintPropertyRole, TransformMatrix),
+) -> FragmentLocation {
+    let mut location = FragmentLocation {
+        paint_offset,
+        paint_offset_translation: None,
+        starts_svg_space: false,
         sticky_pixel_snap_offset: Offset::default(),
-        transforms: Vec::new(),
+        propagate: (true, true),
     };
     if !fragment.ViewEstablishesPaintState() {
-        return geometry;
+        return location;
     }
+    let Some(object) = fragment.GetLayoutObject() else {
+        return location;
+    };
     let style = SourceStyle(fragment);
-    let position = match fragment.GetLayoutObject() {
-        Some(object) if fragment.paint.HasSource() => object.StyleRef().GetPosition(),
-        _ => EPosition::kStatic,
-    };
-    // NeedsStickyTranslation is driven by sticky constraints, not by the
-    // current offset. At scroll origin the offset is commonly zero, but the
-    // identity property node is still required for impl-side scrolling.
-    // Read on the live source object (To<LayoutBoxModelObject>(object_)
-    // StickyPositionOffset / StickyConstraints, LayoutTextCombine, the
-    // LayoutSVG transforms), as PaintPropertyTreeBuilder does.
-    let source_object = fragment.GetLayoutObject();
-    let sticky_offset = if position == EPosition::kSticky {
-        source_object.map_or(Offset::default(), LayoutObject::StickyPaintOffset)
-    } else {
-        Offset::default()
-    };
-    let has_sticky_translation = position == EPosition::kSticky
-        && (source_object.is_some_and(LayoutObject::HasStickyPaintConstraint)
-            || sticky_offset.x != 0.0
-            || sticky_offset.y != 0.0);
-    let has_paint_offset_translation = NeedsPaintOffsetTranslation(fragment, style);
-    let text_combine = source_object.and_then(LayoutObject::PaintTextCombine);
-    if !(has_paint_offset_translation
-        || text_combine.is_some()
-        || style.is_some_and(|style| {
-            has_sticky_translation
-                || source_object
-                    .and_then(LayoutObject::PaintSvgLocalTransform)
-                    .is_some()
-                || !TransformPropertyRoles(fragment, style).is_empty()
-                || source_object
-                    .and_then(LayoutObject::PaintSvgShape)
-                    .is_some_and(|shape| shape.local_transform.is_some())
-        }))
-    {
-        return geometry;
-    }
-    geometry.applies_transform = true;
-    if has_paint_offset_translation {
-        // Source: paint_property_tree_builder.cc:738-803. Blink uses
-        // ToRoundedVector2d on the LayoutUnit paint offset: this is CSS
-        // layout-pixel rounding, independent of device scale. The residual
-        // fractional component is the subpixel accumulation the transformed
-        // content paints with; SVGRootPainter consumes it in its
-        // ReplacedContentTransform.
+    // NeedsStickyTranslation (paint_property_tree_builder.cc:579-584)
+    // tests the box's constraints. Zero displacement still owns a node.
+    let sticky = object.HasStickyPaintConstraint();
+    if NeedsPaintOffsetTranslationForObject(fragment, object, style, sticky) {
+        // UpdateForPaintOffsetTranslation (738-803) rounds in layout
+        // pixels, even on high-DPR devices. Discard the residual on axes
+        // that cannot carry subpixel accumulation across this node.
         let translation = Offset {
-            x: SnapToPixel(geometry.paint_offset.x, 1.0),
-            y: SnapToPixel(geometry.paint_offset.y, 1.0),
+            x: SnapToPixel(paint_offset.x + property_space_delta.x, 1.0) - property_space_delta.x,
+            y: SnapToPixel(paint_offset.y + property_space_delta.y, 1.0) - property_space_delta.y,
         };
-        geometry
-            .transforms
-            .push(TranslationTransform(translation.x, translation.y));
-        if NeedsIsolationNodes(fragment) {
-            // Don't propagate subpixel accumulation through paint isolation.
-            geometry.paint_offset = Offset::default();
-            geometry.directly_composited_container_paint_offset_subpixel_delta = Offset::default();
+        emit(
+            PaintPropertyRole::PaintOffsetTranslation,
+            TranslationTransform(translation.x, translation.y),
+        );
+        location.paint_offset_translation = Some(translation);
+        location.propagate = if NeedsIsolationNodes(fragment) {
+            (false, false)
         } else {
-            geometry.paint_offset.x -= translation.x;
-            geometry.paint_offset.y -= translation.y;
-            if let Some(style) = style {
-                // Discard the subpixel accumulation in the direction that the
-                // paint offset can't be transformed.
-                let can_propagate = CanPropagateSubpixelAccumulation(fragment, style);
-                if !can_propagate.0 {
-                    geometry.paint_offset.x = 0.0;
-                    geometry
-                        .directly_composited_container_paint_offset_subpixel_delta
-                        .x = 0.0;
-                }
-                if !can_propagate.1 {
-                    geometry.paint_offset.y = 0.0;
-                    geometry
-                        .directly_composited_container_paint_offset_subpixel_delta
-                        .y = 0.0;
-                }
-            }
-        }
-        geometry.applies_paint_offset_translation = true;
+            style.map_or((true, true), |style| CanPropagateSubpixelAccumulation(fragment, style))
+        };
+        location.paint_offset.x = if location.propagate.0 { paint_offset.x - translation.x } else { 0.0 };
+        location.paint_offset.y = if location.propagate.1 { paint_offset.y - translation.y } else { 0.0 };
+        property_space_delta = Offset::default();
     }
-    if has_sticky_translation {
-        if !sticky_offset.x.is_finite() || !sticky_offset.y.is_finite() {
-            panic!("sticky offset must be finite");
-        }
-        // Source: paint_property_tree_builder.cc:917-940, 4150-4157.
-        // StickyTranslation owns the pixel-rounded total, while local
-        // painting retains the remainder. Use Blink's floor(x + .5)
-        // rounding, including its negative half-integral behavior.
-        geometry.sticky_pixel_snap_offset = geometry.paint_offset;
+    if sticky {
+        // UpdateStickyTranslation (917-940, 4150-4157). Keep the pre-snap
+        // offset for the compositor and only the remainder for descendants.
+        let sticky_offset = object.StickyPaintOffset();
+        assert!(sticky_offset.x.is_finite() && sticky_offset.y.is_finite(), "sticky offset must be finite");
+        location.sticky_pixel_snap_offset = location.paint_offset;
         let total = Offset {
-            x: geometry.paint_offset.x + sticky_offset.x,
-            y: geometry.paint_offset.y + sticky_offset.y,
+            x: location.paint_offset.x + sticky_offset.x,
+            y: location.paint_offset.y + sticky_offset.y,
         };
         let rounded = Offset {
             x: SnapToPixel(total.x, 1.0),
             y: SnapToPixel(total.y, 1.0),
         };
-        geometry
-            .transforms
-            .push(TranslationTransform(rounded.x, rounded.y));
-        geometry.paint_offset = Offset {
+        emit(
+            PaintPropertyRole::StickyTranslation,
+            TranslationTransform(rounded.x, rounded.y),
+        );
+        location.paint_offset = Offset {
             x: total.x - rounded.x,
             y: total.y - rounded.y,
         };
     }
-    let svg_local_transform = source_object.and_then(LayoutObject::PaintSvgLocalTransform);
-    if let Some(style) = style.filter(|_| svg_local_transform.is_none()) {
-        // UpdateIndividualTransform / UpdateTransform: the matrix is resolved
-        // around the transform origin at the LOCAL paint offset, in the
-        // space of the node before it.
-        let reference_rect = ResolveTransformReferenceRect(
-            TransformReferenceBoxForStyle(style),
-            fragment.ViewSize(),
-            fragment.Borders(),
-            fragment.Padding(),
-        );
-        let transform_origin = TransformOriginForStyle(style);
-        for role in TransformPropertyRoles(fragment, style) {
-            let payload = TransformPayloadForRole(fragment, style, role);
-            geometry.transforms.push(payload.as_ref().map_or_else(
-                TransformMatrix::default,
-                |transform| {
+    if let Some(transform) = object.PaintSvgLocalTransform() {
+        emit(PaintPropertyRole::SvgLocalTransform, transform);
+        // UpdateTransformForSVGChild (paint_property_tree_builder.cc:1267-1270).
+        // foreignObject paints its HTML contents at PhysicalLocation *inside*
+        // the local SVG transform, including when the transform undoes zoom.
+        if !object.IsSVGForeignObject() {
+            location.paint_offset = Offset::default();
+            location.starts_svg_space = true;
+        }
+    } else if let Some(style) = style {
+        let roles = TransformPropertyRoles(fragment, style);
+        if !roles.is_empty() {
+            let reference_rect = ResolveTransformReferenceRect(
+                TransformReferenceBoxForStyle(style),
+                fragment.ViewSize(),
+                fragment.Borders(),
+                fragment.Padding(),
+            );
+            let transform_origin = TransformOriginForStyle(style);
+            let local = Offset {
+                x: location.paint_offset.x + property_space_delta.x,
+                y: location.paint_offset.y + property_space_delta.y,
+            };
+            for role in roles {
+                let payload = TransformPayloadForRole(fragment, style, role);
+                let mut matrix = payload.as_ref().map_or_else(TransformMatrix::default, |transform| {
                     ResolveLocalTransformAroundReferenceBox(
                         transform,
-                        geometry.paint_offset,
+                        local,
                         reference_rect,
                         transform_origin.as_ref(),
                     )
-                },
-            ));
+                });
+                if property_space_delta.x != 0.0 || property_space_delta.y != 0.0 {
+                    matrix = MultiplyTransforms(
+                        &TranslationTransform(-property_space_delta.x, -property_space_delta.y),
+                        &matrix,
+                    );
+                }
+                emit(role, matrix);
+            }
         }
     }
-    if let Some(transform) = svg_local_transform {
-        // UpdateTransformForSVGChild: SVG children paint in their local SVG
-        // coordinates; the paint offset is baked into the transform.
-        geometry.transforms.push(transform);
-        geometry.paint_offset = Offset::default();
+    if let Some(matrix) = object.PaintSvgShape().and_then(|shape| shape.local_transform) {
+        emit(PaintPropertyRole::SvgLocalTransform, matrix);
     }
-    if let Some(local_transform) = source_object
-        .and_then(LayoutObject::PaintSvgShape)
-        .and_then(|shape| shape.local_transform)
-    {
-        geometry.transforms.push(local_transform);
+    if let Some(text_combine) = object.PaintTextCombine() {
+        emit(
+            PaintPropertyRole::TextCombineTransform,
+            TextCombineTransform(&text_combine, location.paint_offset),
+        );
     }
-    if let Some(text_combine) = &text_combine {
-        geometry
-            .transforms
-            .push(TextCombineTransform(text_combine, geometry.paint_offset));
-    }
-    geometry
+    location
 }
+
 // layout_text_combine.cc:189-212. Keep the anonymous wrapper's canvas
 // transform as a real PrePaint transform; canonical record and raster replay
 // already consume this typed matrix path.
@@ -1090,5 +1100,65 @@ mod tests {
         assert_eq!((snapped.width, snapped.height), (1.0, 0.0));
         let snapped = PixelSnappedRect(&rect, 2.0);
         assert_eq!((snapped.width, snapped.height), (0.5, 0.0));
+    }
+
+    #[test]
+    fn svg_root_transform_snaps_residual_and_scales_only_document_root() {
+        let mut viewport = layout::result::SvgViewportGeometry::default();
+        let size = Size { width: 100.0, height: 99.984375 };
+        let offset = Offset { x: 0.0, y: 0.5 };
+        let inline = TransformToPixelSnappedBorderBox(&viewport, size, offset, 1.0);
+        assert_eq!(inline.values[12], 0.0);
+        assert_eq!(inline.values[13], 1.0);
+        assert_eq!(inline.values[0], 1.0);
+        assert_eq!(inline.values[5], 1.0);
+
+        viewport.is_document_element = true;
+        let document = TransformToPixelSnappedBorderBox(&viewport, size, offset, 1.0);
+        assert_eq!(document.values[12], 0.0);
+        assert_eq!(document.values[13], 1.0);
+        assert_eq!(document.values[0], 1.0);
+        assert_eq!(document.values[5], 99.0 / 99.984375);
+    }
+
+    #[test]
+    fn inline_svg_pixel_snap_adjustment_chooses_uniform_or_nonuniform_scale() {
+        let viewport = layout::result::SvgViewportGeometry {
+            inline_root_pixel_snapping_scale_adjustment: true,
+            ..Default::default()
+        };
+        let snap = |width, height| {
+            TransformToPixelSnappedBorderBox(
+                &viewport, Size { width, height }, Offset::default(), 1.0,
+            )
+        };
+        let uniform = snap(100.4, 99.8);
+        assert_eq!(uniform.values[0], 100.0 / 100.4);
+        assert_eq!(uniform.values[5], 100.0 / 100.4);
+
+        let nonuniform = snap(1000.4, 10.4);
+        assert_eq!(nonuniform.values[0], 1000.0 / 1000.4);
+        assert_eq!(nonuniform.values[5], 10.0 / 10.4);
+    }
+
+    #[test]
+    fn svg_root_transform_snaps_in_artifact_device_space() {
+        let mut viewport = layout::result::SvgViewportGeometry::default();
+        let mut size = Size { width: 100.0, height: 100.0 };
+        let transform = TransformToPixelSnappedBorderBox(
+            &viewport, size, Offset { x: 0.0, y: 1314.5 }, 2.0,
+        );
+        assert_eq!(transform.values[13], 1314.5);
+
+        let property_space = TransformToPixelSnappedBorderBox(
+            &viewport, size, Offset { x: 0.4, y: 0.4 }, 2.0,
+        );
+        assert_eq!(property_space.values[12], 0.5);
+        assert_eq!(property_space.values[13], 0.5);
+
+        size.width = 0.04;
+        viewport.is_document_element = true;
+        let tiny = TransformToPixelSnappedBorderBox(&viewport, size, Offset::default(), 2.0);
+        assert_eq!(tiny.values[0] * size.width, 0.5);
     }
 }
